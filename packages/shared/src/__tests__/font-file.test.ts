@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
-import { encodeWoff2, fallbackOverrides, FontFileError, fontFileFormat, MAX_FONT_DECODED_BYTES, readFontFile, readFontTables } from '../font-file.js';
+import crypto from 'node:crypto';
+import { decodeWoff2, encodeWoff2, fallbackOverrides, FontFileError, fontFileFormat, MAX_FONT_DECODED_BYTES, readFontFile, readFontTables } from '../font-file.js';
 
 const codecs = {
   brotliDecompress: (data: Uint8Array, maxOutputLength?: number) => new Uint8Array(zlib.brotliDecompressSync(data, maxOutputLength ? { maxOutputLength } : {})),
@@ -214,6 +215,99 @@ describe('encodeWoff2', () => {
     expect(readFontFile(fromWoff, codecs).family).toBe('Test Sans');
     const woff2 = encodeWoff2(sfnt, brotli);
     expect(encodeWoff2(woff2, brotli)).toBe(woff2);
+  });
+});
+
+const u16 = (...values: number[]) => values.flatMap(value => [(value >> 8) & 0xff, value & 0xff]);
+const u32 = (...values: number[]) => values.flatMap(value => [(value >>> 24) & 0xff, (value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff]);
+
+/**
+ * A WOFF2 file with the glyph and metrics transforms (spec sections 5.1 and
+ * 5.4), written by hand: an empty glyph, a triangle with instructions and the
+ * overlap bit, a glyph with a stored box whose points use the other
+ * coordinate encodings, and a composite with instructions.
+ */
+function transformedWoff2(): Uint8Array {
+  const streams = [
+    u16(0, 1, 1, 0xffff), // contours per glyph; -1 is a composite
+    [3, 4], // points per contour
+    [11, 11, 90 | 0x80, 0, 37, 123 | 0x80, 124], // one flag per point; the high bit is off-curve
+    [100, 200, 99, 43, 2, 5, 0x35, 0x3e, 0x87, 0xd0, 0x0b, 0xb8, 0x0f, 0xa0, 0, 3], // coordinates, then each glyph's instruction length
+    u16(0x0103, 1, 10, 0xffec), // component of glyph 1 at (10, -20), with instructions
+    [0x30, 0, 0, 0, ...u16(-2000 & 0xffff, -2100 & 0xffff, 1100, 2000), ...u16(110, -20 & 0xffff, 310, 280)], // which glyphs store a box, then the boxes
+    [0xb0, 0x01, 1, 2, 3], // instructions
+  ];
+  const glyf = [...u16(0, 1, 4, 0), ...u32(...streams.map(stream => stream.length)), ...streams.flat(), 0x40 /* overlap: glyph 1 */];
+  // Two advance widths; the first two left side bearings are left out (they equal xMin), the last two are stored.
+  const hmtx = [0x01, ...u16(500, 600, 7, -8 & 0xffff)];
+  const tables: Array<[index: number, transform: number, data: number[]]> = [
+    [1, 0, [...table(54, v => { v.setUint32(0, 0x00010000); v.setUint16(18, 1000); v.setInt16(50, 1); })]],
+    [2, 0, [...table(36, v => v.setUint16(34, 2))]],
+    [4, 0, [...table(6, v => { v.setUint32(0, 0x00005000); v.setUint16(4, 4); })]],
+    [10, 0, glyf], [11, 0, []], [3, 1, hmtx],
+  ];
+  // Each entry: the tag and transform, the original length and, for a transformed table, its length in the stream.
+  const directory = tables.flatMap(([index, transform, data]) => [index | (transform << 6), index === 10 ? 80 : index === 11 ? 10 : data.length, ...(index === 10 || index === 11 || transform ? [data.length] : [])]);
+  const compressed = brotli(Uint8Array.from(tables.flatMap(([, , data]) => data)));
+  const out = new Uint8Array(48 + directory.length + compressed.byteLength);
+  const v = new DataView(out.buffer);
+  v.setUint32(0, 0x774f4632); v.setUint32(4, 0x00010000); v.setUint32(8, out.byteLength); v.setUint16(12, tables.length); v.setUint32(20, compressed.byteLength);
+  out.set(directory, 48); out.set(compressed, 48 + directory.length);
+  return out;
+}
+
+describe('decodeWoff2', () => {
+  const bytesOf = (data: Uint8Array | undefined) => [...data ?? []];
+  const fileChecksum = (file: Uint8Array) => { const v = new DataView(file.buffer, file.byteOffset, file.byteLength); let sum = 0; for (let at = 0; at < file.byteLength; at += 4) sum = (sum + v.getUint32(at)) >>> 0; return sum; };
+
+  it('rebuilds transformed glyphs, their index and the metrics', () => {
+    const sfnt = decodeWoff2(transformedWoff2(), codecs);
+    const { flavor, tables } = readFontTables(sfnt);
+    expect(flavor).toBe(0x00010000);
+    expect([...tables.keys()]).toEqual(['glyf', 'head', 'hhea', 'hmtx', 'loca', 'maxp']);
+    const triangle = [...u16(1, 100, 0, 300, 300, 2, 2), 0xb0, 0x01, 0x73, 0x33, 0x02, 100, 200, 100, ...u16(300)];
+    const boxed = [...u16(1, -2000 & 0xffff, -2100 & 0xffff, 1100, 2000, 3, 0), 0x15, 0x17, 0x00, 0x01, 20, ...u16(1000, -3000 & 0xffff), 5, 6, ...u16(2000, -4000 & 0xffff), 0, 0, 0];
+    const composite = [...u16(0xffff, 110, -20 & 0xffff, 310, 280, 0x0103, 1, 10, 0xffec, 3), 1, 2, 3, 0];
+    expect(bytesOf(tables.get('glyf'))).toEqual([...triangle, ...boxed, ...composite]);
+    // Short offsets, in the format the WOFF2 file names; head follows it.
+    expect(bytesOf(tables.get('loca'))).toEqual(u16(0, 0, 12, 28, 40));
+    expect(new DataView(sfnt.buffer).getInt16(readFontTables(sfnt).tables.get('head')!.byteOffset + 50)).toBe(0);
+    expect(bytesOf(tables.get('hmtx'))).toEqual(u16(500, 0, 600, 100, 7, -8 & 0xffff));
+    expect(fileChecksum(sfnt)).toBe(0xb1b0afba);
+  });
+
+  it('decodes a real webfont to the outlines its WOFF2 file holds', () => {
+    const woff2 = new Uint8Array(readFileSync(fileURLToPath(new URL('../../../docs-site/public/brand/fonts/fraunces-latin-normal.woff2', import.meta.url))));
+    const sfnt = decodeWoff2(woff2, codecs);
+    expect(fontFileFormat(sfnt)).toBe('ttf');
+    expect(fileChecksum(sfnt)).toBe(0xb1b0afba);
+    expect(readFontFile(sfnt, codecs)).toEqual({ ...readFontFile(woff2, codecs), format: 'ttf' });
+    const tables = readFontTables(sfnt).tables, stored = readFontTables(woff2, codecs).tables;
+    for (const [tag, data] of stored) if (tag !== 'head') expect(Buffer.from(tables.get(tag)!).equals(Buffer.from(data)), tag).toBe(true);
+    const glyf = tables.get('glyf')!, loca = tables.get('loca')!;
+    const glyphs = new DataView(tables.get('maxp')!.buffer, tables.get('maxp')!.byteOffset).getUint16(4);
+    const long = new DataView(tables.get('head')!.buffer, tables.get('head')!.byteOffset).getInt16(50) === 1;
+    expect(loca.byteLength).toBe((glyphs + 1) * (long ? 4 : 2));
+    const last = new DataView(loca.buffer, loca.byteOffset, loca.byteLength);
+    expect(long ? last.getUint32(glyphs * 4) : last.getUint16(glyphs * 2) * 2).toBe(glyf.byteLength);
+    // The rebuilt glyph table. This value was checked once against fontkit
+    // 3.1.1's own WOFF2 decoder: the outline, box and advance of all 245
+    // glyphs were the same.
+    expect(crypto.createHash('sha256').update(glyf).digest('hex')).toBe('c3ed5d4656f51831172f687a11ef700f5063d6f90fedc2a23b227822a790a014');
+    // Encoded again it is the same font.
+    expect(readFontFile(encodeWoff2(sfnt, brotli), codecs)).toEqual(readFontFile(woff2, codecs));
+  });
+
+  it('refuses damaged glyph data and other containers', () => {
+    const file = transformedWoff2();
+    expect(() => decodeWoff2(testFont(), codecs)).toThrow(/not a WOFF2/);
+    expect(() => decodeWoff2(file)).toThrow(/WOFF2 decompression/);
+    // The same file with its contour counts overwritten: composites without the box they must store.
+    const cut = (codecs.brotliDecompress(file.subarray(48 + 15)) as Uint8Array).slice();
+    cut.fill(0xff, 96 + 36, 96 + 36 + 8);
+    const damaged = new Uint8Array([...file.subarray(0, 48 + 15), ...brotli(cut)]);
+    new DataView(damaged.buffer).setUint32(20, damaged.byteLength - 63);
+    expect(() => decodeWoff2(damaged, codecs)).toThrow(FontFileError);
   });
 });
 

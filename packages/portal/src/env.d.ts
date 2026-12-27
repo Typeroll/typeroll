@@ -1,5 +1,12 @@
 /// <reference types="astro/client" />
 
+// A .wasm import is a compiled module: the Cloudflare Vite plugin ships the
+// file with the Worker, and vitest.config.ts compiles it from disk.
+declare module '*.wasm' {
+  const module: WebAssembly.Module;
+  export default module;
+}
+
 declare namespace App {
   interface Locals {
     /** Active site version. Set by middleware from the `typeroll_version` cookie. */

@@ -99,6 +99,7 @@ export * from './link-validation.mjs';
 export * from './fonts.js';
 export * from './font-catalog.js';
 export * from './font-file.js';
+export * from './font-instance.js';
 export * from './font-plan.js';
 export * from './navigation-font.js';
 export * from './site-package.js';

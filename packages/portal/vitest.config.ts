@@ -2,7 +2,20 @@
 import { defineConfig } from 'vitest/config';
 import { mcpServerSourceAlias } from './mcp-server-source.mjs';
 
+// The Worker imports a .wasm file as a compiled WebAssembly.Module (the
+// Cloudflare Vite plugin does that in the build). Tests get the same from disk.
+const wasmModules = {
+  name: 'wasm-modules',
+  // Before Vite's own handling, which gives the file's URL.
+  enforce: 'pre' as const,
+  load(id: string) {
+    if (!id.endsWith('.wasm')) return null;
+    return `import { readFileSync } from 'node:fs';\nexport default new WebAssembly.Module(readFileSync(${JSON.stringify(id)}));`;
+  },
+};
+
 export default defineConfig({
+  plugins: [wasmModules],
   resolve: { alias: [mcpServerSourceAlias] },
   test: {
     // Unit + integration tests live next to the code under __tests__/.
@@ -13,6 +26,8 @@ export default defineConfig({
     // Preview inlines site-template base CSS with `?raw`; keep those imports real.
     css: { include: [/site-template\/src\/styles\/.*\.css/] },
     setupFiles: ['./vitest.setup.ts'],
+    // Dependencies run unbundled in Node, which cannot import .wasm: these go through the plugin above.
+    server: { deps: { inline: [/\.wasm$/] } },
     // Work that outlives a request (audit, key use) can log after its test file
     // has ended. Sent through the runner, such a line fails the whole run.
     disableConsoleIntercept: true,

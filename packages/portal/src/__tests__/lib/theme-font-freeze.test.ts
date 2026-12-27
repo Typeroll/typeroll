@@ -211,3 +211,105 @@ describe('render version 29', () => {
     expect(cssFontFaces(frozen.plan.faces_css!).map(face => [face.style, face.url])).toEqual([['normal', name], ['italic', `/_typeroll/fonts/${sha(new TextEncoder().encode('italic bytes')).slice(0, 32)}.woff2`]]);
   });
 });
+
+describe('variable Google files', () => {
+  // Inter (SIL OFL) as Google serves it: every file holds weights 100–900, whatever the stylesheet asks for.
+  const inter = (file: string) => new Uint8Array(readFileSync(path.resolve(`../../node_modules/@fontsource-variable/inter/files/${file}`)));
+  const latin = inter('inter-latin-wght-normal.woff2'), italic = inter('inter-latin-wght-italic.woff2'), ext = inter('inter-latin-ext-wght-normal.woff2');
+  const gstatic = 'https://fonts.gstatic.com/s/inter/v20/';
+  const rule = (file: string, weight: string, range: string, style = 'normal') => `@font-face {\n  font-family: 'Inter';\n  font-style: ${style};\n  font-weight: ${weight};\n  font-display: swap;\n  src: url(${gstatic}${file}) format('woff2');\n  unicode-range: ${range};\n}`;
+  const LATIN = 'U+0000-00FF, U+0131, U+0152-0153', EXT = 'U+0100-02BA, U+02BD-02C5';
+  const stylesheet = (weight: string) => [rule('ext.woff2', weight, EXT), rule('latin.woff2', weight, LATIN), rule('italic.woff2', weight, LATIN, 'italic')].join('\n');
+  const files: Record<string, Uint8Array> = { 'ext.woff2': ext, 'latin.woff2': latin, 'italic.woff2': italic };
+  const fetch = (body: string, served = files) => vi.fn(async (url: any) => new Response(String(url).includes('googleapis') ? body : served[String(url).slice(gstatic.length)] as any));
+  const name = (bytes: Uint8Array) => `${sha(bytes).slice(0, 32)}.woff2`;
+  const fonts = { heading: 'Inter', body: 'Inter' };
+  const freeze = (body: string, served = files, previous: any = null) => freezeSiteFonts(publication(fonts, { settings: { render_version: 29 } }), previous, site, { fetchImpl: fetch(body, served) as any, delay });
+  const frozenFile = (frozen: Awaited<ReturnType<typeof freeze>>, url: string) => new Uint8Array(Buffer.from(frozen.theme_fonts!.files.find(file => `/_typeroll/fonts/${file.name}` === url)!.data, 'base64'));
+
+  it('reduces the basic Latin files to the declared weights and leaves the other subsets', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const frozen = await freeze(stylesheet('400 700'));
+    const faces = cssFontFaces(frozen.theme_fonts!.css);
+    expect(faces.map(face => [face.style, face.latin, face.weight])).toEqual([['normal', false, [400, 700]], ['normal', true, [400, 700]], ['italic', true, [400, 700]]]);
+    // The Latin Extended file is the one Google served.
+    expect(faces[0].url).toBe(`/_typeroll/fonts/${name(ext)}`);
+    for (const [face, original] of [[faces[1], latin], [faces[2], italic]] as const) {
+      const bytes = frozenFile(frozen, face.url);
+      expect(face.url).toBe(`/_typeroll/fonts/${name(bytes)}`);
+      expect(bytes.byteLength).toBeLessThan(original.byteLength * 0.9);
+      const info = readFontFile(bytes, FONT_CODECS), before = readFontFile(original, FONT_CODECS);
+      expect(info.variable).toEqual({ axes: ['wght'], wght: [400, 700] });
+      expect(info.metrics).toEqual(before.metrics);
+    }
+    expect(frozen.theme_fonts!.files.map(file => file.name)).toEqual([name(ext), faces[1].url.slice(17), faces[2].url.slice(17)].sort());
+    expect(frozen.theme_fonts!.files.every(file => file.sha256 === sha(new Uint8Array(Buffer.from(file.data, 'base64'))))).toBe(true);
+    expect(frozen.theme_fonts!.css).not.toContain(name(latin));
+    expect(frozen.theme_fonts!.css_url).toBe(frozen.plan.google_css_url);
+    // The plan names the reduced file; the fallback is matched to the same metrics as before.
+    expect(frozen.plan.preloads).toEqual([faces[1].url]);
+    expect(frozen.plan.preload).toBe(faces[1].url);
+    expect(frozen.plan.families[0].fallback).toEqual(fallbackOverrides(readFontFile(latin, FONT_CODECS).metrics, 'sans'));
+    expect(cssFontFaces(frozen.plan.faces_css!)).toEqual(faces);
+    expect(warn).not.toHaveBeenCalled();
+    // An engine verifies and writes the set like any other.
+    const dir = makeTmpFixtures().dir;
+    expect(await writeFrozenThemeFonts(dir, frozen.theme_fonts!)).toBe(3);
+    expect(sha(new Uint8Array(await fs.readFile(path.join(dir, faces[1].url))))).toBe(sha(frozenFile(frozen, faces[1].url)));
+  });
+
+  it('gives the same files every time, and reuses them when Google is unreachable', async () => {
+    const first = await freeze(stylesheet('400 700'));
+    const second = await freeze(stylesheet('400 700'));
+    expect(second.theme_fonts).toEqual(first.theme_fonts);
+    expect(second.plan).toEqual(first.plan);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const down = vi.fn(async () => new Response('', { status: 503 }));
+    const reused = await freezeSiteFonts(publication(fonts, { settings: { render_version: 29 } }), first.theme_fonts, site, { fetchImpl: down as any, delay });
+    expect(reused.theme_fonts).toBe(first.theme_fonts);
+    expect(reused.plan).toEqual(first.plan);
+  });
+
+  it('keeps a file that cannot be reduced as Google served it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // A file cut short, and one that is not a font.
+    const damaged = latin.slice(0, 20_000), text = new TextEncoder().encode('not a font');
+    const frozen = await freeze(stylesheet('400 700'), { 'ext.woff2': ext, 'latin.woff2': damaged, 'italic.woff2': text });
+    expect(frozen.theme_fonts!.files.map(file => file.name)).toEqual([name(ext), name(damaged), name(text)].sort());
+    expect(cssFontFaces(frozen.theme_fonts!.css).map(face => face.url)).toEqual([ext, damaged, text].map(bytes => `/_typeroll/fonts/${name(bytes)}`));
+    expect(Buffer.from(frozenFile(frozen, `/_typeroll/fonts/${name(damaged)}`)).equals(Buffer.from(damaged))).toBe(true);
+    const logged = warn.mock.calls.map(([line]) => JSON.parse(String(line)));
+    expect(logged).toHaveLength(2);
+    expect(logged).toContainEqual({ event: 'font_shrink_skipped', file: name(damaged), weights: [400, 700], reason: 'error', error: 'The WOFF2 file is truncated' });
+    expect(logged).toContainEqual(expect.objectContaining({ event: 'font_shrink_skipped', file: name(text), weights: [400, 700], reason: 'error' }));
+    expect(frozen.plan.preloads).toEqual([`/_typeroll/fonts/${name(damaged)}`]);
+  });
+
+  it('leaves files alone when the stylesheet declares the whole axis or a single weight', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const untouched = [name(ext), name(italic), name(latin)].sort();
+    // The declared range is the font's own.
+    expect((await freeze(stylesheet('100 900'))).theme_fonts!.files.map(file => file.name)).toEqual(untouched);
+    // A static family declares one weight per rule.
+    expect((await freeze(stylesheet('400'))).theme_fonts!.files.map(file => file.name)).toEqual(untouched);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('keeps every weight of a file that several rules use', async () => {
+    const body = [rule('latin.woff2', '400', LATIN), rule('latin.woff2', '600 800', LATIN), rule('ext.woff2', '400 500', LATIN), rule('ext.woff2', '400 500', EXT)].join('\n');
+    const frozen = await freeze(body);
+    const faces = cssFontFaces(frozen.theme_fonts!.css);
+    expect(faces[0].url).toBe(faces[1].url);
+    expect(readFontFile(frozenFile(frozen, faces[0].url), FONT_CODECS).variable?.wght).toEqual([400, 800]);
+    // A file another subset's rule also loads is not a basic Latin file.
+    expect(faces[2].url).toBe(`/_typeroll/fonts/${name(ext)}`);
+  });
+
+  it('keeps a file that would not get smaller', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // Fraunces without its weights below 400 is under two per cent smaller: not worth a new file.
+    const frozen = await freeze(stylesheet('400 900'), { ...files, 'latin.woff2': fraunces });
+    expect(frozen.theme_fonts!.files.map(file => file.name)).toContain(name(fraunces));
+    expect(warn.mock.calls.map(([line]) => JSON.parse(String(line)))).toContainEqual({ event: 'font_shrink_skipped', file: name(fraunces), weights: [400, 900], reason: 'not_smaller' });
+  });
+});
