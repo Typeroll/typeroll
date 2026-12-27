@@ -28,7 +28,7 @@ export const accessTools: ToolDef[] = [
   {
     name: 'list_access_groups',
     noSite: true,
-    description: 'List the access groups of the Organization you may create Sites in and move Sites between: { managed_by: "core" | "provider", label: { singular, plural }, groups: [{ id, name, default, internal, can_create_sites, can_move_sites }] }, the default first. ' + ACCESS_GROUPS + ' An Organization API key sees only the default group (it carries no person to ask). Requires an organization API key or a personal connection of an owner or administrator, like create_site. Pass a group with can_create_sites as access_group to create_site.',
+    description: 'List the access groups of the Organization you may create Sites in and move Sites between: { managed_by: "core" | "provider", label: { singular, plural }, groups: [{ id, name, default, internal, can_create_sites, can_move_sites }] }, the default first. ' + ACCESS_GROUPS + ' An Organization API key sees only the default group (it carries no person to ask). Requires an organization API key, or a personal connection of an owner, an administrator or another member who may create a Site in the Organization (403 site_create_not_allowed otherwise), like create_site. Pass a group with can_create_sites as access_group to create_site.',
     inputSchema: {},
     handler: withErrorBoundary(async (_args, { client }) => ok(await client.rootGet('organization/access-groups'))),
   },

@@ -94,6 +94,12 @@ export const GET: APIRoute = async ({ request }) => {
 // Org-scoped keys only: a site-scoped key is bound to one existing site and
 // has no authority to mint new ones (its reach is a single siteId, never the
 // org tree). The new site lands under the presenting token's org.
+//
+// A personal connection creates a Site exactly when the same person may in
+// the portal: any member of the Organization passes the root guard for this
+// route (api-auth.ts SITE_CREATION_ROUTES) and authorizeSiteCreation decides.
+// A member who is not an owner or administrator starts from another site or
+// the collection only as the portal lets them (new-site-requests.ts).
 export const POST: APIRoute = async ({ request }) => {
   const guard = await requireAnyApiKey(request);
   if (!guard.ok) return guard.response;
@@ -137,7 +143,10 @@ export const POST: APIRoute = async ({ request }) => {
       parsedFrom = await parseNewSiteFrom(body.from, { allowPackage: true, staging: ctx.tokenOrgId });
       // Only the decoded package is needed from here on; drop the base64 text before the package is read.
       delete body.from;
-      const from = await apiNewSiteFrom(ctx.tokenOrgId, parsedFrom);
+      const from = await apiNewSiteFrom({
+        tokenOrgId: ctx.tokenOrgId,
+        ...(ctx.personalUserId && ctx.organizationAdmin === false ? { member: { userId: ctx.personalUserId, allowedOrgIds: ctx.personalAllowedOrgIds } } : {}),
+      }, parsedFrom);
       fromAudit = from.kind === 'site' ? { site_id: from.site_id, ...(from.version ? { version: from.version } : {}) } : from.kind === 'collection_entry' ? { collection_entry: from.entry_id } : { package: true };
       start = { source: await loadNewSiteSource(ctx.tokenOrgId, from, importOptions), options: importOptions };
       fromAudit.options = importOptions;

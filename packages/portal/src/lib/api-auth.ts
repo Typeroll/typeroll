@@ -96,6 +96,12 @@ export interface ApiContext {
   grantedCapabilities?: SiteCapability[];
   /** As SiteContext.content_types: the caller changes only these content types (lib/content-limit.ts). */
   contentTypes?: string[];
+  /**
+   * Root routes, personal connection only: false when the person is a member
+   * of the Organization without being its owner or administrator. Only the
+   * Site creation routes admit such a caller (SITE_CREATION_ROUTES).
+   */
+  organizationAdmin?: boolean;
 }
 
 /**
@@ -458,6 +464,20 @@ export function organizationMismatch(request: Request, resolvedOrgId: string): R
   );
 }
 
+/**
+ * Root routes a personal connection of any member of the Organization may
+ * call, as any member may open the portal's New site page: the route then
+ * asks authorizeSiteCreation (lib/access-provider/site-creation.ts), which
+ * decides exactly as the portal does. Every other root route needs an owner
+ * or administrator.
+ */
+const SITE_CREATION_ROUTES: Record<string, string> = {
+  '/api/v1/sites': 'POST',
+  '/api/v1/sites/create-and-migrate': 'POST',
+  '/api/v1/sites/create-and-plan': 'POST',
+  '/api/v1/organization/access-groups': 'GET',
+};
+
 async function resolveAnyApiKey(request: Request): Promise<GuardResult<ApiContext>> {
   const token = getBearer(request);
   if (!token) {
@@ -490,7 +510,9 @@ async function resolveAnyApiKey(request: Request): Promise<GuardResult<ApiContex
     // invariant; personal discovery is the only exception and never mutates.
     // Anyone may leave an organization (lib/members.ts refuses the last owner).
     const leaving = request.method === 'DELETE' && pathname === `/api/v1/organization/members/${encodeURIComponent(verified.personalUserId)}`;
-    if (!discovery && (!membership || (!accessRead && !leaving && !['owner', 'admin'].includes(membership.role)))) {
+    const organizationAdmin = !!membership && ['owner', 'admin'].includes(membership.role);
+    const siteCreation = SITE_CREATION_ROUTES[pathname] === request.method;
+    if (!discovery && (!membership || (!accessRead && !leaving && !siteCreation && !organizationAdmin))) {
       return { ok: false, response: json({ error: 'Select an organization where you are an owner or administrator using Typeroll-Organization.' }, 403) };
     }
     const isWrite = request.method !== 'GET' && request.method !== 'HEAD';
@@ -500,7 +522,8 @@ async function resolveAnyApiKey(request: Request): Promise<GuardResult<ApiContex
     return { ok: true, value: {
       personalUserId: verified.personalUserId, personalAllowedOrgIds: verified.allowedOrgIds, orgId, tokenOrgId: orgId, tokenSiteId: null,
       siteId: '', site: { id: '' } as Site & { id: string }, versionId: MAIN_VERSION_ID,
-      keyPrefix: verified.prefix, permission: discovery || accessRead ? 'read' : 'admin', request, path: pathname,
+      keyPrefix: verified.prefix, permission: discovery || accessRead ? 'read' : organizationAdmin || leaving ? 'admin' : isWrite ? 'write' : 'read', request, path: pathname,
+      ...(discovery ? {} : { organizationAdmin }),
     } };
   }
   // Checked against the token's own organization here: with no site in the

@@ -19,6 +19,7 @@ import { paths, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { requireSiteAccess, resolveRequestedVersion, type FullSession } from '../access';
 import { resolveOwnerOrgAccess, siteDesignAccess } from '../member-role';
+import { resolvePersonalSite } from '../personal-site-access';
 import type { NewSiteFrom } from './new-site-source';
 import { PackageError } from './package-zip';
 
@@ -45,17 +46,35 @@ export async function sessionNewSiteFrom(cookies: AstroCookies, session: FullSes
   return from;
 }
 
+/** The API caller starting a site: the token's organization and, for a personal connection, the person. */
+export interface ApiNewSiteCaller {
+  tokenOrgId: string;
+  /** Set for a personal connection of a member who is not an owner or administrator (ApiContext.organizationAdmin false). */
+  member?: { userId: string; allowedOrgIds?: string[] };
+}
+
 /**
- * Check an API caller may start a site from `from`. The root route admits
- * only callers acting as administrators of the token's organization (an
- * organization key, or a personal connection of an owner or administrator),
- * who may use the collection and read every site of the organization.
+ * Check an API caller may start a site from `from`. A caller acting as an
+ * administrator of the token's organization (an organization key, or a
+ * personal connection of an owner or administrator) may use the collection
+ * and read every site of the organization. Any other member who may create a
+ * Site is checked as the portal checks a session: read access to the source
+ * site through the organization, and the collection rule.
  */
-export async function apiNewSiteFrom(tokenOrgId: string, from: NewSiteFrom): Promise<NewSiteFrom & { version_id?: string }> {
+export async function apiNewSiteFrom(caller: ApiNewSiteCaller, from: NewSiteFrom): Promise<NewSiteFrom & { version_id?: string }> {
+  const { tokenOrgId, member } = caller;
   if (from.kind === 'site') {
+    if (member) {
+      const reached = await resolvePersonalSite(member.userId, tokenOrgId, from.site_id, member.allowedOrgIds);
+      if (!reached || reached.access !== 'organization' || reached.ownerOrgId !== tokenOrgId) throw notFound('Site');
+    }
     const site = await getStore().getDoc<Site>(paths.site(tokenOrgId, from.site_id));
     if (!site) throw notFound('Site');
     return { ...from, version_id: await sourceVersion(tokenOrgId, from.site_id, from.version) };
+  }
+  if (from.kind === 'collection_entry' && member) {
+    const access = await resolveOwnerOrgAccess(tokenOrgId, member.userId);
+    if (!siteDesignAccess(access.permission, access.role)) throw notFound('Collection entry');
   }
   return from;
 }

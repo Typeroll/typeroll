@@ -370,9 +370,10 @@ the default first. `label` is what people call an access group here, in lower
 case: the provider's word (`workspace`, `workspaces`), otherwise `access group`.
 Use it when you talk to the user. `managed_by` is `core` without a provider (one group, the
 default, with `id: null`) and `provider` with one: your groups as the provider
-answers them. Like the other Organization routes it needs an Organization API
-key or a personal connection of an owner or administrator. An Organization API
-key carries no person to ask and sees only the default group.
+answers them. It needs an Organization API key or a personal connection of an
+owner or administrator, or of another member who may create a Site in the
+Organization; any other member gets `403` `site_create_not_allowed`. An
+Organization API key carries no person to ask and sees only the default group.
 
 **Create in a group.** Pass a group with `can_create_sites` as `access_group`
 (`null` is the default group). You must hold the provider's
@@ -606,7 +607,8 @@ a finished run returns `409`.
 ## Create a Site with its first workflow
 
 The portal's **New site** page offers four starts. All four are available
-with an organization key:
+with an organization key, and with a personal connection of anyone who may
+create a Site on that page:
 
 | Start                   | MCP tool                  | API route below `/api/v1`        | Body                                                                           |
 | ----------------------- | ------------------------- | -------------------------------- | ------------------------------------------------------------------------------ |
@@ -623,6 +625,15 @@ copies is described in
 kebab-case name, and a taken `id` answers `409` `site_id_taken`; `language` is a
 BCP 47 tag that sets `<html lang>`, by default `en`. `access_group` chooses the
 [access group](#access-groups) the new Site joins.
+
+A personal connection follows the portal's rule for creating a Site. Without
+an external access provider every member of the Organization may; with one,
+the person needs a role in the Organization and the provider's
+`typeroll.site.create` in a group as an internal member, and anyone else gets
+`403` `site_create_not_allowed`. A member who is not an owner or administrator
+starts from another Site only when they may open it, and from the collection
+only with design rights, as in the portal (`404` `site_source_not_found`
+otherwise).
 
 The two workflow starts return `201` with `site` and `workflow`; follow the run
 with `get_workflow` on the new Site. A migration start checks import storage
