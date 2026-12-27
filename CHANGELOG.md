@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.179
+
+- **Self-hosted Google fonts are smaller.** Google serves a variable family's whole weight range whatever the stylesheet asks for: Inter came as weights 100–900 (48 KB) on a site that uses 400–700. When a publication copies the fonts, the basic Latin file of a variable family is now limited to the weights the stylesheet declares (Inter 400–700: 39 KB, about a fifth less to download before text is drawn). The letters, the metrics and every declared weight are unchanged; other subsets, static families and uploaded fonts are not touched. A file that cannot be limited, or saves less than 5%, is published as copied. Applies from the Site's next publication; the file gets a new name, as after any font change.
+- **Fixed: WOFF and WOFF2 files refused in local development.** Since 0.3.166 the font reader allowed decompression exactly the size the file declares. The local Workers runtime (workerd 2026-09-30) refuses that for most file sizes although the data fits, so an uploaded WOFF2 or WOFF font was refused as damaged and a copied Google font got no measured fallback font there. The decompressor now gets room above the declared size, and output longer than declared is still refused. Typeroll Cloud's runtime read these files correctly.
+
 ## 0.3.178
 
 - **Changed behaviour:** the deploy list is answered in pages. `GET /api/v1/sites/{siteId}/deploys` and `list_deploys` answered the newest 50 jobs at once, which was still 800 KB of summaries on a large site, and older jobs could not be read at all. They now answer 10 jobs, newest first, with `total` and `next_cursor`; `limit` (1–50) sets the page size and `cursor` (the previous `next_cursor`) reads older jobs, back to the first. A summary also leaves out the publication's bookkeeping (`git_publication`, named in `details_omitted`); `?full=true` and one job (`get_deploy_status`) answer it. A `limit` or `cursor` that cannot be read is refused with 400 `invalid_limit` or `invalid_cursor`. MCP 0.45.235.
