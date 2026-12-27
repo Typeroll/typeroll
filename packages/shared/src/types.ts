@@ -2496,6 +2496,8 @@ export interface DeployJob {
   started_at: string;
   finished_at?: string;
   triggered_by?: string;
+  /** The person behind `triggered_by` when it is a personal connection (`api-key:…`): their name, else their email. For display. */
+  triggered_by_name?: string;
   /** Estimated platform cost of running this build. Written when the job
    *  reaches a terminal state — failed builds cost money too, so they get
    *  a cost row as well. Absent on jobs that ran before cost accounting. */

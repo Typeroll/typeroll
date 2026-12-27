@@ -38,6 +38,7 @@ export interface BuildRow {
   deploy_url?: string;
   error?: string;
   triggered_by?: string;
+  triggered_by_name?: string;
   dry_run?: boolean;
 }
 
@@ -191,6 +192,7 @@ async function collectSiteBuilds(orgId: string, site: Site): Promise<BuildRow[]>
     deploy_url: j.deploy_url,
     error: j.error,
     triggered_by: j.triggered_by,
+    triggered_by_name: j.triggered_by_name,
     dry_run: (j as DeployJob & { dry_run?: boolean }).dry_run,
   }));
 }

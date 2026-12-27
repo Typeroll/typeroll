@@ -30,6 +30,7 @@ import { publicationTargets, requireLiveDomainConfirmation } from '../../../../.
 // resumes only its public verification.
 
 import type { APIRoute } from 'astro';
+import { apiTriggerName } from '../../../../../lib/deploy/triggered-by';
 import { apiError, apiResponse, requireApiKey, requireAnyApiKey } from '../../../../../lib/api-auth';
 import { getStore } from '../../../../../lib/datastore';
 import { getDeployQueue } from '../../../../../lib/deploy/queue';
@@ -120,13 +121,16 @@ export const POST: APIRoute = async ({ request, params }) => {
     unsaved, requires_confirmation: true,
   }, 409);
 
+  // Shown beside the publication; triggered_by stays the machine-readable identity.
+  const triggeredByName = await apiTriggerName(ctx);
+  const named = triggeredByName ? { triggered_by_name: triggeredByName } : {};
   let job: RequestedPublication;
   try {
     // A dry run publishes nothing: it neither joins a waiting publication nor is joined.
     job = dryRun ? await startDryRun() : await requestPublication({
       orgId: ctx.orgId, siteId: ctx.siteId, versionId: ctx.versionId, environment, triggeredBy: `api-key:${ctx.keyPrefix}`,
       targets, acceptMissingMedia, contentLimit: limited === null ? { content_types: [...ctx.contentTypes!], uploaders } : null,
-      fields: { dry_run: false },
+      fields: { dry_run: false, ...named },
     });
   } catch (error) {
     logError('request_error', error);
@@ -137,7 +141,7 @@ export const POST: APIRoute = async ({ request, params }) => {
 
   async function startDryRun(): Promise<RequestedPublication> {
     const jobId = await store.addDoc(paths.deploys(ctx.orgId, ctx.siteId), {
-      version_id: ctx.versionId, environment, status: 'queued', started_at: new Date().toISOString(), triggered_by: `api-key:${ctx.keyPrefix}`,
+      version_id: ctx.versionId, environment, status: 'queued', started_at: new Date().toISOString(), triggered_by: `api-key:${ctx.keyPrefix}`, ...named,
       dry_run: true, targets: targets.targets, production: targets.production, ...(acceptMissingMedia ? { accept_missing_media: true } : {}),
     });
     try { await getDeployQueue().enqueue({ jobId, orgId: ctx.orgId, siteId: ctx.siteId, versionId: ctx.versionId, environment, dryRun: true }); }

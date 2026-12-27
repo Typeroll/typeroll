@@ -442,10 +442,10 @@ export function customerJobTarget(job: CustomerHistoryJob): string | null {
 }
 
 /** Who or what started a publication; null when the job does not say. */
-export function customerTriggeredBy(value: string | null | undefined): string | null {
+export function customerTriggeredBy(value: string | null | undefined, name?: string | null): string | null {
   if (!value || value === 'unknown') return null;
   if (value === 'scheduled-publish') return 'scheduled';
-  if (value.startsWith('api-key:')) return 'started through the API';
+  if (value.startsWith('api-key:')) return name ? `${name}, through the API` : 'started through the API';
   if (value.startsWith('workflow:')) return 'started by a workflow';
   if (value === 'system') return 'started automatically';
   if (/^domain[ -]/.test(value)) return 'domain setup';
