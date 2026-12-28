@@ -51,3 +51,20 @@ export async function movedPageParent(ctx: Ctx, pageId: string, value: unknown):
   await refuseLockedStructure(ctx);
   return parent;
 }
+
+/**
+ * The parent a new page may be created with: a page id of this version, or
+ * null for the top level. Throws WorkingCopyError for a value that is not a
+ * page id or null (400 invalid_parent) and for a page that does not exist
+ * here (400 parent_not_found). A page that does not exist yet has nothing
+ * below it, so no cycle is possible; creating a page is itself refused on a
+ * site whose structure is locked.
+ */
+export async function newPageParent(ctx: Ctx, value: unknown): Promise<string | null> {
+  if (value !== null && typeof value !== 'string') throw new WorkingCopyError('parent must be a page id, or null for the top level', 400, 'invalid_parent');
+  const parent = value === null || value.trim() === '' ? null : value;
+  if (parent !== null && !await drafted(ctx, parent)) {
+    throw new WorkingCopyError(`Parent page ${parent} was not found in this version. list_pages shows the page ids.`, 400, 'parent_not_found', { parent });
+  }
+  return parent;
+}
