@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.181
+
+- **Fixed: a large film is refused before it is sent when the Media library takes no uploads.** On an Organization without connected media storage the film was uploaded and re-encoded before it failed at the last step. The film routes now answer `409 film_storage_required` when the upload is opened, `GET …/media/films` answers `available: false` with that code, and `can.films` is false. A film already sent can still be followed.
+- The Media library names a film that was sent but could not be prepared as that, instead of "Upload failed", and shows the progress while a film is processed.
+- The "Media uploads are disabled" notice links to Publishing when the Organization's own storage is the cause; the note about server environment variables shows only when those are missing.
+
 ## 0.3.180
 
 - **New: choose the portal's language.** Each person can read the portal in English, Swedish, Spanish, German, French or Dutch, chosen next to their account in the sidebar and saved with the person (`POST /api/account/language`). Without a choice the browser's language decides. This release translates the sidebar; other screens stay in English until they follow. The choice is the person's own and separate from a Site's language, which decides what visitors read. The shared term list (`packages/shared/src/i18n/terms/<language>.json`) holds the one word per language for each product concept, and a check refuses translations that use another word.
