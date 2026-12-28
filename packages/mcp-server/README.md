@@ -225,6 +225,7 @@ the full reference + concrete operation recipes.
   further than the caller. New API keys are created only in the portal, so the
   secret never passes through an agent conversation.
 - **Portal AI assistant** — `read_organization_ai_settings`,
+  `read_organization_ai_usage` (what the keys cost per Site and period),
   `set_organization_ai_key`, `remove_organization_ai_key`,
   `set_organization_ai_site_access`, `set_organization_ai_review`,
   `set_organization_ai_models`, `set_organization_ai_provider_key` and

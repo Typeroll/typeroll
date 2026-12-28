@@ -6,7 +6,7 @@ import { ok, withErrorBoundary, type ToolDef } from './helpers.js';
 export const versionTools: ToolDef[] = [
   {
     name: 'list_versions',
-    description: 'List versions (main + branches).',
+    description: 'List versions (main + branches). A merged branch stays in the list until delete_branch removes it: last_merged_at on a branch is when merge_branch last applied its changes to main, and is absent on a branch that was never merged. A branch may have changed since; diff_version shows what it still holds.',
     handler: withErrorBoundary(async (_args, { client, siteId }) => {
       const res = await client.get(siteId, 'versions');
       return ok(res);
@@ -66,7 +66,7 @@ export const versionTools: ToolDef[] = [
   {
     name: 'merge_branch',
     description:
-      'Promote a branch\'s overrides + tombstones onto main (diff_version shows exactly what will land). The branch is left in place so you can keep iterating; delete_branch removes it when you\'re done. Nothing is published, but merged records in lists that update at once are public right away: `visibility` in the answer counts and names them. Admin permission required.',
+      'Promote a branch\'s overrides + tombstones onto main (diff_version shows exactly what will land). The branch is left in place so you can keep iterating, and list_versions keeps listing it with last_merged_at set; delete_branch removes it when you\'re done. Nothing is published, but merged records in lists that update at once are public right away: `visibility` in the answer counts and names them. Admin permission required.',
     inputSchema: { version_id: z.string() },
     handler: withErrorBoundary(async (args, { client, siteId }) => {
       const res = await client.post(

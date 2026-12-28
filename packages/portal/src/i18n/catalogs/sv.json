@@ -48,5 +48,11 @@
   "nav.main": "Huvudnavigering",
   "nav.brand": "Typeroll — gå till start",
   "nav.your_account": "Ditt konto",
+  "switcher.organization": "Organisation",
+  "switcher.workspace": "Arbetsyta",
+  "switcher.site": "Sajt",
+  "switcher.all_sites": "Alla sajter",
+  "switcher.version": "Version",
+  "switcher.main_version": "Huvudversion",
   "language.label": "Språk"
 }

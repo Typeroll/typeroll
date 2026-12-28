@@ -1,0 +1,31 @@
+---
+import AppLayout from '../../../../layouts/AppLayout.astro';
+import AiUsageReport from '../../../../components/AiUsageReport';
+import { requireOrganizationOwnerOrAdmin } from '../../../../lib/access';
+import { AI_SETTINGS_REFUSAL } from '../../../../lib/ai/http';
+import { AI_SETTINGS_PATH, AiSettingsError } from '../../../../lib/ai/organization-ai';
+import { AI_USAGE_PATH, aiUsageReport } from '../../../../lib/ai/usage-ledger';
+import { organizationMembership } from '../../../../lib/organization-session';
+
+// Organization owners and admins only, like the AI assistant settings and
+// GET /api/orgs/ai/usage. The period is part of the address (?period=30d or
+// ?period=YYYY-MM); one that is no period shows the last 30 days.
+const guard = await requireOrganizationOwnerOrAdmin(Astro.cookies, AI_SETTINGS_REFUSAL);
+if (!guard.ok) return guard.response;
+Astro.response.headers.set('Cache-Control', 'no-store');
+const organization = await organizationMembership(guard.value.userId, guard.value.orgId);
+const report = await aiUsageReport(guard.value.orgId, Astro.url.searchParams.get('period')).catch((error) => {
+  if (error instanceof AiSettingsError) return aiUsageReport(guard.value.orgId);
+  throw error;
+});
+---
+<AppLayout title="AI usage">
+  <div class="app-header">
+    <div>
+      <p class="muted text-sm" style="margin: 0 0 0.25rem;"><a href={AI_SETTINGS_PATH}>AI assistant</a></p>
+      <h1>AI usage</h1>
+    </div>
+  </div>
+  <p class="muted" style="max-width: 760px; margin-bottom: 1.5rem;">{organization?.name ?? 'Your organization'}</p>
+  <AiUsageReport report={report} action={AI_USAGE_PATH} />
+</AppLayout>

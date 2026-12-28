@@ -354,6 +354,18 @@ Permission: `read`
 
 Read the Organization's built-in AI assistant settings: whether its own Anthropic API key is set (last four characters, verified_at, who set it and when — never the key), site_access ({ mode: "all" | "selected", site_ids }), review_changes (whether a second, small model reads the assistant's changes; on by default), models (the chosen model family of the assistant and of the second check with the model each stands for, and the families to choose from with their provider, whether that provider's key is set (available) and list prices in US dollars per million tokens), providers (other model providers a key can be added for, such as openai, with the last four characters when set) and every Site of the Organization with ai_enabled. The portal AI chat appears only on Sites with ai_enabled. This setting never limits MCP or the API: you can edit every Site you have access to. Requires an organization API key, or a personal connection in an Organization where the person is an owner or admin.
 
+### `read_organization_ai_usage`
+
+`GET /api/v1/organization/ai/usage`
+
+Permission: `read`
+
+Read what the Organization's own AI keys have cost in a period: period "30d" (the last 30 days, the default) or a calendar month as YYYY-MM, both in UTC. Returns period (from and to, both included), periods (the last 30 days, then every month that has usage, newest first), total, sites (each Site with site_id, site_name and deleted for a Site removed since; site_id null is use that belongs to no Site), keys (each key by provider and last four characters, never the key, with current false for a key replaced since), purposes (assistant, check, images, workflow, site_planning) and models, each with requests, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd and unpriced_requests. cost_usd is an estimate in US dollars from the list price of the model at the time of use, not the provider's invoice; a request to a model without a list price (pictures) is counted in unpriced_requests and adds no cost. recorded_since is the first day there are figures for: nothing earlier is included. It covers the portal's built-in AI only, never MCP or the API, which use the agent's own model. Requires an organization API key, or a personal connection in an Organization where the person is an owner or admin.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `period` | query | string | no | "30d" (default) or a calendar month as YYYY-MM. |
+
 ### `set_organization_ai_key`
 
 `PUT /api/v1/organization/ai/key`
@@ -5624,7 +5636,7 @@ Step 2: propose transferring this site to another Organization. Nothing moves ye
 
 Permission: `read`
 
-List versions (main + branches).
+List versions (main + branches). A merged branch stays in the list until delete_branch removes it: last_merged_at on a branch is when merge_branch last applied its changes to main, and is absent on a branch that was never merged. A branch may have changed since; diff_version shows what it still holds.
 
 ### `create_branch`
 
@@ -5693,7 +5705,7 @@ Discard EVERY change on a branch (all overrides and deletions), so it reads stra
 
 Permission: `admin`
 
-Promote a branch's overrides + tombstones onto main (diff_version shows exactly what will land). The branch is left in place so you can keep iterating; delete_branch removes it when you're done. Nothing is published, but merged records in lists that update at once are public right away: `visibility` in the answer counts and names them. Admin permission required.
+Promote a branch's overrides + tombstones onto main (diff_version shows exactly what will land). The branch is left in place so you can keep iterating, and list_versions keeps listing it with last_merged_at set; delete_branch removes it when you're done. Nothing is published, but merged records in lists that update at once are public right away: `visibility` in the answer counts and names them. Admin permission required.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |

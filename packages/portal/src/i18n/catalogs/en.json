@@ -48,5 +48,11 @@
   "nav.main": "Main navigation",
   "nav.brand": "Typeroll — go to dashboard",
   "nav.your_account": "Your account",
+  "switcher.organization": "Organization",
+  "switcher.workspace": "Workspace",
+  "switcher.site": "Site",
+  "switcher.all_sites": "All sites",
+  "switcher.version": "Version",
+  "switcher.main_version": "Main",
   "language.label": "Language"
 }

@@ -4,6 +4,7 @@ import { chatActionEditLink } from '../lib/chat-action-links';
 import { finalizeUpload } from '../lib/media/client-upload';
 import { confirmInPage, dangerConfirmation } from '../lib/confirm-dialog';
 import { CHAT_MAX_ATTACHMENTS } from '../lib/chat/types';
+import { PAGE_SUGGESTIONS, siteSuggestions } from '../lib/chat/suggestions';
 import type { ChatAttachmentRef, ChatConversationSummary, ChatMediaItem, ChatSnapshot } from '../lib/chat/types';
 import {
   CHAT_FILM_MAX_BYTES, CHAT_FILM_TYPES, coalesce, httpUrl, initialConversation, isChatFilmType, isFilmAttachment,
@@ -108,20 +109,6 @@ interface Props {
   onActivePageMutated?: () => void;
 }
 
-const SUGGESTIONS_SITE = [
-  'Update the homepage tagline',
-  'Fix the typo on the About page',
-  'Add a new page called Services',
-  'Make the headline on the home page more punchy',
-];
-
-const SUGGESTIONS_PAGE = [
-  'Make the headline punchier',
-  'Improve the meta description',
-  'Add a call-to-action at the bottom',
-  'Rewrite this in a more friendly tone',
-];
-
 const ACCEPTED_MIME = /^image\/(png|jpe?g|gif|webp|avif|svg\+xml)$/;
 const UNTITLED = 'New conversation';
 
@@ -147,7 +134,7 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
   const welcome = activePage
     ? `Hi! I'm here to help with "${activePage.title}". Ask for edits to the body, the SEO fields, or just describe what you want changed — I'll work on this page by default.`
     : `Hi! I can edit your site for you. There are ${pages.length} page${pages.length === 1 ? '' : 's'} here. Try one of the suggestions below, or describe what you want changed — you can also drop or paste an image straight into the chat.`;
-  const suggestions = activePage ? SUGGESTIONS_PAGE : SUGGESTIONS_SITE;
+  const suggestions = useMemo(() => activePage ? PAGE_SUGGESTIONS : siteSuggestions(pages), [activePage, pages]);
   const base = `/api/sites/${encodeURIComponent(siteId)}/chat`;
   const activePageId = activePage?.id;
 

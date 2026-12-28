@@ -48,5 +48,11 @@
   "nav.main": "Hauptnavigation",
   "nav.brand": "Typeroll — zum Start",
   "nav.your_account": "Ihr Konto",
+  "switcher.organization": "Organisation",
+  "switcher.workspace": "Arbeitsbereich",
+  "switcher.site": "Website",
+  "switcher.all_sites": "Alle Websites",
+  "switcher.version": "Version",
+  "switcher.main_version": "Hauptversion",
   "language.label": "Sprache"
 }

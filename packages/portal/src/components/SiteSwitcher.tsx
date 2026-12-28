@@ -4,6 +4,8 @@ import type { Site } from '@typeroll/shared';
 interface Props {
   sites: Site[];
   currentSiteId?: string;
+  /** The switcher's own words in the person's interface language; English when left out. */
+  labels?: { site: string; allSites: string };
 }
 
 // The dot + label used to come from Site.status, a lifecycle field that was
@@ -29,7 +31,7 @@ const STATUS_LABEL: Record<DomainState, string> = {
   none: 'No domain',
 };
 
-export default function SiteSwitcher({ sites, currentSiteId }: Props) {
+export default function SiteSwitcher({ sites, currentSiteId, labels = { site: 'Site', allSites: 'All sites' } }: Props) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const current = sites.find((s) => s.id === currentSiteId);
@@ -68,7 +70,7 @@ export default function SiteSwitcher({ sites, currentSiteId }: Props) {
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        <span className="ws__label">Site</span>
+        <span className="ws__label">{labels.site}</span>
         <span className="ws__current">
           {current ? (
             <>
@@ -78,7 +80,7 @@ export default function SiteSwitcher({ sites, currentSiteId }: Props) {
           ) : (
             <>
               <span className="ws__dot ws__dot--empty" aria-hidden />
-              <span className="ws__name ws__name--placeholder">All sites</span>
+              <span className="ws__name ws__name--placeholder">{labels.allSites}</span>
             </>
           )}
           <svg className="ws__chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden>

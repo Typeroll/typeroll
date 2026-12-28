@@ -242,6 +242,13 @@ export const accessTools: ToolDef[] = [
     handler: withErrorBoundary(async (_args, { client }) => ok(await client.rootGet('organization/ai'))),
   },
   {
+    name: 'read_organization_ai_usage',
+    noSite: true,
+    description: 'Read what the Organization\'s own AI keys have cost in a period: period "30d" (the last 30 days, the default) or a calendar month as YYYY-MM, both in UTC. Returns period (from and to, both included), periods (the last 30 days, then every month that has usage, newest first), total, sites (each Site with site_id, site_name and deleted for a Site removed since; site_id null is use that belongs to no Site), keys (each key by provider and last four characters, never the key, with current false for a key replaced since), purposes (assistant, check, images, workflow, site_planning) and models, each with requests, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd and unpriced_requests. cost_usd is an estimate in US dollars from the list price of the model at the time of use, not the provider\'s invoice; a request to a model without a list price (pictures) is counted in unpriced_requests and adds no cost. recorded_since is the first day there are figures for: nothing earlier is included. It covers the portal\'s built-in AI only, never MCP or the API, which use the agent\'s own model. Requires an organization API key, or a personal connection in an Organization where the person is an owner or admin.',
+    inputSchema: { period: z.string().regex(/^(30d|\d{4}-(0[1-9]|1[0-2]))$/).optional().describe('"30d" (default) or a calendar month as YYYY-MM.') },
+    handler: withErrorBoundary(async (args, { client }) => ok(await client.rootGet(`organization/ai/usage${args.period ? `?period=${encodeURIComponent(args.period)}` : ''}`))),
+  },
+  {
     name: 'set_organization_ai_key',
     noSite: true,
     description: 'Add or replace the Organization\'s own Anthropic API key for the portal\'s built-in AI assistant. Typeroll checks the key with Anthropic before saving: a rejected key returns 422 ai_key_rejected and an unreachable Anthropic 502 ai_key_unverified, and nothing is stored. The key is stored encrypted and never returned. A first key enables no Sites; replacing a key keeps the Site choice, the second-check choice and the model choice. Only call this with a key the user gave you for this purpose and their explicit go-ahead; prefer that an owner or admin enters it in the portal (Organization settings → AI assistant) so it does not pass through this conversation. Never repeat the key back. Requires an organization API key.',

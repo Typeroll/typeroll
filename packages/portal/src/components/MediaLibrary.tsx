@@ -5,7 +5,7 @@ import { filterMedia, mediaKind, MediaKindFilter, MediaThumb, mediaThumbStyles, 
 import { publicMediaUrl } from '../lib/media/presentation';
 import { MediaFinalizeError, type UploadInfo } from '../lib/media/client-upload';
 import { LIBRARY_ACCEPT_ALL, sendToLibrary, verifyLibraryUpload } from '../lib/media/library-upload';
-import { filmJobMedia, filmJobPercent, filmsInProgress, followFilmJob, libraryUploadRoute, sendLibraryFilm, siteTakesFilms, type FilmJob } from '../lib/media/library-film-upload';
+import { filmJobMedia, filmJobPercent, filmsInProgress, followFilmJob, libraryStorageMissing, libraryUploadRoute, sendLibraryFilm, siteFilmAvailability, type FilmJob } from '../lib/media/library-film-upload';
 import { openMediaPicker, openMediaUpload } from '../lib/media/media-picker-dialog';
 import { openMediaDetail } from '../lib/media/media-detail-dialog';
 import { openDeletedFiles } from '../lib/media/deleted-files-dialog';
@@ -25,6 +25,8 @@ interface UploadState {
   error?: string;
   /** What failed, when it was not the upload itself (a film that was sent but could not be prepared). */
   errorTitle?: string;
+  /** Where the refusal is fixed (the storage connection), when the Site says. */
+  settingsUrl?: string;
   /** Uploaded, but with a problem to know about (a HEIC picture); the row stays until dismissed. */
   warning?: string;
   /** What happened to the file on the way, such as a HEIC photo converted to JPEG. */
@@ -55,7 +57,13 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
   const [items, setItems] = useState<Media[]>(initialItems);
   const [uploads, setUploads] = useState<UploadState[]>([]);
   const [dragOver, setDragOver] = useState(false);
-  const [uploadStatus, setUploadStatus] = useState<{ enabled: boolean; reason?: string; missing?: string[]; settings_url?: string } | null>(null);
+  const [uploadStatus, setUploadStatus] = useState<{ enabled: boolean; reason?: string; missing?: string[]; settings_url?: string; unreachable?: boolean } | null>(null);
+  // Why the Site takes no large film (GET …/media/films `code`), when it does not.
+  const [filmCode, setFilmCode] = useState<string | undefined>(undefined);
+  // While the library's storage is not connected a chosen file is refused for that, not for its size or type.
+  const storageMissing = libraryStorageMissing(uploadStatus, filmCode);
+  const storageNow = useRef({ missing: false, settingsUrl: undefined as string | undefined });
+  storageNow.current = { missing: storageMissing, settingsUrl: uploadStatus?.settings_url };
   // A Site with a film app takes films the library's own upload refuses (larger than its limit, or a MOV), from its administrators.
   const [takesFilms, setTakesFilms] = useState(false);
   const takesFilmsNow = useRef(false);
@@ -177,7 +185,7 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
         if (!cancelled) setUploadStatus(data);
       })
       .catch(() => {
-        if (!cancelled) setUploadStatus({ enabled: false, reason: 'Could not reach the upload-status endpoint.' });
+        if (!cancelled) setUploadStatus({ enabled: false, unreachable: true, reason: 'Could not reach the upload-status endpoint.' });
       });
     return () => {
       cancelled = true;
@@ -189,8 +197,10 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
     let cancelled = false;
     unmounted.current = false;
     void (async () => {
-      const takes = await siteTakesFilms(siteId);
-      if (cancelled || !takes) return;
+      const films = await siteFilmAvailability(siteId);
+      if (cancelled) return;
+      setFilmCode(films.code);
+      if (!films.available) return;
       takesFilmsNow.current = true; setTakesFilms(true);
       const jobs = await filmsInProgress(siteId);
       if (cancelled) return;
@@ -300,7 +310,11 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
   async function runUpload(task: { id: string; file: File; siteId: string }) {
     setUploads((u) => u.map((x) => x.id === task.id ? { ...x, phase: 'uploading' } : x));
     try {
-      const route = libraryUploadRoute(task.file, takesFilmsNow.current);
+      const route = libraryUploadRoute(task.file, takesFilmsNow.current, storageNow.current.missing);
+      if (route.route === 'refused' && route.storage) {
+        setUploads((u) => u.map((x) => x.id === task.id ? { ...x, phase: 'error', errorTitle: 'Not uploaded.', error: route.reason, settingsUrl: storageNow.current.settingsUrl } : x));
+        return;
+      }
       if (route.route === 'refused') throw new Error(route.reason);
       if (route.route === 'film') {
         const job = await sendLibraryFilm(task.siteId, task.file, route.contentType, {
@@ -419,7 +433,7 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
             const files = e.target.files;
             // One file chosen (a phone usually picks one): name and describe it first.
             // A film for the film app has no description step: its files are made later.
-            if (files?.length === 1 && libraryUploadRoute(files[0]!, takesFilms).route === 'library') void uploadDescribed(files[0]!);
+            if (files?.length === 1 && libraryUploadRoute(files[0]!, takesFilms, storageMissing).route === 'library') void uploadDescribed(files[0]!);
             else if (files && files.length) void uploadFiles(Array.from(files));
             e.target.value = '';
           }}
@@ -442,6 +456,7 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
                 {u.error && (
                   <div className="media__upload-error">
                     <strong>{u.errorTitle ?? 'Upload failed.'}</strong> {u.error}
+                    {u.settingsUrl && <> <a href={u.settingsUrl}>Open Publishing</a></>}
                   </div>
                 )}
               </div>

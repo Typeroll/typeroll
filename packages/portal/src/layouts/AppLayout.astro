@@ -284,10 +284,12 @@ const initials = (session.displayName ?? session.email ?? 'U')
 
           {/* Two choices at most. With workspaces the Organization only ties them together: it is changed in the
               bar above the portal, and the menu names the workspace and the Site. */}
-          {!siteOnly && !accessGroup && <OrganizationSwitcher client:load organizations={organizations} currentOrgId={session.orgId!} managed={externalAccessActive()} />}
+          {!siteOnly && !accessGroup && <OrganizationSwitcher client:load organizations={organizations} currentOrgId={session.orgId!} managed={externalAccessActive()} label={t('switcher.organization')} />}
+          {/* The portal translates the level it has a word for (the shared term "workspace"); another provider word reads as given. */}
           {!siteOnly && accessGroup && <AccessGroupSwitcher client:load orgId={session.orgId!} currentId={accessGroup.current.id!} words={accessGroup.words}
+            translated={accessGroup.words.singular.toLowerCase() === 'workspace' ? t('switcher.workspace') : undefined}
             groups={accessGroup.groups.map(group => ({ id: group.id!, name: group.name }))} />}
-          <SiteSwitcher client:load sites={sites} currentSiteId={siteId} />
+          <SiteSwitcher client:load sites={sites} currentSiteId={siteId} labels={{ site: t('switcher.site'), allSites: t('switcher.all_sites') }} />
           {siteId && activeSiteMember && activeContext?.site_member && (
             <div class={`shared-badge shared-badge--${activePermission}`} title="You were invited to this site. The organization that owns it decides who has access.">
               <Icon name="UserCheck" /> Invited · {activeContext.site_member.role}
@@ -298,7 +300,8 @@ const initials = (session.displayName ?? session.email ?? 'U')
               <Icon name="Share2" /> Shared · {activePermission}
             </div>
           )}
-          {siteId && <VersionPicker client:load siteId={siteId} versions={siteVersions} currentVersionId={currentVersionId} canManage={!!activeContext && requirePermission(activeContext, 'admin').ok} />}
+          {siteId && <VersionPicker client:load siteId={siteId} versions={siteVersions} currentVersionId={currentVersionId} canManage={!!activeContext && requirePermission(activeContext, 'admin').ok}
+            labels={{ version: t('switcher.version'), main: t('switcher.main_version') }} />}
         </div>
 
         <nav class="app-sidebar__nav" aria-label={t('nav.main')} data-scroll-fade>

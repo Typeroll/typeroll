@@ -1,0 +1,30 @@
+/* AI usage of the Organization's own keys (/app/settings/ai-assistant/usage). */
+.ai-usage { max-width: 860px; }
+.ai-usage__period { display: flex; align-items: flex-end; gap: 0.75rem; flex-wrap: wrap; }
+.ai-usage__period .field { flex: 0 1 16rem; min-width: 0; }
+.ai-usage__total { font-size: 2rem; font-weight: 600; line-height: 1.2; }
+.ai-usage__facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.75rem 1.5rem; margin: 0; }
+.ai-usage__facts dt { font-size: 0.8rem; color: var(--color-text-muted); }
+.ai-usage__facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+.ai-usage__table-card { padding: 0; overflow-x: auto; }
+.ai-usage__table-card > h2 { padding: 1rem 1rem 0.75rem; font-size: 1.1rem; }
+.ai-usage__table { width: 100%; border-collapse: collapse; }
+.ai-usage__table th { text-align: left; padding: 0.75rem 1rem; background: var(--color-bg); font-size: 0.875rem; }
+.ai-usage__table tbody tr, .ai-usage__table tfoot tr { border-top: 1px solid var(--color-border); }
+.ai-usage__table td { padding: 0.75rem 1rem; vertical-align: top; }
+.ai-usage__table tfoot td { font-weight: 600; }
+.ai-usage__table .ai-usage__number { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ai-usage__tag {
+  display: inline-block; margin-left: 0.4rem; padding: 1px 8px; border-radius: 999px;
+  font-size: 0.8rem; background: var(--color-bg); border: 1px solid var(--color-border);
+}
+@media (max-width: 640px) {
+  .ai-usage__period .field { flex: 1 1 100%; }
+  .ai-usage__table thead { display: none; }
+  .ai-usage__table tr, .ai-usage__table td { display: block; }
+  .ai-usage__table td { padding: 0.25rem 1rem; }
+  .ai-usage__table td:first-child { padding-top: 0.75rem; font-weight: 500; }
+  .ai-usage__table td:last-child { padding-bottom: 0.75rem; }
+  .ai-usage__table .ai-usage__number { text-align: left; }
+  .ai-usage__table td[data-label]::before { content: attr(data-label) ": "; color: var(--color-text-muted); font-size: 0.8rem; font-weight: 400; }
+}

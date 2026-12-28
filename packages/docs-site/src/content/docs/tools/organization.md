@@ -663,6 +663,7 @@ an owner or admin chooses. MCP and the API never depend on it.
 | Choose the models          | `set_organization_ai_models`          | `PUT /organization/ai/models`                      | Organization key |
 | Add another provider's key | `set_organization_ai_provider_key`    | `PUT /organization/ai/providers/{provider}/key`    | Organization key |
 | Remove it                  | `remove_organization_ai_provider_key` | `DELETE /organization/ai/providers/{provider}/key` | Organization key |
+| Read usage and cost        | `read_organization_ai_usage`          | `GET /organization/ai/usage`                       | Organization key |
 
 A personal connection needs an Organization where the person is an owner or
 admin. The key is verified with Anthropic before it is stored and is never
@@ -677,6 +678,10 @@ installed Core release, the newest model of the family is used, and a newer
 model arrives with a Core release. A family of another provider needs that
 provider's key first (`set_organization_ai_provider_key`, for example
 `openai`).
+`read_organization_ai_usage` returns what the keys have cost in the last 30
+days (`period: "30d"`, the default) or a calendar month (`YYYY-MM`, UTC): the
+total and the cost per Site, key, purpose and model, as an estimate in US
+dollars from list prices.
 Details and error codes are in
 [Set up the built-in AI assistant](../../guides/ai-assistant/).
 

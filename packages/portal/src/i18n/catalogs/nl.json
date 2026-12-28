@@ -48,5 +48,11 @@
   "nav.main": "Hoofdnavigatie",
   "nav.brand": "Typeroll — naar start",
   "nav.your_account": "Je account",
+  "switcher.organization": "Organisatie",
+  "switcher.workspace": "Werkruimte",
+  "switcher.site": "Site",
+  "switcher.all_sites": "Alle sites",
+  "switcher.version": "Versie",
+  "switcher.main_version": "Hoofdversie",
   "language.label": "Taal"
 }

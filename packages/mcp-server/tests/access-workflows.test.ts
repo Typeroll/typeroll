@@ -240,7 +240,7 @@ describe('organization AI assistant tools', () => {
     const s = await session();
     try {
       const { tools } = await s.client.listTools();
-      for (const name of ['read_organization_ai_settings', 'set_organization_ai_key', 'remove_organization_ai_key', 'set_organization_ai_site_access', 'set_organization_ai_review', 'set_organization_ai_models']) {
+      for (const name of ['read_organization_ai_settings', 'read_organization_ai_usage', 'set_organization_ai_key', 'remove_organization_ai_key', 'set_organization_ai_site_access', 'set_organization_ai_review', 'set_organization_ai_models']) {
         const tool = tools.find(t => t.name === name);
         expect(tool, name).toBeDefined();
         expect(tool!.inputSchema.properties ?? {}, name).not.toHaveProperty('site_id');
@@ -288,7 +288,7 @@ describe('organization AI assistant tools', () => {
     await client.connect(b);
     try {
       for (const [name, effect] of [
-        ['read_organization_ai_settings', 'read'], ['set_organization_ai_key', 'admin'],
+        ['read_organization_ai_settings', 'read'], ['read_organization_ai_usage', 'read'], ['set_organization_ai_key', 'admin'],
         ['remove_organization_ai_key', 'admin'], ['set_organization_ai_site_access', 'admin'],
         ['set_organization_ai_review', 'admin'], ['set_organization_ai_models', 'admin'],
       ] as const) {

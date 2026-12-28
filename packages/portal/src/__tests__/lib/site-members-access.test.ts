@@ -131,7 +131,7 @@ describe('requireSiteAccess and loadSiteContext for site members', () => {
     }
     expect(await load(`/app/sites/${SIBLING}`, SIBLING)).toEqual({ redirect: '/onboarding' });
     as(WITH_ORG);
-    expect(await load(`/app/sites/${SIBLING}`, SIBLING)).toEqual({ redirect: '/app' });
+    expect(await load(`/app/sites/${SIBLING}`, SIBLING)).toEqual({ redirect: `/app?site_unavailable=${SIBLING}` });
   });
 
   it('removing the membership ends access on the next request', async () => {

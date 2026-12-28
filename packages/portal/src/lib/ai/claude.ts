@@ -13,11 +13,15 @@
 // parameter are sent. A refusal arrives as a normal response with
 // `stop_reason: 'refusal'`; it and an answer cut off before any text are
 // failures, not empty results.
+//
+// Every answered request is added to the Organization's usage ledger
+// (usage-ledger.ts) for the Site, whatever becomes of the answer.
 
 import type Anthropic from '@anthropic-ai/sdk';
 import { PRIMARY_PROVIDER, assistantFamily, familyModel, modelProvider } from './models';
 import { AiNotEnabledError, getAnthropicForSite, readAiSettings, resolveProviderKey, settingsHaveProvider, type AiScope } from './organization-ai';
 import { organizationModels } from './provider-models';
+import { recordAiUsage, type AiUsagePurpose } from './usage-ledger';
 
 // Also the floor: a caller's own limit was set when thinking did not count,
 // so a smaller one would now cut the answer off.
@@ -29,22 +33,36 @@ async function client(scope: AiScope): Promise<Anthropic> {
   return c;
 }
 
+export interface GenerateOptions {
+  maxTokens?: number;
+  /** What the request is for in the usage ledger; an AI workflow unless named. */
+  purpose?: AiUsagePurpose;
+}
+
 export async function generateText(
   scope: AiScope,
   system: string,
   user: string,
-  opts: { maxTokens?: number } = {}
+  opts: GenerateOptions = {}
 ): Promise<string> {
+  const purpose = opts.purpose ?? 'workflow';
   const settings = await readAiSettings(scope.orgId);
   const model = familyModel(assistantFamily(settings, provider => settingsHaveProvider(settings, provider))).id;
   const maxTokens = Math.max(opts.maxTokens ?? 0, DEFAULT_MAX_TOKENS);
-  if (modelProvider(model) !== PRIMARY_PROVIDER) return generateElsewhere(scope, model, system, user, maxTokens);
+  if (modelProvider(model) !== PRIMARY_PROVIDER) return generateElsewhere(scope, model, system, user, maxTokens, purpose);
   const c = await client(scope);
   const res = await c.messages.create({
     model,
     max_tokens: maxTokens,
     system,
     messages: [{ role: 'user', content: user }],
+  });
+  // The pinned SDK's types predate the cache counts.
+  const used = (res.usage ?? {}) as { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null };
+  await recordAiUsage({
+    orgId: scope.orgId, siteId: scope.siteId, provider: PRIMARY_PROVIDER, model, purpose,
+    input_tokens: used.input_tokens ?? 0, output_tokens: used.output_tokens ?? 0,
+    cache_read_tokens: used.cache_read_input_tokens ?? 0, cache_write_tokens: used.cache_creation_input_tokens ?? 0,
   });
   // The pinned SDK's types predate these stop reasons.
   const stopReason = res.stop_reason as string | null;
@@ -61,7 +79,7 @@ export async function generateText(
 }
 
 /** The same request on a model of another provider. */
-async function generateElsewhere(scope: AiScope, modelId: string, system: string, user: string, maxTokens: number): Promise<string> {
+async function generateElsewhere(scope: AiScope, modelId: string, system: string, user: string, maxTokens: number, purpose: AiUsagePurpose): Promise<string> {
   const provider = modelProvider(modelId);
   if (!await resolveProviderKey(scope, provider)) throw new AiNotEnabledError();
   const models = organizationModels(asked => resolveProviderKey(scope, asked));
@@ -71,6 +89,13 @@ async function generateElsewhere(scope: AiScope, modelId: string, system: string
     systemPrompt: system,
     messages: [{ role: 'user', content: [{ type: 'text', text: user }], timestamp: Date.now() }],
   }, { maxTokens } as never);
+  if (answer.usage) {
+    await recordAiUsage({
+      orgId: scope.orgId, siteId: scope.siteId, provider, model: modelId, purpose,
+      input_tokens: answer.usage.input ?? 0, output_tokens: answer.usage.output ?? 0,
+      cache_read_tokens: answer.usage.cacheRead ?? 0, cache_write_tokens: answer.usage.cacheWrite ?? 0,
+    });
+  }
   if (answer.stopReason === 'error') throw new Error(answer.errorMessage || 'The model could not answer.');
   const text = answer.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n').trim();
   if (!text && answer.stopReason === 'length') {
@@ -84,7 +109,7 @@ export async function generateJson<T>(
   scope: AiScope,
   system: string,
   user: string,
-  opts: { maxTokens?: number } = {}
+  opts: GenerateOptions = {}
 ): Promise<T> {
   const text = await generateText(
     scope,

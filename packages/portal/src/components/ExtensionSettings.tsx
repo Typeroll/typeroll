@@ -424,7 +424,8 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
         {!items.length && <div className="extensions__empty">
           <Blocks size={28} aria-hidden="true" />
           <h3>No extensions installed yet</h3>
-          <p>Choose one from the catalog or install a private extension above.</p>
+          {/* The catalog is named only when it lists something to choose. */}
+          <p>{catalog.length > 0 ? 'Choose one from the catalog or install a private extension above.' : 'Install a private extension above.'}</p>
         </div>}
       </div>
     </section>

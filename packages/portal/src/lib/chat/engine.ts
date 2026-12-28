@@ -17,6 +17,7 @@ import {
   type Conversation, type ConversationView, type Storage, type Wake,
 } from '@earendil-works/pi-durable';
 import type { ChatActionSummary, ChatAttachmentRef, ChatMediaItem, ChatSnapshot, ChatSnapshotMessage, ChatToolCallSummary, ChatUsage } from './types';
+import type { ModelUsageTotal } from '../ai/usage-ledger';
 
 export const MAX_MODEL_REQUESTS = 30;
 export const MAX_TOOL_CALLS = 80;
@@ -65,6 +66,8 @@ export interface ChatEngineHost {
   hydrate?(messages: readonly ModelMessage[]): Promise<readonly ModelMessage[]>;
   /** Remarks of the reviewing model on the turn's changes; empty when it has none. */
   review?(writes: readonly TurnWrite[], answer: string): Promise<string[]>;
+  /** Called with what each model has answered so far, when a run ends or the transcript grows, and once when the conversation opens. */
+  spent?(totals: ModelUsageTotal[]): void;
   /** Called with every change readers should see. */
   changed?(working: boolean): void;
   report?(error: unknown, where: string): void;
@@ -122,6 +125,8 @@ export class ChatEngine {
   #working = false;
   #turn = { requests: 0, calls: 0, writes: [] as TurnWrite[], reviewed: false, ended: false };
   #offered = '';
+  /** Transcript entries when the host was last told what the models have used. */
+  #counted = -1;
   readonly #listeners = new Set<(revision: number) => void>();
 
   private constructor(harness: Harness, root: Conversation, host: ChatEngineHost, view: ConversationView) {
@@ -187,6 +192,8 @@ export class ChatEngine {
     const state = await root.viewState(context);
     engine = new ChatEngine(harness, root, host, state.value);
     const created = engine;
+    // What the transcript already holds, before anything new is added to it.
+    created.spent(state.value, true);
     state.subscribe((value: ConversationView) => created.advance(value));
     return engine;
   }
@@ -255,6 +262,14 @@ export class ChatEngine {
       try { listener(this.#revision); } catch (error) { this.#host.report?.(error, 'chat/listener'); }
     }
     if (ended || working) this.#host.changed?.(working);
+    this.spent(view, ended);
+  }
+
+  /** Tell the host what the models have used, when the transcript has grown or a run has ended. */
+  private spent(view: ConversationView, always: boolean): void {
+    if (!this.#host.spent || (!always && view.entries.length === this.#counted)) return;
+    this.#counted = view.entries.length;
+    try { this.#host.spent(usageByModel(view)); } catch (error) { this.#host.report?.(error, 'chat/usage'); }
   }
 
   /** Count a model request, and end a run whose model goes on asking after the limit told it to answer. */
@@ -321,23 +336,49 @@ function shownName(name: string, args: Record<string, unknown> | undefined): str
   return name === 'call_tool' && typeof args?.name === 'string' ? args.name : name;
 }
 
+interface AnsweredMessage { role?: string; provider?: string; model?: string; usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: { total?: number } } }
+
+/** The model's answers in the transcript that report what they used. */
+function* answered(view: ConversationView): Generator<AnsweredMessage & { usage: NonNullable<AnsweredMessage['usage']> }> {
+  for (const entry of view.entries) {
+    for (const message of ((entry as { model?: unknown[] }).model ?? []) as AnsweredMessage[]) {
+      if (message.role === 'assistant' && message.usage) yield message as AnsweredMessage & { usage: NonNullable<AnsweredMessage['usage']> };
+    }
+  }
+}
+
 /** What the conversation's requests to the model have used, as the provider reported each. */
 export function usageOf(view: ConversationView): ChatUsage {
   const usage: ChatUsage = { requests: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: 0, models: [] };
-  for (const entry of view.entries) {
-    for (const message of ((entry as { model?: unknown[] }).model ?? []) as Array<{ role?: string; model?: string; usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: { total?: number } } }>) {
-      if (message.role !== 'assistant' || !message.usage) continue;
-      usage.requests += 1;
-      usage.input_tokens += message.usage.input ?? 0;
-      usage.output_tokens += message.usage.output ?? 0;
-      usage.cache_read_tokens += message.usage.cacheRead ?? 0;
-      usage.cache_write_tokens += message.usage.cacheWrite ?? 0;
-      usage.cost_usd += message.usage.cost?.total ?? 0;
-      if (message.model && !usage.models.includes(message.model)) usage.models.push(message.model);
-    }
+  for (const message of answered(view)) {
+    usage.requests += 1;
+    usage.input_tokens += message.usage.input ?? 0;
+    usage.output_tokens += message.usage.output ?? 0;
+    usage.cache_read_tokens += message.usage.cacheRead ?? 0;
+    usage.cache_write_tokens += message.usage.cacheWrite ?? 0;
+    usage.cost_usd += message.usage.cost?.total ?? 0;
+    if (message.model && !usage.models.includes(message.model)) usage.models.push(message.model);
   }
   usage.cost_usd = Math.round(usage.cost_usd * 1e6) / 1e6;
   return usage;
+}
+
+/** The same, kept apart by the model that answered: what the usage ledger counts (lib/ai/usage-ledger.ts). */
+export function usageByModel(view: ConversationView): ModelUsageTotal[] {
+  const totals = new Map<string, ModelUsageTotal>();
+  for (const message of answered(view)) {
+    if (!message.model) continue;
+    const key = `${message.provider ?? ''}|${message.model}`;
+    let total = totals.get(key);
+    if (!total) totals.set(key, total = { provider: message.provider ?? '', model: message.model, requests: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: 0 });
+    total.requests += 1;
+    total.input_tokens += message.usage.input ?? 0;
+    total.output_tokens += message.usage.output ?? 0;
+    total.cache_read_tokens += message.usage.cacheRead ?? 0;
+    total.cache_write_tokens += message.usage.cacheWrite ?? 0;
+    total.cost_usd += message.usage.cost?.total ?? 0;
+  }
+  return [...totals.values()];
 }
 
 export function project(view: ConversationView): ChatSnapshotMessage[] {

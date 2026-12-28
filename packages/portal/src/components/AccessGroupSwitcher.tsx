@@ -14,14 +14,16 @@ export function accessGroupHref(orgId: string, groupId: string): string {
  * in the Organization. Shown with one group too, so the level is always visible; then there is nothing to open.
  * Each choice is a plain link, so it works before the page's scripts have loaded.
  */
-export default function AccessGroupSwitcher({ orgId, groups, currentId, words }: {
+export default function AccessGroupSwitcher({ orgId, groups, currentId, words, translated }: {
   orgId: string; groups: AccessGroupChoice[]; currentId: string; words: AccessGroupWords;
+  /** The level's name in the person's interface language, when the portal has a word for it; else the provider's word. */
+  translated?: string;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const current = groups.find(group => group.id === currentId);
-  const label = titled(words.singular);
+  const label = translated ?? titled(words.singular);
 
   useEffect(() => {
     if (!open) return;

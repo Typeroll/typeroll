@@ -74,8 +74,40 @@ last build.
 
 This is exactly what `merge_branch` lands on `main`. Merging snapshots each
 replaced document on `main` first, so individual pages and partials can be
-restored from their history afterwards. The branch stays in place after a
-merge.
+restored from their history afterwards.
+
+## After a merge
+
+The branch stays in place after a merge, so you can keep working on it. The
+portal's version picker, `list_versions` and `GET /versions` all keep listing
+it until `delete_branch` removes it. Each branch in the list says whether it
+was merged:
+
+| Field            | Meaning                                                                             |
+| ---------------- | ----------------------------------------------------------------------------------- |
+| `kind`           | `main` or `branch`.                                                                 |
+| `last_merged_at` | When a merge last applied the branch's changes to `main` (ISO 8601). Absent: never. |
+
+```json
+{
+  "versions": [
+    { "id": "main", "name": "Main", "kind": "main" },
+    {
+      "id": "home-redesign",
+      "name": "Home redesign",
+      "kind": "branch",
+      "base_version_id": "main",
+      "robots_blocked": true,
+      "last_merged_at": "2026-12-28T09:30:00.000Z"
+    }
+  ]
+}
+```
+
+A merge that applied nothing does not set `last_merged_at`, and a branch merged
+before Typeroll CMS recorded the field has none. A merged branch may have
+changed since: `diff_version` says what it holds that `main` does not. Delete a
+branch you are done with to take it out of the list.
 
 ## Reset or delete
 

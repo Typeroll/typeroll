@@ -10,7 +10,9 @@ const SWITCHED_KEY = 'typeroll:organization-switched';
  * nothing changes until a person picks an organization in the open menu:
  * arrow keys on a closed control, or a stray scroll, cannot switch it.
  */
-export default function OrganizationSwitcher({ organizations, currentOrgId, managed = false }: {
+export default function OrganizationSwitcher({ organizations, currentOrgId, managed = false, label = 'Organization' }: {
+  /** The level's name in the person's interface language; English when left out. */
+  label?: string;
   /** An external access provider decides access: Organizations are not created here. */
   managed?: boolean;
   organizations: OrganizationChoice[]; currentOrgId?: string;
@@ -102,7 +104,7 @@ export default function OrganizationSwitcher({ organizations, currentOrgId, mana
       disabled={busy || !hydrated}
       onClick={() => setOpen((value) => !value)}
     >
-      <span className="organization-switcher__label">Organization</span>
+      <span className="organization-switcher__label">{label}</span>
       <span className="organization-switcher__current">
         <span className="organization-switcher__name">{busy ? 'Switching…' : currentName}</span>
         <svg className="organization-switcher__chevron" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">

@@ -10,6 +10,8 @@ interface Props {
   currentVersionId: string;
   /** May create, promote, reset and delete branches, as the versions API decides (an administrator of an active site). */
   canManage?: boolean;
+  /** The picker's own words in the person's interface language; English when left out. */
+  labels?: { version: string; main: string };
 }
 
 interface ChangeSet { added: string[]; modified: string[]; deleted: string[] }
@@ -69,8 +71,34 @@ export function syncConfirmation(action: SyncAction, name: string, diff: Version
     };
 }
 
-export default function VersionPicker({ siteId, versions, currentVersionId, canManage = false }: Props) {
+/** What the menu says under a version's name. */
+export function versionMeta(version: Pick<SiteVersion, 'kind' | 'robots_blocked' | 'last_merged_at'>): string {
+  if (version.kind === 'main') return 'production';
+  return ['branch', ...(version.last_merged_at ? ['merged'] : []), ...(version.robots_blocked ? ['robots-blocked'] : [])].join(' · ');
+}
+
+/** The Site's versions as the versions API lists them now; null when they cannot be read. */
+export async function currentVersions(siteId: string, fetchImpl: typeof fetch = fetch): Promise<SiteVersion[] | null> {
+  try {
+    const response = await fetchImpl(`/api/sites/${encodeURIComponent(siteId)}/versions`);
+    const list = response.ok ? (await response.json() as { versions?: unknown }).versions : null;
+    return Array.isArray(list) && list.length ? list as SiteVersion[] : null;
+  } catch { return null; }
+}
+
+export default function VersionPicker({ siteId, versions: loaded, currentVersionId, canManage = false, labels = { version: 'Version', main: 'Main' } }: Props) {
+  // The main version has no name of its own: it reads in the person's language. A branch keeps the name it was given.
+  const nameOf = (version: SiteVersion | undefined): string => !version || version.kind === 'main' ? labels.main : version.name;
+  // The list the page was rendered with, replaced by the versions API's when the menu opens: a branch made, merged
+  // or deleted since (by the assistant, an API client or another tab) shows as the API lists it.
+  const [versions, setVersions] = useState(loaded);
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    let stopped = false;
+    void currentVersions(siteId).then(list => { if (list && !stopped) setVersions(list); });
+    return () => { stopped = true; };
+  }, [open, siteId]);
   const [error, setError] = useState<string | null>(null);
   // The running step of promote, reset or delete, shown in the menu.
   const [busy, setBusy] = useState<string | null>(null);
@@ -142,10 +170,10 @@ export default function VersionPicker({ siteId, versions, currentVersionId, canM
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
         >
-          <span className="vp__label">Version</span>
+          <span className="vp__label">{labels.version}</span>
           <span className="vp__current">
             <span className={`vp__pip vp__pip--${current?.kind ?? 'main'}`} aria-hidden />
-            <span className="vp__name">{current?.name ?? 'Main'}</span>
+            <span className="vp__name">{nameOf(current)}</span>
             <svg className="vp__chev" width="11" height="11" viewBox="0 0 12 12" aria-hidden>
               <path d="M2.5 4.5L6 8l3.5-3.5" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
@@ -169,9 +197,9 @@ export default function VersionPicker({ siteId, versions, currentVersionId, canM
               >
                 <span className={`vp__pip vp__pip--${v.kind}`} aria-hidden />
                 <span className="vp__item-body">
-                  <span className="vp__item-name">{v.name}</span>
+                  <span className="vp__item-name">{nameOf(v)}</span>
                   <span className="vp__item-meta">
-                    {v.kind === 'main' ? 'production' : v.robots_blocked ? 'branch · robots-blocked' : 'branch'}
+                    {versionMeta(v)}
                   </span>
                 </span>
                 {v.id === currentVersionId && (

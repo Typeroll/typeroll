@@ -4,6 +4,7 @@ import OrganizationAiSettings from '../../../components/OrganizationAiSettings';
 import { requireOrganizationOwnerOrAdmin } from '../../../lib/access';
 import { aiSettingsSummary } from '../../../lib/ai/organization-ai';
 import { AI_SETTINGS_REFUSAL } from '../../../lib/ai/http';
+import { AI_USAGE_PATH } from '../../../lib/ai/usage-ledger';
 import { organizationMembership } from '../../../lib/organization-session';
 
 // Organization owners and admins only, like Publishing. The page carries the
@@ -15,7 +16,10 @@ const organization = await organizationMembership(guard.value.userId, guard.valu
 const summary = await aiSettingsSummary(guard.value.orgId);
 ---
 <AppLayout title="AI assistant">
-  <div class="app-header"><h1>AI assistant</h1></div>
+  <div class="app-header">
+    <h1>AI assistant</h1>
+    <a class="btn btn--secondary" href={AI_USAGE_PATH}>Usage and cost</a>
+  </div>
   <p style="max-width: 760px;">The built-in AI assistant for <strong>{organization?.name ?? 'your organization'}</strong>. It is off until you add your organization’s own Anthropic API key and choose its sites.</p>
   <p class="muted" style="max-width: 760px; margin-bottom: 1.5rem;">This setting does not affect MCP or the API. Anyone with access to a site can always connect their own AI agent under <a href="/app/settings/ai-connections">AI connections</a>.</p>
   <OrganizationAiSettings client:load organizationName={organization?.name ?? 'your organization'} initial={summary} />

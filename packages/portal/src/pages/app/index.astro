@@ -6,7 +6,7 @@ import SiteDeletedNotice from '../../components/SiteDeletedNotice.astro';
 import { getSession } from '../../lib/auth';
 import { getStore } from '../../lib/datastore';
 import { hydrateSharedSites, listPendingShares } from '../../lib/shares';
-import { siteOwnerLink } from '../../lib/access';
+import { SITE_UNAVAILABLE_PARAM, siteOwnerLink } from '../../lib/access';
 import { paths, isArchivedSite, isDemoSite, SITE_ROLE_LABELS, SITE_CAPABILITY_LABELS } from '@typeroll/shared';
 import { listSiteMemberships } from '../../lib/site-member-access';
 import { pageNavigation } from '../../lib/access-provider/navigation';
@@ -106,6 +106,8 @@ const addresses = new Map(await Promise.all([
 // the person chooses here. Only sites this page already lists are offered.
 const ambiguousSite = Astro.url.searchParams.get('ambiguous_site')?.slice(0, 128) ?? '';
 const ambiguousChoices = ambiguousSite ? reachedById.get(ambiguousSite) ?? [] : [];
+// A Site address that opened nothing: the Site does not exist, or none of the person's Organizations reaches it (lib/access.ts).
+const unavailableSite = Astro.url.searchParams.get(SITE_UNAVAILABLE_PARAM)?.slice(0, 128) ?? '';
 const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
 ---
 <AppLayout title="Dashboard" preloaded={{ siteMemberships: memberships, ownedSites: allSites, sharedSites: sharedWithOrganization, navigation, accessGroup }}>
@@ -118,6 +120,12 @@ const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
     {orgId && <a href="/app/sites/new" class="btn">+ New site</a>}
   </div>
   <SiteDeletedNotice />
+
+  {unavailableSite && (
+    <section class="card text-sm" role="alert" style="margin-bottom: 2rem;" data-site-unavailable>
+      <p style="margin: 0;">No Site <code>{unavailableSite}</code> is available to you.</p>
+    </section>
+  )}
 
   {ambiguousChoices.length > 1 && (
     <section class="card text-sm" role="alert" style="margin-bottom: 2rem;" data-ambiguous-site>

@@ -24,6 +24,7 @@ import type { SiteMemberGrant } from './site-authority';
 import { contentLimitRefusal, contentWriteAllowed } from './content-limit';
 import { safeReturnPath } from './return-path';
 import { shareGrantsAccess } from './shares';
+import { listOrganizations } from './organization-session';
 
 export type GuardResult<T> = { ok: true; value: T } | { ok: false; response: Response };
 
@@ -521,7 +522,31 @@ export async function loadSiteContext(
   if (!ctx && isPendingSession(session)) return { redirect: '/onboarding' };
   if (ctx && await organizationRequestRefusal(ctx.owner_org_id)) return { redirect: `/app/settings/access?site=${encodeURIComponent(siteId)}` };
   if (ctx && siteMemberSurfaceDenied(ctx)) return { redirect: `/app/sites/${encodeURIComponent(siteId)}` };
-  return ctx ? await withContentWrite(ctx) : { redirect: '/app' };
+  return ctx ? await withContentWrite(ctx) : { redirect: await unreachableSiteRedirect(session, siteId, astro.locals.versionId, astro.url) };
+}
+
+/** The dashboard's notice for a Site address that opens nothing for this person (pages/app/index.astro). */
+export const SITE_UNAVAILABLE_PARAM = 'site_unavailable';
+
+/**
+ * Where a page goes when the Site does not open in the Organization the person works in. When exactly one
+ * of their other Organizations reaches it, the portal opens it there: through /app/switch, which selects
+ * the Organization as the organization switcher does and asks first when the link came from another site.
+ * Otherwise the dashboard says that no such Site is available. Each Organization is asked with the same
+ * resolver as the page itself, so the Site opens after the switch; nothing is selected or granted here.
+ */
+async function unreachableSiteRedirect(session: Session, siteId: string, requestedVersionId: string | undefined, url?: URL): Promise<string> {
+  const reached: string[] = [];
+  for (const organization of await listOrganizations(session)) {
+    if (organization.id === session.orgId) continue;
+    const there = await resolveSiteContextOrConflict({ ...session, orgId: organization.id }, siteId, requestedVersionId);
+    if (there && !('conflict' in there)) reached.push(organization.id);
+  }
+  if (reached.length !== 1) return `/app?${SITE_UNAVAILABLE_PARAM}=${encodeURIComponent(siteId)}`;
+  const sitePath = `/app/sites/${encodeURIComponent(siteId)}`;
+  const asked = url ? safeReturnPath(`${url.pathname}${url.search}`) : null;
+  const next = asked && (asked === sitePath || asked.startsWith(`${sitePath}/`) || asked.startsWith(`${sitePath}?`)) ? asked : sitePath;
+  return `/app/switch?organization_id=${encodeURIComponent(reached[0]!)}&next=${encodeURIComponent(next)}`;
 }
 
 /**

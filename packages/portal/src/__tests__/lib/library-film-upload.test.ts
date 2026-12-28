@@ -4,7 +4,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import {
-  FILM_POLL_FAILURES, filmContentType, filmJobMedia, filmJobPercent, filmsInProgress, followFilmJob, libraryUploadRoute, sendLibraryFilm, siteTakesFilms, type FilmJob,
+  FILM_POLL_FAILURES, filmContentType, filmJobMedia, filmJobPercent, filmsInProgress, followFilmJob, libraryStorageMissing, libraryUploadRoute, sendLibraryFilm, siteFilmAvailability, siteTakesFilms, type FilmJob,
 } from '../../lib/media/library-film-upload';
 
 const MB = 1024 * 1024;
@@ -41,6 +41,31 @@ describe('libraryUploadRoute', () => {
     expect(libraryUploadRoute(file('a.mov', 'video/quicktime', 4 * 1024 * MB + 1), true)).toEqual({ route: 'refused', reason: 'A film can be up to 4 GB.' });
   });
 
+  it('refuses every file for the storage, never for its size, while the library takes no uploads', () => {
+    const film = { route: 'refused', reason: 'This film cannot be saved: media storage is not connected.', storage: true };
+    const other = { route: 'refused', reason: 'This file cannot be saved: media storage is not connected.', storage: true };
+    // The 40 MB film of a Site with the film app but no storage, and the same film on a Site without the app.
+    expect(libraryUploadRoute(file('a.mp4', 'video/mp4', 40 * MB), false, true)).toEqual(film);
+    expect(libraryUploadRoute(file('a.mp4', 'video/mp4', 40 * MB), true, true)).toEqual(film);
+    expect(libraryUploadRoute(file('a.mov', '', MB), false, true)).toEqual(film);
+    expect(libraryUploadRoute(file('a.mov', 'video/quicktime', 5 * 1024 * MB), true, true)).toEqual(film);
+    expect(libraryUploadRoute(file('a.jpg', 'image/jpeg', 40 * MB), true, true)).toEqual(other);
+    expect(libraryUploadRoute(file('a.mp3', 'audio/mpeg', MB), false, true)).toEqual(other);
+    for (const chosen of [file('a.mp4', 'video/mp4', 40 * MB), file('a.jpg', 'image/jpeg', 40 * MB), file('a.mp3', 'audio/mpeg', 40 * MB)]) {
+      const route = libraryUploadRoute(chosen, false, true);
+      expect(route.route === 'refused' && route.reason).not.toMatch(/MB|GB|Shorten|resolution|bit rate/);
+    }
+  });
+
+  it('counts the storage as missing from the upload status or the film answer, not from a status that could not be read', () => {
+    expect(libraryStorageMissing(null)).toBe(false);
+    expect(libraryStorageMissing({ enabled: true })).toBe(false);
+    expect(libraryStorageMissing({ enabled: false })).toBe(true);
+    expect(libraryStorageMissing({ enabled: false, unreachable: true })).toBe(false);
+    expect(libraryStorageMissing(null, 'film_storage_required')).toBe(true);
+    expect(libraryStorageMissing({ enabled: true }, 'film_app_required')).toBe(false);
+  });
+
   it('names a film\'s type from its name when the browser gives none', () => {
     expect(filmContentType(file('a.qt', 'application/octet-stream', 1))).toBe('video/quicktime');
     expect(filmContentType(file('a.m4v', '', 1))).toBe('video/mp4');
@@ -54,6 +79,15 @@ describe('siteTakesFilms', () => {
     expect(await siteTakesFilms('site', (async () => json({ available: false, code: 'film_app_required' })) as typeof fetch)).toBe(false);
     expect(await siteTakesFilms('site', (async () => json({ error: 'no' }, 401)) as typeof fetch)).toBe(false);
     expect(await siteTakesFilms('site', (async () => { throw new Error('offline'); }) as typeof fetch)).toBe(false);
+  });
+});
+
+describe('siteFilmAvailability', () => {
+  it('carries the Site\'s code for why it takes no film', async () => {
+    expect(await siteFilmAvailability('site', (async () => json({ available: true })) as typeof fetch)).toEqual({ available: true });
+    expect(await siteFilmAvailability('site', (async () => json({ available: false, code: 'film_storage_required' })) as typeof fetch)).toEqual({ available: false, code: 'film_storage_required' });
+    expect(await siteFilmAvailability('site', (async () => json({ error: 'no' }, 401)) as typeof fetch)).toEqual({ available: false });
+    expect(await siteFilmAvailability('site', (async () => { throw new Error('offline'); }) as typeof fetch)).toEqual({ available: false });
   });
 });
 
