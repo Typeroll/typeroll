@@ -11,12 +11,53 @@ export interface ChatAttachmentRef {
   upload_id?: string;
 }
 
+/** Where the person talking with the assistant is: it decides how the assistant describes where things are done. */
+export const CHAT_CLIENTS = ['portal', 'mobile_app'] as const;
+export type ChatClient = typeof CHAT_CLIENTS[number];
+
+/**
+ * What kind of thing an action changed. The ids are the ones the API uses
+ * for that resource: a page id, a content type id (`name`), a media id, a
+ * branch's version id. `site_fields` and `settings` are one per site and
+ * have no id.
+ */
+export const CHAT_ACTION_ITEM_TYPES = [
+  'page', 'partial', 'page_template', 'content_type', 'block_type', 'block_template', 'menu', 'snippet', 'site_fields',
+  'media', 'redirect', 'style', 'form', 'taxonomy', 'settings', 'branch',
+] as const;
+export type ChatActionItemType = typeof CHAT_ACTION_ITEM_TYPES[number];
+
+export interface ChatActionItem {
+  type: ChatActionItemType;
+  /** Absent for `site_fields` and `settings`. */
+  id?: string;
+}
+
+/** What visitors see of a saved change, as the write's own answer said it (lib/visibility.ts). */
+export interface ChatActionVisibility {
+  /** The write's `visibility.state`, e.g. `waiting`, `visible`, `draft`. */
+  state: string;
+  /** The same in plain sentences. */
+  message: string;
+  /** True when the saved change waits for a publication: the next one includes it. */
+  in_next_publication: boolean;
+  /** True when part of the change is still an unsaved draft, which no publication includes. */
+  unsaved_changes: boolean;
+}
+
 /** A change the assistant made, with the portal page where a person continues. */
 export interface ChatActionSummary {
   /** The tool that made the change, e.g. `update_block`. */
   type: string;
   description: string;
+  /** The id of the changed item. Kept for earlier clients: `item` says what kind of thing it is. */
   target?: string;
+  /** What was changed, when the server knows. */
+  item?: ChatActionItem;
+  /** The branch the change was made in, when it was not made in the conversation's own version. */
+  version?: string;
+  /** What visitors see of the change and whether the next publication includes it, when the write said so. */
+  visibility?: ChatActionVisibility;
   preview_url?: string;
   /** Portal-relative editor address; absent for removed items. */
   href?: string;
@@ -109,6 +150,8 @@ export interface ChatConversationSummary {
   updated_at: string;
   /** The page the conversation was started from, when it was started in the page editor. */
   page_id?: string;
+  /** Where the conversation was started; a message that names no client is taken to come from there. */
+  client?: ChatClient;
 }
 
 /** The stored record of a conversation; the transcript itself is in its conversation object. */
@@ -122,6 +165,8 @@ export interface ChatSendInput {
   text: string;
   attachments?: ChatAttachmentRef[];
   active_page_id?: string;
+  /** Where the person is. Absent: where the conversation was started, else the portal. */
+  client?: ChatClient;
   /** Small copies of attached pictures made by the sender, by address: base64 of a JPEG. Shown to the model for a picture too large to show; never stored with the conversation. */
   previews?: Record<string, string>;
 }
