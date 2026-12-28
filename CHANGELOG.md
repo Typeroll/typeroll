@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.182
+
+- **New: what the Organization's AI keys cost.** Owners and admins see the cost of the Organization's own AI keys under AI assistant › **Usage and cost** (`/app/settings/ai-assistant/usage`): the total and each Site for the last 30 days or a calendar month (UTC), with a column per key when more than one was used, and the cost per use (assistant, second check, pictures, AI workflows, site planning). Amounts are estimates in US dollars from the model catalog's list price at the time of use. Counting starts with this release; the page shows the first recorded day. A Site deleted since keeps its row.
+- **New: `GET /api/v1/organization/ai/usage?period=30d|YYYY-MM`** (`read_organization_ai_usage`, portal `GET /api/orgs/ai/usage`) returns `period`, `periods`, `recorded_since`, `total`, `sites`, `keys` (provider and last four characters, never the key), `purposes` and `models`, each with requests, tokens by kind, `cost_usd` and `unpriced_requests`. Another period answers `400 invalid_period`. Organization key, or a personal connection of an owner or admin.
+- AI workflow and site-planning requests, the second check and pictures are now counted per Site as well as the assistant's own requests. Requests to a model without a list price (pictures) are counted without a cost.
+- Media library: a file chosen while media storage is not connected is refused for that reason, with a link to Publishing, instead of advice about its size. This also covers a large film on a Site with the film app.
+- Chat: the suggestions in an empty conversation name only pages the Site has.
+- Versions: a merged branch carries `last_merged_at` in `GET /versions`, `read_version` and `list_versions`; the branch stays listed until it is deleted. The portal's version menu reads the current list when it opens and marks merged branches.
+- Portal: the sidebar's Organization, workspace, Site and Version labels, "All sites" and the main version's name follow the interface language (en, sv, es, de, fr, nl). The term list gains `term.version` and `term.main_version`.
+- Extensions: the empty state no longer points to the catalog when the catalog is empty.
+- Portal: a Site address opened while working in another of your Organizations opens the Site there; an address that opens nothing shows a notice on the Dashboard instead of the Dashboard alone.
+
 ## 0.3.181
 
 - **Fixed: a large film is refused before it is sent when the Media library takes no uploads.** On an Organization without connected media storage the film was uploaded and re-encoded before it failed at the last step. The film routes now answer `409 film_storage_required` when the upload is opened, `GET …/media/films` answers `available: false` with that code, and `can.films` is false. A film already sent can still be followed.
