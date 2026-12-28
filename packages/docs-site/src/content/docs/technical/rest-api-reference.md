@@ -3819,6 +3819,7 @@ Shallow-merge update on a page, including its short breadcrumb label and excerpt
 | `seo_image_alt` | body | string | no | Alt text for og:image/twitter:image. Uses the public mapped image alt when that image is selected; explicit images retain the HTML alt fallback. |
 | `canonical_url` | body | string | no |  |
 | `path` | body | string | no | Explicit URL path for nested pages (e.g. "/erbjudanden/sommar-2026"). Takes precedence over slug for routing; changing it auto-creates a 301 from the old URL on save. |
+| `parent` | body | string \| null | no | Move the page in the site tree: the id of its new parent page, or null for the top level. The parent gives breadcrumb ancestry and "children" menu items; the address does not change, so no redirect is made. Drafted like other content. Refused with parent_not_found (400), parent_cycle (409: the page itself or a page below it) or structure_locked (403). |
 | `noindex` | body | boolean | no |  |
 | `nofollow` | body | boolean | no |  |
 | `own_page` | body | boolean | no | Set false for a record that only appears in lists: it has no address and no page of its own. Turning it on again needs a publication before the link works. Not for ordinary pages. |

@@ -8,6 +8,8 @@ import { pageAddress } from '../../../../../../lib/page-fields';
 //          working-copy fields overlaid, plus has_unsaved_changes.
 // PATCH  — shallow-merge update. Content fields land in the WORKING COPY
 //          (the draft layer); `status`/`date_published` apply immediately.
+//          `parent` (a page id, or null for the top level) moves the page
+//          in the site tree; it is drafted like content and changes no address.
 //          Pass `save: true` to commit the working copy in the same call.
 // PUT    — full replace of the writable content fields, into the working
 //          copy (absent fields are cleared at commit). Same `save` flag.
@@ -39,6 +41,7 @@ import { headingAnchorWarnings, pageDraftBody } from '../../../../../../lib/head
 import { checkAlternates } from '../../../../../../lib/page-alternates';
 import { blockTreeInputError } from '../../../../../../lib/block-tree-input';
 import { pickWritable, REPLACEABLE } from '../../../../../../lib/page-writable';
+import { movedPageParent } from '../../../../../../lib/page-parent';
 import { pageEmptyFieldsWarnings } from '../../../../../../lib/required-fields';
 import { contentModeMismatch } from '../../../../../../lib/content-mode-warning';
 import { pageExcerpt, type Page, type PageBody } from '@typeroll/shared';
@@ -194,11 +197,14 @@ export const PATCH: APIRoute = async ({ request, params }) => {
   // null clears the cluster; the canonicalized array replaces whatever the
   // caller sent so stored tags are uniform.
   if (alt.present) update.alternates = alt.value;
-  if (Object.keys(update).length === 0) return apiError(noWritableFieldsError(body));
+  // parent moves the page in the site tree (lib/page-parent.ts); checked below, before anything is written.
+  const moves = body.parent !== undefined;
+  if (Object.keys(update).length === 0 && !moves) return apiError(noWritableFieldsError(body));
   const authority = apiWriteAuthority(body);
   if ('error' in authority) return apiError(authority.error);
 
   try {
+    if (moves) update.parent = await movedPageParent(ctx, pageId, body.parent);
     const before = await bodyBeforeWrite(ctx, pageId, existing, update);
     const payload = await handleWrite(ctx, pageId, existing, update, body.save === true, body.answer_sources, authority);
     // Reported, not rejected: the write is otherwise fine and the caller has
@@ -256,6 +262,8 @@ export const PUT: APIRoute = async ({ request, params }) => {
   if ('error' in authority) return apiError(authority.error);
 
   try {
+    // PUT keeps the page's place in the tree unless the body names a parent.
+    if (body.parent !== undefined) update.parent = await movedPageParent(ctx, pageId, body.parent);
     const before = await bodyBeforeWrite(ctx, pageId, existing, update);
     const payload = await handleWrite(ctx, pageId, existing, update, body.save === true, body.answer_sources, authority);
     // Reported, not rejected: the write is otherwise fine and the caller has

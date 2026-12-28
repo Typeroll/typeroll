@@ -87,6 +87,19 @@ describe('what a limited editor writes', () => {
     expect((await v1(v1Delete as Handler, '/pages/launch', { method: 'DELETE', params: { pageId: 'launch' } })).status).toBe(200);
   });
 
+  it('moves a page of their type in the tree, not another page, and not on a site with locked structure', async () => {
+    const moved = await v1(v1Patch as Handler, '/pages/launch', { method: 'PATCH', params: { pageId: 'launch' }, body: { parent: 'about', save: true } });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect((await page('launch'))?.parent).toBe('about');
+    expect(await v1(v1Patch as Handler, '/pages/about', { method: 'PATCH', params: { pageId: 'about' }, body: { parent: 'launch' } }))
+      .toMatchObject({ status: 403, body: { code: 'content_type_not_allowed' } });
+    expect((await page('about'))?.parent ?? null).toBeNull();
+    await getStore().setDoc(paths.settings(OWNER, SITE, 'main'), { handover: { lock_structure: true } });
+    expect(await v1(v1Patch as Handler, '/pages/launch', { method: 'PATCH', params: { pageId: 'launch' }, body: { parent: null, save: true } }))
+      .toMatchObject({ status: 403, body: { code: 'structure_locked' } });
+    expect((await page('launch'))?.parent).toBe('about');
+  });
+
   it('checks each page of a batch, and reads in batches without a write permission', async () => {
     const written = await v1(v1BatchWrite as Handler, '/pages/batch-write', { method: 'POST', body: [{ page_id: 'launch', patch: { title: 'New title' } }, { page_id: 'about', patch: { title: 'Mine' } }] });
     const results = written.body.results as Array<{ page_id: string; ok: boolean; code?: string }>;
