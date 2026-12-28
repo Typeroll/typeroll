@@ -25,9 +25,17 @@ import { verifyToken } from './mcp-tokens';
 import { verifyApiToken, type VerifiedKey } from './api-keys';
 
 export const MOBILE_CLIENT_ID = 'typeroll-mobile';
+/**
+ * The app's one callback address; everything else derives from it. A custom scheme can be claimed by another
+ * app on the same phone, which is why the approval page warns and PKCE is required. An https app link
+ * (Universal Link, Android App Link) as a second address would need: this to become a list that
+ * mobileConsentError and mobileAppDiscovery read, the association files served by the portal
+ * (/.well-known/apple-app-site-association and /.well-known/assetlinks.json, naming the app's signing
+ * identities, per deployment), and that path kept away from every other client's registration.
+ */
 export const MOBILE_REDIRECT_URI = 'typerollmobile://oauth';
 /** The callback scheme no other client may register. */
-export const MOBILE_REDIRECT_SCHEME = 'typerollmobile:';
+export const MOBILE_REDIRECT_SCHEME = new URL(MOBILE_REDIRECT_URI).protocol;
 export const MOBILE_SCOPE = 'mobile';
 export const MOBILE_CLIENT_NAME = 'Typeroll app';
 export const DEVICE_ID_PARAM = 'device_id';
