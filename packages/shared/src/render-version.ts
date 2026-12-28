@@ -497,7 +497,16 @@ export const RENDER_VERSIONS: readonly RenderVersionInfo[] = [
       'A site whose language is Dutch (nl, nl-NL, nl-BE) gets the form\'s built-in texts in Dutch: buttons, validation messages, errors and the texts above. Before, every language but Swedish read English.',
     ],
   },
+  {
+    version: 46, core_version: '0.3.180', title: 'Form texts in German, French and Spanish',
+    changes: [
+      'A site whose language is German (de, de-AT, de-CH), French (fr, fr-CA, fr-BE) or Spanish (es, es-MX, es-AR) gets the form\'s built-in texts in that language: buttons, the step counter, the Yes and No answers, validation messages, errors and the texts shown when a form could not be sent. Before, such a site\'s form read English. Texts written on the form itself, such as its own button text, success message and error messages, are unchanged, and so are forms on sites in English, Swedish, Dutch or any other language.',
+    ],
+  },
 ];
+
+/** Render version from which a German, French or Spanish site's published form reads its language (renderedFormLanguage in form-fields.ts). Dutch came with 45. */
+export const FORM_LANGUAGES_DE_FR_ES_RENDER_VERSION = 46;
 
 /** Render version from which a form tells the visitor why it could not be sent and reports the failure (forms-runtime.ts FORMS_RUNTIME_JS_V45, render-form.ts). */
 export const FORM_DELIVERY_FAILURE_RENDER_VERSION = 45;

@@ -402,8 +402,8 @@ describe('sending takes time', () => {
 });
 
 describe('language', () => {
-  it('resolves nl, nl-NL and nl-BE to Dutch, sv to Swedish and everything else to English', () => {
-    expect(['nl', 'nl-NL', 'nl-BE', 'NL_be', 'sv', 'sv-SE', 'en', 'de', 'nlx', '', undefined].map(formLanguage))
+  it('resolves nl, nl-NL and nl-BE to Dutch, sv to Swedish and a language without form texts to English', () => {
+    expect(['nl', 'nl-NL', 'nl-BE', 'NL_be', 'sv', 'sv-SE', 'en', 'fi', 'nlx', '', undefined].map(formLanguage))
       .toEqual(['nl', 'nl', 'nl', 'nl', 'sv', 'sv', 'en', 'en', 'en', 'en', 'en']);
     expect(formMessage('service_unreachable', 'nl-BE')).toBe('Je bericht is niet verstuurd. Het formulier kon de dienst die het ontvangt niet bereiken. Controleer je internetverbinding, zet een eventuele adblocker voor deze pagina uit en probeer het opnieuw. Wat je hebt ingevuld, staat er nog.');
     expect(defaultErrorMessage('required', 'Naam', 'nl-NL')).toBe('Naam is verplicht');
@@ -429,7 +429,7 @@ describe('language', () => {
   });
 
   it('has every text in every language', () => {
-    for (const lang of ['en', 'sv', 'nl']) for (const key of ['submit', 'fail', 'too_fast', 'sending', 'page_error'] as const) expect(formMessage(key, lang).length).toBeGreaterThan(0);
+    for (const lang of ['en', 'sv', 'nl', 'de', 'fr', 'es']) for (const key of ['submit', 'fail', 'too_fast', 'sending', 'page_error'] as const) expect(formMessage(key, lang).length).toBeGreaterThan(0);
   });
 });
 
