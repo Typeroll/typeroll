@@ -12,7 +12,7 @@ import { getPortalAuth, _resetPortalAuthForTests, type PortalAuth } from '../../
 import { _setAccountMailSenderForTests } from '../../lib/identity/account-mail';
 import { enforceCsrf } from '../../lib/csrf';
 import { safeReturnPath } from '../../lib/return-path';
-import { removeAccount } from '../../lib/account-deletion';
+import { organizationsLeftBehind, removeAccount } from '../../lib/account-deletion';
 import { activateMobileDevice, createMobileDevice, createPersonalConnection, verifyApiToken } from '../../lib/api-keys';
 import { deviceHash } from '../../lib/mobile-app';
 import { accessEventNames } from '../../lib/access-provider/access-events';
@@ -24,7 +24,13 @@ import { POST as deleteRoute } from '../../pages/api/account/delete';
 import { POST as eventRoute } from '../../pages/api/access-provider/access-events';
 import { accessDecisions } from '../../lib/access-provider';
 import { _newIsolateForTests, _sharedAccessPathForTests } from '../../lib/access-provider/external';
-import { removeMember } from '../../lib/members';
+import { MemberError, listMembers, memberRole, removeMember } from '../../lib/members';
+import { GET as switchRoute } from '../../pages/app/switch';
+
+const organizationRole = (userId: string, orgId: string) => memberRole(orgId, userId);
+import { createInvite, listInvites } from '../../lib/invite';
+import { joinOrganization } from '../../lib/organization-onboarding';
+import { SiteMemberError, acceptSiteInvite, createSiteInvite, siteInviteTokenFromInput } from '../../lib/site-members';
 
 const SECRET = 'test-auth-secret-0123456789abcdef-0123456789';
 const PROVIDER_ID = 'example-id';
@@ -103,7 +109,7 @@ async function providerSignIn(auth: PortalAuth, person: OidcPerson) {
   return { browser, userId: (await sessionUser(browser))!.id };
 }
 
-async function join(orgId: string, userId: string, role: 'owner' | 'editor', email = `${userId}@example.test`) {
+async function join(orgId: string, userId: string, role: 'owner' | 'editor' | 'admin', email = `${userId}@example.test`) {
   if (!await store.getDoc(paths.org(orgId))) await store.setDoc(paths.org(orgId), { name: orgId === 'acme' ? 'Acme' : orgId, slug: orgId, plan: 'free' });
   await store.setDoc(`${paths.members(orgId)}/${userId}`, { email, role, joined_at: '2026-01-01T00:00:00.000Z' });
   await store.setDoc(`user_organizations/${encodeURIComponent(userId)}/organizations/${orgId}`, { org_id: orgId });
@@ -186,69 +192,104 @@ describe('a person deletes their own account', () => {
     expect((await passwordSession(auth, 'pat@example.test')).userId).not.toBe(userId);
   });
 
-  it('refuses the only owner of an Organization and changes nothing', async () => {
+  it('lets the only owner go: the members who remain keep their own roles and access, and nobody is promoted', async () => {
     const auth = configure('standard');
     const { browser, userId } = await passwordSession(auth, 'pat@example.test');
-    const other = await passwordSession(auth, 'other@example.test');
+    const admin = await passwordSession(auth, 'admin@example.test');
+    const editor = await passwordSession(auth, 'editor@example.test');
     await join('acme', userId, 'owner');
-    await join('acme', other.userId, 'editor');
+    await join('acme', admin.userId, 'admin', 'admin@example.test');
+    await join('acme', editor.userId, 'editor', 'editor@example.test');
     await join('beta', userId, 'editor');
+    await join('beta', admin.userId, 'owner');
+    const pending = await createInvite({ orgId: 'acme', ttlDays: 7, createdBy: { id: userId }, email: 'new@example.test', role: 'editor' });
     const phone = await device(userId);
-    expect(result(await submit(browser, { confirm_email: 'pat@example.test' }))).toBe('last_owner');
-    expect(await sessionUser(browser)).toMatchObject({ email: 'pat@example.test' });
-    expect(await verifyApiToken(phone)).not.toBeNull();
-    expect(await store.getDoc(`${paths.members('beta')}/${userId}`)).not.toBeNull();
-    expect(await removeAccount({ userId }, 'core')).toEqual({ ok: false, code: 'last_owner', organizations: [{ id: 'acme', name: 'Acme' }] });
-    // With another owner it goes through.
-    await join('acme', other.userId, 'owner');
+    expect(await organizationsLeftBehind({ userId })).toEqual({ withoutMembers: [], withoutOwner: [{ id: 'acme', name: 'Acme', members: 2, membersUrl: '/app/switch?organization_id=acme&to=members' }] });
+    // The page recommends making someone else an owner first, and links to that Organization's Members page.
+    const opened = await switchRoute({ cookies: requestCookies(browser.cookies), url: new URL(`${ORIGIN}/app/switch?organization_id=acme&to=members`), request: new Request(`${ORIGIN}/app/switch?organization_id=acme&to=members`) } as never) as Response;
+    expect(opened.headers.get('location')).toBe('/app/settings/members');
+    const elsewhere = await switchRoute({ cookies: requestCookies(browser.cookies), url: new URL(`${ORIGIN}/app/switch?organization_id=not-theirs&to=members`), request: new Request(`${ORIGIN}/app/switch`) } as never) as Response;
+    expect(elsewhere.headers.get('location')).toBe('/app');
+    const before = JSON.stringify([await store.getDoc(`${paths.members('acme')}/${admin.userId}`), await store.getDoc(`${paths.members('acme')}/${editor.userId}`)]);
+
     expect(result(await submit(browser, { confirm_email: 'pat@example.test' }))).toBe('deleted');
+    expect(await store.getDoc(`auth_user/${userId}`)).toBeNull();
+    expect(await verifyApiToken(phone)).toBeNull();
+    for (const org of ['acme', 'beta']) expect(await store.getDoc(`${paths.members(org)}/${userId}`), org).toBeNull();
+    expect(JSON.stringify([await store.getDoc(`${paths.members('acme')}/${admin.userId}`), await store.getDoc(`${paths.members('acme')}/${editor.userId}`)])).toBe(before);
+    expect(await organizationRole(admin.userId, 'acme')).toBe('admin');
+    expect(await organizationRole(editor.userId, 'acme')).toBe('editor');
+    expect((await listMembers('acme')).map(member => member.role).sort()).toEqual(['admin', 'editor']);
+    // The administrator who remains still manages people; an invitation there stays theirs to revoke.
+    expect((await listInvites('acme')).find(invite => invite.id === pending.inviteId)?.revoked_at ?? null).toBeNull();
+    await removeMember('acme', { userId: admin.userId, role: 'admin' }, editor.userId);
+    expect(await store.getDoc('organizations/acme')).not.toBeNull();
   });
 
-  it('checks every Organization before anything changes: a refusal leaves the account exactly as it was', async () => {
+  it('lets the only member go: the Organization and its Sites stay, and its pending invitations are revoked', async () => {
     const auth = configure('standard');
     const { browser, userId } = await passwordSession(auth, 'pat@example.test');
     const other = await passwordSession(auth, 'other@example.test');
-    // The Organization that refuses is the last one listed; the others would have been left first.
+    await join('acme', userId, 'owner', 'pat@example.test');
+    await store.setDoc(paths.site('acme', 'shop'), { name: 'Shop', slug: 'shop', created_at: '2026-01-01T00:00:00.000Z' });
+    await store.setDoc(paths.site('acme', 'blog'), { name: 'Blog', slug: 'blog', created_at: '2026-01-01T00:00:00.000Z' });
+    const invitation = await createInvite({ orgId: 'acme', ttlDays: 7, createdBy: { id: userId }, role: 'admin' });
+    const siteInvitation = await createSiteInvite({ ref: { orgId: 'acme', siteId: 'shop' }, actor: { kind: 'org_member', userId, role: 'owner' } as never, via: 'portal', body: { email: 'other@example.test' }, send: false });
+    expect(await organizationsLeftBehind({ userId })).toEqual({ withoutMembers: [{ id: 'acme', name: 'Acme', sites: ['Blog', 'Shop'] }], withoutOwner: [] });
+
+    expect(result(await submit(browser, { confirm_email: 'pat@example.test' }))).toBe('deleted');
+    expect(await store.getDoc(`auth_user/${userId}`)).toBeNull();
+    expect(await listMembers('acme')).toEqual([]);
+    expect(await store.getDoc('organizations/acme')).toMatchObject({ name: 'Acme' });
+    expect(await store.getDoc(paths.site('acme', 'shop'))).toMatchObject({ name: 'Shop' });
+    expect(await store.getDoc(paths.site('acme', 'blog'))).toMatchObject({ name: 'Blog' });
+    // Nobody walks into an Organization without members through an invitation its last member left open.
+    const joined = await joinOrganization({ userId: other.userId, email: 'other@example.test', displayName: null }, invitation.inviteUrl);
+    expect(joined.orgId).toBeUndefined();
+    await expect(acceptSiteInvite(siteInviteTokenFromInput(siteInvitation.invite_url), { userId: other.userId, email: 'other@example.test' })).rejects.toBeInstanceOf(SiteMemberError);
+    expect(await listMembers('acme')).toEqual([]);
+    // An operator restores an owner with a member document; that person then has the Organization.
+    await join('acme', other.userId, 'owner', 'other@example.test');
+    expect(await organizationRole(other.userId, 'acme')).toBe('owner');
+  });
+
+  it('handles several Organizations at once, and leaving one any other way keeps the last-owner rule', async () => {
+    const auth = configure('standard');
+    const { browser, userId } = await passwordSession(auth, 'pat@example.test');
+    const other = await passwordSession(auth, 'other@example.test');
     await join('aaa', userId, 'editor');
+    await join('aaa', other.userId, 'owner');
     await join('bbb', userId, 'owner');
     await join('bbb', other.userId, 'owner');
+    await join('ccc', userId, 'owner');
+    await join('ccc', other.userId, 'editor');
     await join('zzz', userId, 'owner');
-    const token = (await createPersonalConnection(userId, 'Script', 'api_token')).token;
-    const phone = await device(userId);
-    const before = JSON.stringify([await store.getDoc(`auth_user/${userId}`), await store.listDocs(`user_organizations/${userId}/organizations`), await store.listDocs(`personal_connections/${userId}/connections`)]);
-    const response = await submit(browser, { confirm_email: 'pat@example.test' });
-    expect(result(response)).toBe('last_owner');
-    expect(JSON.stringify([await store.getDoc(`auth_user/${userId}`), await store.listDocs(`user_organizations/${userId}/organizations`), await store.listDocs(`personal_connections/${userId}/connections`)])).toBe(before);
-    for (const org of ['aaa', 'bbb', 'zzz']) expect(await store.getDoc(`${paths.members(org)}/${userId}`), org).not.toBeNull();
-    expect(await verifyApiToken(token)).not.toBeNull();
-    expect(await verifyApiToken(phone)).not.toBeNull();
-    expect(await sessionUser(browser)).toMatchObject({ email: 'pat@example.test' });
+    expect(await organizationsLeftBehind({ userId })).toEqual({
+      withoutMembers: [{ id: 'zzz', name: 'zzz', sites: [] }], withoutOwner: [{ id: 'ccc', name: 'ccc', members: 1, membersUrl: '/app/switch?organization_id=ccc&to=members' }],
+    });
+    // The members routes still refuse the last owner.
+    await expect(removeMember('ccc', { userId, role: 'owner' }, userId)).rejects.toMatchObject({ code: 'last_owner' });
+    await expect(removeMember('zzz', { userId, role: 'owner' }, userId)).rejects.toMatchObject({ code: 'last_owner' });
+    // The exception is for the person's own deletion only: nobody removes another last owner with it.
+    await expect(removeMember('ccc', { userId: other.userId, role: 'editor' }, userId, { accountDeleted: true })).rejects.toBeInstanceOf(MemberError);
+    expect(result(await submit(browser, { confirm_email: 'pat@example.test' }))).toBe('deleted');
+    for (const org of ['aaa', 'bbb', 'ccc', 'zzz']) expect(await store.getDoc(`${paths.members(org)}/${userId}`), org).toBeNull();
+    expect(await organizationRole(other.userId, 'ccc')).toBe('editor');
+    expect(await organizationRole(other.userId, 'bbb')).toBe('owner');
   });
 
-  it('says what happened when the last other owner leaves while the deletion runs', async () => {
+  it('says what happened when the members change while the deletion runs', async () => {
     const auth = configure('standard');
     const { browser, userId } = await passwordSession(auth, 'pat@example.test');
-    const other = await passwordSession(auth, 'other@example.test');
-    await join('aaa', userId, 'editor');
     await join('acme', userId, 'owner');
-    await join('acme', other.userId, 'owner');
     const phone = await device(userId);
-    // The other owner leaves right after the check that found two owners.
-    const real = store.compareAndUpdateDoc.bind(store);
-    let left = false;
-    vi.spyOn(store, 'compareAndUpdateDoc').mockImplementation(async (path, check, data) => {
-      if (!left && path === `auth_user/${userId}`) { left = true; await removeMember('acme', { userId: other.userId, role: 'owner' }, other.userId).catch(() => { left = false; }); }
-      return real(path, check as never, data) as never;
-    });
-    const response = await submit(browser, { confirm_email: 'pat@example.test' });
-    expect(left).toBe(true);
-    expect(result(response)).toBe('incomplete');
-    // The account and the Organization that needs its owner stay; the credentials have ended, as the page says.
+    const real = store.compareAndReplaceDoc.bind(store);
+    vi.spyOn(store, 'compareAndReplaceDoc').mockImplementation(async (path, ...rest) => path === `${paths.members('acme')}/${userId}` ? false as never : (real as (...args: unknown[]) => never)(path, ...rest));
+    expect(result(await submit(browser, { confirm_email: 'pat@example.test' }))).toBe('try_again_signed_out');
     expect(await store.getDoc(`auth_user/${userId}`)).not.toBeNull();
-    expect(await store.getDoc(`${paths.members('acme')}/${userId}`)).toMatchObject({ role: 'owner' });
     expect(await verifyApiToken(phone)).toBeNull();
-    expect(await sessionUser(browser)).toMatchObject({ email: 'pat@example.test' });
-    expect(await removeAccount({ userId }, 'core')).toMatchObject({ ok: false, code: 'last_owner' });
+    vi.mocked(store.compareAndReplaceDoc).mockRestore();
+    expect(result(await submit(browser, { confirm_email: 'pat@example.test' }))).toBe('deleted');
   });
 
   it('asks for the address, and for the password once the sign-in is older than ten minutes', async () => {

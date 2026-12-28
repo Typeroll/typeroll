@@ -6,16 +6,25 @@
 // identity provider's: the person deletes it there, and the provider tells
 // Typeroll with a signed event (access-provider/access-events.ts).
 //
-// Before anything changes, every Organization of the person is checked: the
-// only owner of one is refused (lib/members.ts), and the account is then
-// exactly as it was. What a deletion removes, in this order, so that a failure
-// part way never leaves a removed person with access:
+// A deletion is never refused because of what the person owns: only the
+// account goes, never an Organization or a Site. The page says before the
+// confirmation which Organizations are left without any member, and which
+// without an owner (organizationsLeftBehind). Nobody is made an owner in
+// their place; an installation's operator can add one (the operator API may
+// write a member document). Leaving an Organization any other way keeps the
+// last-owner rule (lib/members.ts).
+//
+// What a deletion removes, in this order, so that a failure part way never
+// leaves a removed person with access:
 //   1. every delegated credential stops (personal API tokens, AI connections,
 //      devices of the Typeroll app), by the account's `credentialsValidAfter`;
-//   2. the person's memberships: of Organizations and of single Sites. Should
-//      the last other owner of one leave in this very moment, the deletion
-//      stops as `incomplete`: credentials have ended and some memberships may
-//      be gone, the account and that Organization stay, and the page says so;
+//   2. the person's memberships: of Organizations and of single Sites. Where
+//      they are the only member, the pending invitations to that Organization
+//      and to its Sites are revoked first: nobody is left who vouches for an
+//      invitation or could take it back, and one of them could make a
+//      stranger the administrator of an Organization without members. Where
+//      other members stay, invitations stay too: an administrator there can
+//      still revoke them;
 //   3. the records of their connections and devices, and the indexes that
 //      only point to their memberships;
 //   4. the account: its sessions, its logins and the user record. An external
@@ -34,7 +43,7 @@
 // version or the Site. There is no index of a person's conversations to
 // delete them by.
 
-import { paths, type Member } from '@typeroll/shared';
+import { paths, type Member, type Site } from '@typeroll/shared';
 import { forgetProviderPerson } from './access-provider/sign-in';
 import { listPersonalConnections, revokePersonalConnection } from './api-keys';
 import { getStore } from './datastore';
@@ -43,45 +52,60 @@ import { getPortalAuth } from './identity/portal-auth';
 import { MemberError, removeMember } from './members';
 import { builtInListOrganizations, indexedOrganizationIds } from './organization-session';
 import { ignoreError } from './runtime/error-log';
-import { endSiteMembershipsIn } from './site-members';
+import { SiteMemberError, endSiteMembershipsIn, listOrganizationSiteAccess, revokeSiteInvite } from './site-members';
+import { listInvites, revokeInvite } from './invite';
 
 export interface OrganizationName { id: string; name: string }
 
 export type AccountRemoval =
   | { ok: true }
-  /** The person is the only owner of these Organizations; nothing was changed. */
-  | { ok: false; code: 'last_owner'; organizations: OrganizationName[] }
-  /**
-   * Another owner left while the deletion ran: the person's credentials have ended and they may have left other
-   * Organizations, but they are now the only owner of these, and the account stays.
-   */
-  | { ok: false; code: 'incomplete'; organizations: OrganizationName[] }
   /** The members changed meanwhile, or the access provider could not let go; try again. `changed`: credentials have ended already. */
   | { ok: false; code: 'try_again'; changed?: boolean }
   | { ok: false; code: 'not_found' };
 
 const USER_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
-/** The sentence for a person who is the only owner somewhere, as the members page words the rule. */
-export function lastOwnerMessage(organizations: OrganizationName[]): string {
-  const names = organizations.map(organization => organization.name || organization.id).join(', ');
-  return `You are the only owner of ${names}. An Organization needs at least one owner: make someone else an owner first.`;
+/** What deleting the account leaves behind in the Organizations where the person is the only member or the only owner. */
+export interface LeftBehind {
+  /** The person is the only member: left without any member. */
+  withoutMembers: Array<OrganizationName & { sites: string[] }>;
+  /** The person is the only owner and `members` others stay: left without an owner. `membersUrl`: where they can make someone else an owner first. */
+  withoutOwner: Array<OrganizationName & { members: number; membersUrl: string }>;
 }
 
-/** The Organizations (Core's own members) where the person is the only owner. */
-export async function soleOwnerOrganizations(person: { userId: string; orgId?: string }): Promise<OrganizationName[]> {
-  const owned = (await builtInListOrganizations({ userId: person.userId, orgId: person.orgId })).filter(organization => organization.role === 'owner');
-  const sole: OrganizationName[] = [];
-  for (const organization of owned) {
-    const others = (await getStore().listDocs<Member>(paths.members(organization.id))).filter(member => member.id !== person.userId && member.role === 'owner');
-    if (!others.length) sole.push({ id: organization.id, name: organization.name });
+/** Read from Core's own members, for the page and for the deletion itself. */
+export async function organizationsLeftBehind(person: { userId: string; orgId?: string }): Promise<LeftBehind> {
+  const store = getStore();
+  const left: LeftBehind = { withoutMembers: [], withoutOwner: [] };
+  for (const organization of await builtInListOrganizations({ userId: person.userId, orgId: person.orgId })) {
+    const others = (await store.listDocs<Member>(paths.members(organization.id))).filter(member => member.id !== person.userId);
+    const name = { id: organization.id, name: organization.name };
+    if (!others.length) {
+      const sites = (await store.listDocs<Site>(paths.sites(organization.id))).map(site => site.name || site.id).sort((a, b) => a.localeCompare(b));
+      left.withoutMembers.push({ ...name, sites });
+    } else if (organization.role === 'owner' && !others.some(member => member.role === 'owner')) {
+      left.withoutOwner.push({ ...name, members: others.length, membersUrl: `/app/switch?${new URLSearchParams({ organization_id: organization.id, to: 'members' })}` });
+    }
   }
-  return sole;
+  return left;
+}
+
+/** Revoke what is still open to join an Organization that is about to have no member. Runs while the person is still one. */
+async function revokePendingInvitations(orgId: string, person: { userId: string; email?: string | null }, role: Member['role']): Promise<void> {
+  for (const invite of await listInvites(orgId)) {
+    if (!invite.revoked_at) await revokeInvite(orgId, invite.id, { id: person.userId, ...(person.email ? { email: person.email } : {}) });
+  }
+  // Site invitations are revoked by someone who manages the Organization, as everywhere else.
+  if (role !== 'owner' && role !== 'admin') return;
+  for (const invite of (await listOrganizationSiteAccess(orgId)).invites) {
+    await revokeSiteInvite({ ref: { orgId, siteId: invite.site_id }, actor: { kind: 'org_member', userId: person.userId, role }, via: 'portal', inviteId: invite.id })
+      .catch(error => { if (!(error instanceof SiteMemberError)) throw error; });
+  }
 }
 
 /**
  * Delete the account of `person`. `memberships` says who decides them: `core`
- * (Core's own members; the last owner of an Organization is refused) or
+ * (Core's own members; the person leaves every Organization, also as its last owner or member) or
  * `provider` (an external access provider decides, so Core only removes what
  * it still stores about the person).
  */
@@ -92,11 +116,6 @@ export async function removeAccount(person: { userId: string; email?: string | n
   const store = getStore();
   const userPath = `${PORTAL_AUTH_PREFIX}_user/${userId}`;
   if (!await store.getDoc(userPath)) return { ok: false, code: 'not_found' };
-
-  if (memberships === 'core') {
-    const sole = await soleOwnerOrganizations(person);
-    if (sole.length) return { ok: false, code: 'last_owner', organizations: sole };
-  }
 
   // An access provider that cannot let go of the person refuses the deletion before anything changes
   // (the delete hooks ask again, which it answers the same).
@@ -110,12 +129,12 @@ export async function removeAccount(person: { userId: string; email?: string | n
   if (memberships === 'core') {
     for (const organization of await builtInListOrganizations({ userId, orgId: person.orgId })) {
       try {
-        await removeMember(organization.id, { userId, role: organization.role }, userId);
+        const alone = !(await store.listDocs<Member>(paths.members(organization.id))).some(member => member.id !== userId);
+        if (alone) await revokePendingInvitations(organization.id, person, organization.role);
+        await removeMember(organization.id, { userId, role: organization.role }, userId, { accountDeleted: true });
       } catch (error) {
-        // Another owner left meanwhile, or the members changed while saving.
-        if (error instanceof MemberError) return error.code === 'last_owner'
-          ? { ok: false, code: 'incomplete', organizations: [{ id: organization.id, name: organization.name }] }
-          : { ok: false, code: 'try_again', changed: true };
+        // The members changed while saving, or an access provider took over meanwhile.
+        if (error instanceof MemberError) return { ok: false, code: 'try_again', changed: true };
         throw error;
       }
     }

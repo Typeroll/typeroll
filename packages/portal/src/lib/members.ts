@@ -152,7 +152,7 @@ export async function updateMemberRole(orgId: string, actor: MemberActor, member
  * site the organization reaches. Their invites and API keys are unaffected: `active_api_keys` lists the
  * keys they created, which keep working until someone revokes them.
  */
-export async function removeMember(orgId: string, actor: MemberActor, memberId: string): Promise<{ removed: true; id: string; active_api_keys: MemberApiKey[] }> {
+export async function removeMember(orgId: string, actor: MemberActor, memberId: string, options: { accountDeleted?: boolean } = {}): Promise<{ removed: true; id: string; active_api_keys: MemberApiKey[] }> {
   // Core's own people management is off while an external access provider decides access.
   assertCoreManagesMembership();
   const target = await readTarget(orgId, memberId);
@@ -162,7 +162,9 @@ export async function removeMember(orgId: string, actor: MemberActor, memberId: 
   if (target.role === 'owner' && !self && actor.role !== 'owner') {
     throw new MemberError('Only an owner can remove an owner', 403, 'owner_required');
   }
-  const guards = target.role === 'owner' ? [await anotherOwner(orgId, memberId, 'The last owner cannot be removed: make someone else an owner first')] : [];
+  // `accountDeleted` (lib/account-deletion.ts only): a person who deletes their own account leaves also as the last
+  // owner. Leaving an Organization any other way keeps the rule.
+  const guards = target.role === 'owner' && !(self && options.accountDeleted) ? [await anotherOwner(orgId, memberId, 'The last owner cannot be removed: make someone else an owner first')] : [];
   const store = getStore();
   // Read before anything changes, so a failure leaves a member who can be removed again.
   const keys = await activeApiKeysCreatedBy(orgId, target);
