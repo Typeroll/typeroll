@@ -322,6 +322,8 @@ describe.each(['example.com', 'www.example.com', 'blog.example.com', 'docs.eu.ex
     const before = await getStore().getDoc(path);
     const guide = await readDomainGuide('org', 'site');
     expect(guide).toMatchObject({ traffic_live: true, next_action: 'none', can_prepare: true });
+    // A recommended step outside Typeroll, never a blocker.
+    expect(guide.checks.find(check => check.id === 'search_console_sitemap')).toMatchObject({ status: 'external', details: { sitemap_url: expect.stringMatching(/^https:\/\/.+\/sitemap\.xml$/), blocking: false } });
     expect(check(guide, 'stale_preparation')).toBeUndefined();
     expect(guide.checks.some(item => item.id.startsWith('website_record_not_proxied'))).toBe(false);
     const refreshed = await domainGuideAction('org', 'site', { action: 'refresh' }) as any;

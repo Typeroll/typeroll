@@ -56,7 +56,7 @@ vi.mock('../../lib/publishing/media-domain', () => ({ preparePublicMediaDelivery
 const resanitize = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/media/svg-media', async original => ({ ...await original<object>(), resanitizeStoredSvgMedia: resanitize }));
 const redirectProbe = vi.hoisted(() => vi.fn(async () => ({ ok: true, status: 301, location: null as string | null })));
-vi.mock('../../lib/publishing/redirect-hosts', async original => ({ ...await original<object>(), verifyRedirectHost: redirectProbe }));
+vi.mock('../../lib/publishing/redirect-hosts', async original => ({ ...await original<object>(), verifyRedirectHost: redirectProbe, verifyRedirectPaths: async () => [] }));
 // Previous website addresses are read through their own guarded fetch; tests answer for them here.
 const previousFetch = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/net/safe-fetch', async original => {

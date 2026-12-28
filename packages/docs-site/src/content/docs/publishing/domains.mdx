@@ -274,13 +274,14 @@ of the same project) or to the redirect placeholder `192.0.2.1`; the rule then
 replaces the direct response. A problem is a warning and never fails or delays
 the publication:
 
-| Code                                                                                                     | Meaning and remedy                                                                                                                                                                     |
-| -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `www_redirect_host_in_use`                                                                               | The counterpart serves something else (another provider, another Pages project, DNS only). Typeroll leaves it alone. Add it as a redirect host to switch it with approval, or opt out. |
-| `www_redirect_record_missing`                                                                            | The counterpart has no DNS record. Add it as a redirect host, or create a proxied `A` record with `192.0.2.1`, then publish or repair.                                                 |
-| `www_redirect_zone_unavailable`                                                                          | The counterpart is not in an active zone Typeroll can manage, or is not the zone's apex/`www` pair.                                                                                    |
-| `www_redirect_external_dns`                                                                              | External DNS: create the 301 at your DNS provider (in Cloudflare, a proxied record and the Single Redirect rule shown in the remedy). Typeroll verifies it.                            |
-| `redirect_rule_quota`, `redirect_permission_missing`, `redirect_rule_conflict`, `redirect_rule_rejected` | As for previous addresses below. Apply the remedy, then repair.                                                                                                                        |
+| Code                                                                                                     | Meaning and remedy                                                                                                                                                                                                                         |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `www_redirect_host_in_use`                                                                               | The counterpart serves something else (another provider, another Pages project, DNS only). Typeroll leaves it alone. Add it as a redirect host to switch it with approval, or opt out.                                                     |
+| `www_redirect_record_missing`                                                                            | The counterpart has no DNS record. Add it as a redirect host, or create a proxied `A` record with `192.0.2.1`, then publish or repair.                                                                                                     |
+| `www_redirect_zone_unavailable`                                                                          | The counterpart is not in an active zone Typeroll can manage, or is not the zone's apex/`www` pair.                                                                                                                                        |
+| `www_redirect_external_dns`                                                                              | External DNS: create the 301 at your DNS provider (in Cloudflare, a proxied record and the Single Redirect rule shown in the remedy). Typeroll verifies it.                                                                                |
+| `www_redirect_partial`                                                                                   | The homepage redirects, but `/robots.txt`, `/sitemap.xml` or an unknown path does not: another server still answers on the counterpart. Add it as a redirect host so that Typeroll switches its record and rule with approval, or opt out. |
+| `redirect_rule_quota`, `redirect_permission_missing`, `redirect_rule_conflict`, `redirect_rule_rejected` | As for previous addresses below. Apply the remedy, then repair.                                                                                                                                                                            |
 
 **Opting out.** Turn off **Redirect the www counterpart automatically** in the
 site's address settings, or save `www_redirect: false` with
@@ -288,6 +289,12 @@ site's address settings, or save `www_redirect: false` with
 counterpart is used for something else. The setting changes no revision,
 preparation or approval. If Typeroll had added the counterpart to its rule, the
 next publication or repair removes it again; other hosts in the rule stay.
+
+The check covers more than one address: besides the checked path, `/robots.txt`,
+`/sitemap.xml` and a path no server knows must answer 301 to the same path on the
+website host. An old server that redirects its pages but still answers its own
+sitemap, `robots.txt` or sign-in page is reported as `www_redirect_partial`
+instead of verified (Core 0.3.183).
 
 ### Apex domains and www
 
@@ -471,6 +478,17 @@ those cases, and with external DNS or a missing permission, the switch sets up
 the rule when it makes the host live, as a normal publication does; the
 switched publication itself keeps `no-transform`, so HTML is sent compressed
 from the next publication (`transport_compression.code` `next_publication`).
+
+### After the switch: Search Console
+
+Once the site is live, the domain guide lists `search_console_sitemap` as a
+recommended step outside Typeroll: submit `https://<website host>/sitemap.xml`
+in [Google Search Console](../../guides/search-console/), and remove the sitemaps
+of earlier addresses. It never blocks anything.
+
+A job that waits for the owner's approval stays `running` in the phase "awaiting
+domain cutover approval". A script should read the guide's `next_action` and
+state, not wait for the job to end.
 
 ## Use your own AI agent
 

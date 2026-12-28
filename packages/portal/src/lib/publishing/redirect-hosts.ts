@@ -238,3 +238,26 @@ export async function verifyRedirectHost(host: string, target: string, check: st
     return { ok: response.status === 301 && location === `https://${target}${path}`, status: response.status, location };
   } catch { return { ok: false, status: null, location: null }; }
 }
+
+/** Paths an old server often keeps answering itself while its homepage already redirects. */
+export const REDIRECT_PROBE_PATHS = ['/robots.txt', '/sitemap.xml'];
+
+export interface RedirectPathFailure { path: string; status: number | null; location: string | null }
+
+/**
+ * Whether the host redirects more than the one checked address: robots.txt, sitemap.xml and a path
+ * no server knows must also answer 301 to the same path on the website host. A host that still
+ * points at another server can redirect its pages and yet serve these itself.
+ */
+export async function verifyRedirectPaths(host: string, target: string, check: string, fetchImpl: typeof fetch = redirectCheckFetch): Promise<RedirectPathFailure[]> {
+  const paths = [...REDIRECT_PROBE_PATHS, `/typeroll-redirect-check-${encodeURIComponent(check)}`];
+  const probe = async (path: string): Promise<RedirectPathFailure | null> => {
+    try {
+      const response = await fetchImpl(parsePublicHttpsUrl(`https://${host}${path}`), { redirect: 'manual', signal: AbortSignal.timeout(10_000), headers: { 'Cache-Control': 'no-cache' } });
+      void response.body?.cancel().catch(() => {});
+      const location = response.headers.get('location');
+      return response.status === 301 && location === `https://${target}${path}` ? null : { path, status: response.status, location };
+    } catch { return { path, status: null, location: null }; }
+  };
+  return (await Promise.all(paths.map(probe))).filter((failure): failure is RedirectPathFailure => failure !== null);
+}

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.183
+
+- **Fix: a www counterpart that another server still answers is no longer shown as verified.** The automatic www redirect was accepted as soon as one address answered 301. It now also checks `/robots.txt`, `/sitemap.xml` and an unknown path; when any of them is not redirected, `implicit_redirects` and `host_checks` carry the warning `www_redirect_partial` with the remedy (add the host as a redirect host, or opt out). Nothing is blocked and no DNS is changed.
+- The domain guide of a live Site lists `search_console_sitemap` (status `external`): submit the sitemap of the new address in Google Search Console and remove the sitemaps of earlier addresses.
+
 ## 0.3.182
 
 - **New: the interface language follows the account of an external access provider** that owns it (optional `describe().language`, contract version 1 unchanged): Typeroll adopts the ID token's `locale` claim at sign-in and `language` in the `navigation` answer afterwards, saves a choice made in the portal with the new optional `setLanguage` (a refusal or an unreachable provider keeps the choice in the browser and never fails the page), sets the shared navigation element's `lang`, listens for its `<element>-language` event and hides its own selector where the bar offers the choice. `POST /api/account/language` then also answers `account` (`saved` or `pending`), and `GET /api/v1/account` gains `account.language`. Without such a provider nothing changes.

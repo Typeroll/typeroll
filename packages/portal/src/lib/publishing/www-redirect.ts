@@ -6,7 +6,7 @@ import { ConnectionError } from './connections';
 import { hostingDns } from './hosting-dns';
 import { findZone, trafficFingerprint, type ZoneSummary } from './domain-provider';
 import { assertTrafficNotOwnedByOtherOrganization } from './cloudflare-account-claims';
-import { REDIRECT_PHASE, REDIRECT_PLACEHOLDER_ADDRESS, redirectRuleSpec, verifyRedirectHost } from './redirect-hosts';
+import { REDIRECT_PHASE, REDIRECT_PLACEHOLDER_ADDRESS, redirectRuleSpec, verifyRedirectHost, verifyRedirectPaths, type RedirectPathFailure } from './redirect-hosts';
 import {
   conflictIssue, ensurePreviousHostRule, isPreviousRuleFor, permissionIssue, previousRedirectIssue, previousRuleBody, previousRuleHosts,
   previousRuleRef, previousWebsiteHosts, quotaExceeded, quotaRemedy, readPreviousRedirect, redirectsTo, retirementRuleProvider,
@@ -30,7 +30,7 @@ import type { HostCheckItem, HostChecks, ZoneSource } from './host-checks';
 type Provider = (route: string, options?: { method?: string; body?: unknown; missing?: boolean }) => Promise<any>;
 
 export type ImplicitRedirectIssueCode = PreviousHostIssueCode | 'www_redirect_host_in_use' | 'www_redirect_record_missing' |
-  'www_redirect_zone_unavailable' | 'www_redirect_external_dns' | 'www_redirect_unavailable' | 'www_redirect_release_failed';
+  'www_redirect_zone_unavailable' | 'www_redirect_external_dns' | 'www_redirect_partial' | 'www_redirect_unavailable' | 'www_redirect_release_failed';
 
 export interface ImplicitRedirectIssue { code: ImplicitRedirectIssueCode; message: string; remedy: string }
 
@@ -255,13 +255,26 @@ function foreignRedirect(ruleset: any, host: string, target: string) {
     previousRuleHosts(rule.expression)?.includes(host) && !redirectsTo(rule, target)) ?? null;
 }
 
+/** Verified only when every probed path redirects; otherwise another server still answers on the host. */
+function covered(ctx: ImplicitRedirectContext, host: string, managed: ImplicitRedirect['managed_rule'], failures: RedirectPathFailure[]): ImplicitRedirect {
+  const target = ctx.target;
+  if (!failures.length) return result(ctx, host, { status: 'verified', managed_rule: managed, message: `https://${host} answers 301 to https://${target} with the same path and query.` });
+  const seen = failures.map(failure => `${failure.path} answered ${answered(failure)}`).join('; ');
+  return warning(ctx, host, { code: 'www_redirect_partial',
+    message: `https://${host} redirects some addresses to https://${target}, but not all: ${seen}. Another server probably still answers on ${host}.`,
+    remedy: ctx.dnsMode === 'external'
+      ? `At your DNS provider, make every address on https://${host} answer 301 to the same path on https://${target}, for example with a proxied record (A ${REDIRECT_PLACEHOLDER_ADDRESS}) and ${ruleInstructions(host, target, 'the zone')}. If ${host} is used for something else, save www_redirect: false.`
+      : `Add ${host} to the site's redirect hosts: Typeroll prepares its record and rule and switches it with your approval, so that every address redirects. If ${host} is used for something else, save www_redirect: false to stop this warning.` }, managed);
+}
+
 async function checkCounterpart(ctx: ImplicitRedirectContext, host: string, previous: ImplicitRedirect | undefined): Promise<ImplicitRedirect> {
   const target = ctx.target, check = ctx.publicationId.slice(0, 16);
   const managed = previous?.managed_rule ?? null;
-  const verified = () => result(ctx, host, { status: 'verified', managed_rule: managed, message: `https://${host} answers 301 to https://${target} with the same path and query.` });
-  // One public check per publication. An existing redirect of any kind is accepted as it is.
+  // One public check per publication. An existing redirect of any kind is accepted as it is, as long
+  // as it covers every path: an old server can redirect its pages and still answer robots.txt, the
+  // sitemap or its sign-in page itself.
   const observed = await verifyRedirectHost(host, target, check, ctx.fetchImpl);
-  if (observed.ok) return verified();
+  if (observed.ok) return covered(ctx, host, managed, await verifyRedirectPaths(host, target, check, ctx.fetchImpl));
   if (ctx.dnsMode === 'external') {
     return warning(ctx, host, { code: 'www_redirect_external_dns',
       message: `https://${host} does not redirect to https://${target} yet; it answered ${answered(observed)}. With external DNS, Typeroll does not change ${host}.`,
@@ -325,7 +338,7 @@ async function checkCounterpart(ctx: ImplicitRedirectContext, host: string, prev
     }
   }
   const after = await verifyRedirectHost(host, target, check, ctx.fetchImpl);
-  if (after.ok) return result(ctx, host, { status: 'verified', managed_rule: rule, message: `https://${host} answers 301 to https://${target} with the same path and query.` });
+  if (after.ok) return covered(ctx, host, rule, await verifyRedirectPaths(host, target, check, ctx.fetchImpl));
   return result(ctx, host, { status: 'pending', managed_rule: rule, next_action: 'repair_previous_host_redirects',
     message: `The redirect rule for ${host} is in ${zone.name} (${previousRuleRef(target)}), but https://${host} answered ${answered(after)} instead of 301. Cloudflare usually applies a rule within a minute; the next publication or repair_previous_host_redirects checks again.` });
 }

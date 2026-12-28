@@ -203,6 +203,24 @@ describe('publication with automatic DNS', () => {
     expect(state.writes).toEqual([]);
   });
 
+  it('does not call a counterpart verified when an old server redirects its pages but answers the sitemap itself', async () => {
+    const state = zone({ records: [{ type: 'A', content: '203.0.113.7', proxied: false }] });
+    // The old website: 301 for ordinary paths, its own sitemap and robots.txt.
+    const oldServer = vi.fn(async (input: any) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/sitemap.xml') return new Response(null, { status: 302, headers: { location: `https://${target}/wp-sitemap.xml` } });
+      if (url.pathname === '/robots.txt') return new Response('User-agent: *', { status: 200 });
+      return new Response(null, { status: 301, headers: { location: `https://${target}${url.pathname}${url.search}` } });
+    });
+    const [result] = await maintainImplicitRedirects(context({ fetchImpl: oldServer }));
+    expect(result).toMatchObject({ status: 'warning', managed_rule: null, issue: { code: 'www_redirect_partial', remedy: expect.stringContaining('redirect hosts') } });
+    expect(result.message).toContain('/sitemap.xml answered HTTP 302');
+    expect(result.message).toContain('/robots.txt answered HTTP 200');
+    expect(state.writes).toEqual([]);
+    const [external] = await maintainImplicitRedirects(context({ dnsMode: 'external', fetchImpl: oldServer }));
+    expect(external).toMatchObject({ status: 'warning', issue: { code: 'www_redirect_partial', remedy: expect.stringContaining('DNS provider') } });
+  });
+
   it('reports a missing record with instructions and creates nothing', async () => {
     const state = zone({ records: [] });
     const [result] = await maintainImplicitRedirects(context({ fetchImpl: vi.fn(async () => { throw new TypeError('getaddrinfo ENOTFOUND'); }) }));
