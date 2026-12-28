@@ -73,7 +73,7 @@ test('compact footer keeps mobile and large touch targets', async ({ browser }) 
 test('template list and creation fields use readable portal colors on mobile and desktop', async ({ page }, testInfo) => {
   for (const width of [390,1280]) {
     await page.setViewportSize({width,height:900});
-    await page.goto('/app/sites/default/templates');
+    await gotoReady(page, '/app/sites/default/templates');
     await expect(page.getByRole('heading', {name:'Templates',exact:true})).toHaveCSS('color','rgb(28, 25, 23)');
     await page.getByRole('button',{name:'New template',exact:true}).click();
     const label = page.getByLabel('Label',{exact:true});

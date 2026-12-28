@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { authenticatePersona } from './helpers/auth';
+import { gotoReady } from './helpers/ready';
 
 for (const width of [390, 1440]) {
   test(`an empty inventory exposes public URL discovery at ${width}px`, async ({ page }, info) => {
@@ -16,7 +17,7 @@ for (const width of [390, 1440]) {
         },
       } });
     });
-    await page.goto('/app/sites/e2e-core-site/migration');
+    await gotoReady(page, '/app/sites/e2e-core-site/migration');
     await expect(page.getByText('No URLs inventoried yet.')).toBeVisible();
     await page.getByText('Discover public WordPress URLs', { exact: true }).click();
     const button = page.getByRole('button', { name: 'Discover URLs', exact: true });
