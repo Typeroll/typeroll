@@ -9,7 +9,7 @@ import { authClientAddress, limitAuthRequest, readAuthBody } from '../../../../l
 // lib/mcp-tokens.signClientId for the format.
 
 import { validRedirectUri } from '../../../../lib/mcp-consent';
-import { MOBILE_CLIENT_ID, usesMobileAppLinkPath, usesMobileScheme } from '../../../../lib/mobile-app';
+import { MOBILE_CLIENT_ID, portalOrigin, usesMobileAppLinkPath, usesMobileScheme } from '../../../../lib/mobile-app';
 import type { APIRoute } from 'astro';
 import { signClientId } from '../../../../lib/mcp-tokens';
 
@@ -46,7 +46,7 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
   if (Array.isArray(body?.redirect_uris) && body.redirect_uris.some(uri => typeof uri === 'string' && usesMobileScheme(uri))) {
     return json({ error: 'invalid_redirect_uri', error_description: 'This callback scheme is reserved for the Typeroll app.' }, 400);
   }
-  if (Array.isArray(body?.redirect_uris) && body.redirect_uris.some(uri => typeof uri === 'string' && /^https?:/i.test(uri.trim()) && usesMobileAppLinkPath(uri.trim()))) {
+  if (Array.isArray(body?.redirect_uris) && body.redirect_uris.some(uri => typeof uri === 'string' && usesMobileAppLinkPath(uri.trim(), portalOrigin(request)))) {
     return json({ error: 'invalid_redirect_uri', error_description: 'This callback path is reserved for the Typeroll app.' }, 400);
   }
   const redirectUris = Array.isArray(body?.redirect_uris)
@@ -80,7 +80,7 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
       );
     }
     try {
-      if (!validRedirectUri(uri)) throw new Error('Unsafe callback');
+      if (!validRedirectUri(uri, portalOrigin(request))) throw new Error('Unsafe callback');
     } catch {
       return json(
         { error: 'invalid_redirect_uri', error_description: `Malformed redirect_uri: ${uri}` },

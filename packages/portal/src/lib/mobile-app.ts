@@ -103,12 +103,24 @@ export function mobileRedirectUris(request: Request, env: Record<string, string 
   return appLink ? [appLink, MOBILE_REDIRECT_URI] : [MOBILE_REDIRECT_URI];
 }
 
-/** Whether another client's callback address is the app's https callback path, on any host. */
-export function usesMobileAppLinkPath(value: string): boolean {
-  try {
-    const path = decodeURIComponent(new URL(value).pathname).toLowerCase().replace(/\/+/g, '/').replace(/\/$/, '');
-    return path === MOBILE_APP_LINK_PATH || path.startsWith(`${MOBILE_APP_LINK_PATH}/`);
-  } catch { return true; }
+/** This portal's own origin, as its public address names it. */
+export function portalOrigin(request: Request, env: Record<string, string | undefined> = process.env): string {
+  return new URL(publicBase(request, env)).origin;
+}
+
+/**
+ * Whether another client's callback address is the app's https callback: that path (in any spelling a server
+ * might take for it) on this portal's own origin. The same path on another host or under a custom scheme is
+ * that client's own, and an address that cannot be read is left to the usual validation.
+ */
+export function usesMobileAppLinkPath(value: string, origin: string): boolean {
+  let url: URL;
+  try { url = new URL(value); } catch { return false; }
+  if (url.origin !== origin) return false;
+  let path = url.pathname;
+  try { path = decodeURIComponent(path); } catch { /* compared as written */ }
+  path = path.toLowerCase().replace(/\/+/g, '/').replace(/\/$/, '');
+  return path === MOBILE_APP_LINK_PATH || path.startsWith(`${MOBILE_APP_LINK_PATH}/`);
 }
 
 export const MOBILE_SCOPE = 'mobile';

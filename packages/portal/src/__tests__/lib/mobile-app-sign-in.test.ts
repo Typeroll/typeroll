@@ -491,6 +491,25 @@ describe('devices', () => {
     expect((await listMobileDevices('person')).map(device => device.name)).toEqual(['Work phone']);
   });
 
+  it('also ends sign-ins of the same device that no slot remembers, and counts them out of the limit', async () => {
+    // Devices activated before the slot existed: active entries with the device's hash and no slot document.
+    const first = await signIn();
+    await getStore().deleteDoc(`personal_connections/person/devices/${deviceHash('person', DEVICE)}`);
+    const second = await signIn();
+    await getStore().deleteDoc(`personal_connections/person/devices/${deviceHash('person', DEVICE)}`);
+    const other = await signIn({ device_id: 'another-device-0123456789' });
+    expect(await reads(first.access_token)).toBe(false);
+    expect(await reads(second.access_token)).toBe(true);
+    const third = await signIn({ device_name: 'Work phone' });
+    expect(await reads(first.access_token)).toBe(false);
+    expect(await reads(second.access_token)).toBe(false);
+    expect((await refresh(second.refresh_token)).status).toBe(400);
+    expect(await reads(third.access_token)).toBe(true);
+    // Another device of the same person stays.
+    expect(await reads(other.access_token)).toBe(true);
+    expect((await listMobileDevices('person')).map(device => device.name).sort()).toEqual(['Pascal’s iPhone', 'Work phone'].sort());
+  });
+
   it('keeps another person’s device with the same id', async () => {
     const mine = await signIn();
     session.value = { userId: 'colleague', email: 'colleague@example.test', orgId: 'org', authSource: 'account', signedInAtMs: Date.now() };
@@ -751,11 +770,21 @@ describe('the https callback (app link)', () => {
 
   it('keeps the path from every other client', async () => {
     const register = (body: unknown) => (registerClient as (context: never) => Promise<Response>)({ request: new Request(`${origin}/api/mcp/oauth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) } as never);
-    for (const uri of [APP_LINK, `${APP_LINK}/`, `${APP_LINK}/x`, `${origin}/Mobile-App/OAuth`, `${origin}//mobile-app/oauth`, `${origin}/mobile-app/%6fauth`, 'https://other.example/mobile-app/oauth', 'http://localhost:3000/mobile-app/oauth']) {
+    for (const uri of [APP_LINK, `${APP_LINK}/`, `${APP_LINK}/x`, `${APP_LINK}?x=1`, `${origin}/Mobile-App/OAuth`, `${origin}//mobile-app/oauth`, `${origin}/mobile-app/%6fauth`, `${origin}/mobile-app/oauth/%zz`]) {
       const refused = await register({ redirect_uris: [uri] });
       expect(refused.status, uri).toBe(400);
-      expect(validRedirectUri(uri), uri).toBe(false);
+      expect(validRedirectUri(uri, origin), uri).toBe(false);
     }
+    // Only on this portal: the same path on another host, on a local port or under a client's own scheme is
+    // that client's own address, as it was before the app had a callback here. So is one with an escape that cannot be read.
+    for (const uri of ['https://other.example/mobile-app/oauth', 'https://other.example/mobile-app/oauth/done', 'http://localhost:3000/mobile-app/oauth', 'http://127.0.0.1:8123/mobile-app/oauth', 'com.vendor.client://mobile-app/oauth', 'vendor.client:/mobile-app/oauth', 'https://other.example/mobile-app/%zz']) {
+      expect(validRedirectUri(uri, origin), uri).toBe(true);
+      expect(validRedirectUri(uri), uri).toBe(true);
+      const registered = await register({ redirect_uris: [uri] });
+      expect(registered.status, uri).toBe(201);
+    }
+    // What the usual validation refuses stays refused.
+    for (const uri of ['not a url', 'http://other.example/mobile-app/oauth', 'cursor://mobile-app/oauth', MOBILE_REDIRECT_URI]) expect(validRedirectUri(uri, origin), uri).toBe(false);
     expect((await register({ redirect_uris: ['https://client.test/mobile-app-other/oauth'] })).status).toBe(201);
     // A client id that was signed with the path anyway is not accepted at approval.
     const forged = signClientId([APP_LINK]);

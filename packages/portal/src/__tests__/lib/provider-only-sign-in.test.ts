@@ -348,6 +348,10 @@ describe('provider-only sign-in (enforce)', () => {
       for (const bad of ['surface', 'surface=', '=app', 'surface=a b', 'surface=a&prompt=login', 'Surface=app', 'prompt=login', 'resource=https://x', 'state=1', 'a=b=c', 'surface=app,other=1']) {
         expect(() => oidcSignInConfig({ ...env, OIDC_SIGNIN_APP_PARAM: bad }), bad).toThrow(/OIDC_SIGNIN_APP_PARAM/);
       }
+      // Never the name of a claim a token carries anyway: an ordinary logout token would then count as an app session.
+      for (const claim of ['iss', 'aud', 'sub', 'sid', 'exp', 'iat', 'nbf', 'jti', 'events', 'nonce', 'typ', 'azp', 'auth_time', 'acr', 'amr']) {
+        expect(() => oidcSignInConfig({ ...env, OIDC_SIGNIN_APP_PARAM: `${claim}=app` }), claim).toThrow(/OIDC_SIGNIN_APP_PARAM/);
+      }
     });
   });
 

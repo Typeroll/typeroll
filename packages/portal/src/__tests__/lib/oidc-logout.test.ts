@@ -9,7 +9,7 @@ import { Browser, ORIGIN, memoryStore } from '../helpers/identity';
 import { OIDC_CLIENT, OIDC_ISSUER, fakeOidcProvider, type FakeOidcProvider, type OidcPerson } from '../helpers/oidc-provider';
 import { createPortalAuth, getPortalAuth, _resetPortalAuthForTests, type PortalAuth, type PortalAuthConfig } from '../../lib/identity/portal-auth';
 import { _setAccountMailSenderForTests } from '../../lib/identity/account-mail';
-import { providerSignOutUrl, receiveBackchannelLogout, sealIdToken, LOGOUT_TOKEN_MAX_AGE_S, MAX_ID_TOKEN_HINT_LENGTH } from '../../lib/identity/oidc-logout';
+import { providerSignOutUrl, receiveBackchannelLogout, sealIdToken, signedFormField, LOGOUT_TOKEN_MAX_AGE_S, MAX_ID_TOKEN_HINT_LENGTH } from '../../lib/identity/oidc-logout';
 import { enforceCsrf } from '../../lib/csrf';
 import { activateMobileDevice, createMobileDevice, createPersonalConnection, revokeMobileDevices, verifyApiToken } from '../../lib/api-keys';
 import { deviceHash } from '../../lib/mobile-app';
@@ -232,6 +232,31 @@ describe('back-channel logout', () => {
       expect(await response.json(), reason).toMatchObject({ error: 'invalid_request' });
     }
     expect(await sessionUser(browser)).toMatchObject({ email: ADA.email });
+  });
+
+  it('stops reading a body that is too large, also when no Content-Length says so', async () => {
+    const auth = portalAuth();
+    const browser = await providerSignIn(auth, ADA, 'op-1');
+    let pulled = 0;
+    const endless = () => new Request(`${ORIGIN}/api/auth/backchannel-logout`, {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, duplex: 'half',
+      body: new ReadableStream<Uint8Array>({ pull(controller) { pulled += 1; controller.enqueue(new TextEncoder().encode(`${pulled === 1 ? 'logout_token=' : ''}${'a'.repeat(4096)}`)); } }),
+    } as RequestInit);
+    const refused = await receive(auth, endless());
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain('too large');
+    // The read ended at the limit; the stream itself never ends.
+    expect(pulled).toBeLessThan(40);
+    // The same reader serves the provider's other signed requests.
+    expect(await signedFormField(endless(), 'event_token')).toEqual({ error: 'The request is too large.' });
+    expect(await signedFormField(endless(), 'request_token')).toEqual({ error: 'The request is too large.' });
+    // A small body without Content-Length is read as before.
+    const small = new Request(`${ORIGIN}/api/auth/backchannel-logout`, {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, duplex: 'half',
+      body: new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new TextEncoder().encode('event_token=one.two.three')); controller.close(); } }),
+    } as RequestInit);
+    expect(await signedFormField(small, 'event_token')).toEqual({ value: 'one.two.three' });
+    expect(browser).toBeTruthy();
   });
 
   it('refuses a replayed token, so it cannot end a session that began after it', async () => {

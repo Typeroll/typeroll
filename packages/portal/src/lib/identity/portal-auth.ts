@@ -159,6 +159,9 @@ const RESERVED_AUTHORIZATION_PARAMS = new Set([
   'client_id', 'client_secret', 'redirect_uri', 'response_type', 'response_mode', 'scope', 'state', 'nonce', 'code_challenge',
   'code_challenge_method', 'resource', 'prompt', 'max_age', 'login_hint', 'id_token_hint', 'acr_values', 'claims', 'request',
   'request_uri', 'display', 'ui_locales', 'audience', 'access_type',
+  // The same name and value mark an ended app session as a claim of a logout token (oidc-logout.ts), so the
+  // name is never a claim every token has.
+  'iss', 'aud', 'sub', 'sid', 'exp', 'iat', 'nbf', 'jti', 'events', 'typ', 'azp', 'auth_time', 'acr', 'amr', 'at_hash', 'c_hash',
 ]);
 const APP_PARAM = /^([a-z][a-z0-9_]{0,39})=([A-Za-z0-9._-]{1,64})$/;
 
@@ -167,7 +170,7 @@ function appAuthorizationParam(setting: string | undefined): { name: string; val
   if (!text) return null;
   const match = APP_PARAM.exec(text);
   if (!match || RESERVED_AUTHORIZATION_PARAMS.has(match[1]!)) {
-    throw new Error('OIDC_SIGNIN_APP_PARAM must be name=value: a lower-case name of letters, digits and underscores that is not a standard authorization parameter, and a value of letters, digits, dots, hyphens and underscores');
+    throw new Error('OIDC_SIGNIN_APP_PARAM must be name=value: a lower-case name of letters, digits and underscores that is not a standard authorization parameter or token claim, and a value of letters, digits, dots, hyphens and underscores');
   }
   return { name: match[1]!, value: match[2]! };
 }

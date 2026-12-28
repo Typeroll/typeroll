@@ -627,7 +627,12 @@ export async function activateMobileDevice(userId: string, prefix: string, limit
   const active = lookup && await store.compareAndUpdateDoc<Omit<PersonalConnection, 'id'>>(path, entry => !entry.revoked_at, { pending_until: null, last_used_at: lastUsedAt });
   if (!active) return null;
   // Most recently used first: what is beyond the limit is at the end.
-  const kept = (await listMobileDevices(userId)).filter(entry => entry.id !== prefix && entry.id !== previous && entry.device_hash !== device.device_hash);
+  const others = (await listMobileDevices(userId)).filter(entry => entry.id !== prefix && entry.id !== previous);
+  // The same device signed in before its slot existed: those sign-ins end too. Only completed ones, so that two
+  // exchanges at the same moment never end each other (the slot decides between them, below).
+  const sameDevice = others.filter(entry => entry.device_hash === device.device_hash);
+  for (const entry of sameDevice) await revokePersonalConnection(userId, entry.id);
+  const kept = others.filter(entry => entry.device_hash !== device.device_hash);
   for (const entry of kept.slice(Math.max(0, limit - 1))) await revokePersonalConnection(userId, entry.id);
   // Another exchange for the same device claimed the slot meanwhile: that one is the device.
   if ((await store.getDoc<DeviceSlot>(slot))?.connection_id !== prefix) return null;

@@ -28,6 +28,7 @@
 //
 // Imports no runtime code of portal-auth.ts, which uses this module.
 
+import { readAuthBody } from '../auth-request';
 import { fallBack, ignoreError, logSkipped } from '../runtime/error-log';
 import { createHash, randomBytes } from 'node:crypto';
 import { symmetricDecrypt, symmetricEncrypt, type SecretConfig } from 'better-auth/crypto';
@@ -199,11 +200,10 @@ export async function signedFormField(request: Request, field: string): Promise<
   if (Number(request.headers.get('content-length') ?? 0) > MAX_LOGOUT_REQUEST_BYTES) return { error: 'The request is too large.' };
   let values: string[];
   try {
-    const body = await request.text();
-    if (body.length > MAX_LOGOUT_REQUEST_BYTES) return { error: 'The request is too large.' };
-    values = new URLSearchParams(body).getAll(field);
-  } catch {
-    return { error: 'The request could not be read.' };
+    // Read with a byte cap: a body without Content-Length is never taken in whole first.
+    values = new URLSearchParams(await readAuthBody(request, MAX_LOGOUT_REQUEST_BYTES)).getAll(field);
+  } catch (error) {
+    return { error: error instanceof Error && /too large/i.test(error.message) ? 'The request is too large.' : 'The request could not be read.' };
   }
   return values.length === 1 && values[0] ? { value: values[0] } : { error: `Send exactly one ${field}.` };
 }

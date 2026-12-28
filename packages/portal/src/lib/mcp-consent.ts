@@ -1,5 +1,5 @@
 import { parseClientId, type OAuthScope } from './mcp-tokens';
-import { MOBILE_CLIENT_ID, mobileAudience, mobileConsentError, usesMobileAppLinkPath, usesMobileScheme } from './mobile-app';
+import { MOBILE_CLIENT_ID, mobileAudience, mobileConsentError, portalOrigin, usesMobileAppLinkPath, usesMobileScheme } from './mobile-app';
 
 function publicBase(request: Request): string {
   return (process.env.PORTAL_PUBLIC_URL || new URL(request.url).origin).replace(/\/+$/, '');
@@ -36,14 +36,14 @@ export function consentAudience(params: URLSearchParams, request: Request): stri
   return scope === 'mobile' ? mobileAudience(request) : scope === 'build_agent' ? publicBuildAgentUrl(request) : publicMcpUrl(request);
 }
 
-export function validRedirectUri(value: string): boolean {
+export function validRedirectUri(value: string, ownOrigin?: string): boolean {
   try {
     const uri = new URL(value);
     if (uri.username || uri.password || uri.hash) return false;
     // Reserved for the Typeroll app, which is not a registered client.
     if (usesMobileScheme(uri.protocol)) return false;
-    // So is its https callback path (an app link), wherever a client says it is.
-    if (usesMobileAppLinkPath(value)) return false;
+    // So is its https callback (an app link) on this portal's own origin.
+    if (ownOrigin && usesMobileAppLinkPath(value, ownOrigin)) return false;
     if (uri.protocol === 'https:') return true;
     if (uri.protocol === 'http:') return ['localhost', '127.0.0.1', '[::1]'].includes(uri.hostname);
     // Native applications must use a reverse-domain private scheme.
@@ -69,7 +69,7 @@ export function consentError(params: URLSearchParams, request: Request): string 
   const client = parseClientId(params.get('client_id') || '');
   const redirect = params.get('redirect_uri') || '';
   const scope = requestedScope(params);
-  if (!client || !validRedirectUri(redirect) || !client.redirectUris.includes(redirect)) return 'Invalid client or callback address. Restart the connection from your MCP client.';
+  if (!client || !validRedirectUri(redirect, portalOrigin(request)) || !client.redirectUris.includes(redirect)) return 'Invalid client or callback address. Restart the connection from your MCP client.';
   if (params.get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(params.get('code_challenge') || '')) return 'This connection requires S256 PKCE. Restart it from your MCP client.';
   if (!scope) return 'Unsupported access scope.';
   if (scope === 'build_agent' && !loopbackRedirectUri(redirect)) return 'A build agent must sign in from the Typeroll Build Agent app on this computer. Restart sign-in from the app.';
