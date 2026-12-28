@@ -87,6 +87,19 @@ export async function memberRole(orgId: string, userId: string): Promise<MemberR
   return member && isOrganizationRole(member.role) ? member.role : null;
 }
 
+export const ORGANIZATION_WITHOUT_MEMBERS = 'organization_without_members';
+
+/**
+ * Whether an API key may invite people to the Organization: not while it has no member. Its last member revoked
+ * what was open when they deleted their account (lib/account-deletion.ts); a key they left behind must not open
+ * it again for whoever holds the key. The key keeps working otherwise. True where an external access provider
+ * decides who belongs (Core's invitations are off there anyway).
+ */
+export async function apiKeyMayInvite(orgId: string): Promise<boolean> {
+  if (!accessDecisions().managesMembership) return true;
+  return (await getStore().listDocs<Member>(paths.members(orgId))).some(member => isOrganizationRole(member.role));
+}
+
 function assertManager(actor: MemberActor): void {
   if (!roleCanManageOrganization(actor.role)) throw new MemberError('Only organization owners and administrators can manage members', 403, 'member_permission');
 }

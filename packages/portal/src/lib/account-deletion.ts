@@ -19,12 +19,12 @@
 //   1. every delegated credential stops (personal API tokens, AI connections,
 //      devices of the Typeroll app), by the account's `credentialsValidAfter`;
 //   2. the person's memberships: of Organizations and of single Sites. Where
-//      they are the only member, the pending invitations to that Organization
-//      and to its Sites are revoked first: nobody is left who vouches for an
-//      invitation or could take it back, and one of them could make a
-//      stranger the administrator of an Organization without members. Where
-//      other members stay, invitations stay too: an administrator there can
-//      still revoke them;
+//      no owner or administrator stays behind (the person is the only member,
+//      or everyone who remains has a lower role), the pending invitations to
+//      that Organization and to its Sites are revoked first: nobody is left
+//      who could take one back, and an Organization invitation can make a
+//      stranger an administrator. Where an owner or administrator stays,
+//      invitations stay too: that person manages them;
 //   3. the records of their connections and devices, and the indexes that
 //      only point to their memberships;
 //   4. the account: its sessions, its logins and the user record. An external
@@ -45,7 +45,7 @@
 
 import { paths, type Member, type Site } from '@typeroll/shared';
 import { forgetProviderPerson } from './access-provider/sign-in';
-import { listPersonalConnections, revokePersonalConnection } from './api-keys';
+import { listApiKeys, listPersonalConnections, revokePersonalConnection } from './api-keys';
 import { getStore } from './datastore';
 import { PORTAL_AUTH_PREFIX } from './identity/constants';
 import { getPortalAuth } from './identity/portal-auth';
@@ -59,8 +59,12 @@ export interface OrganizationName { id: string; name: string }
 
 export type AccountRemoval =
   | { ok: true }
-  /** The members changed meanwhile, or the access provider could not let go; try again. `changed`: credentials have ended already. */
-  | { ok: false; code: 'try_again'; changed?: boolean }
+  /**
+   * The members changed meanwhile, or the access provider could not let go; try again. `changed`: credentials
+   * have ended already, the person has left `left` Organizations, and `invitationsRevoked` says whether pending
+   * invitations of an Organization were revoked. All of it is said on the page.
+   */
+  | { ok: false; code: 'try_again'; changed?: boolean; left?: number; invitationsRevoked?: boolean }
   | { ok: false; code: 'not_found' };
 
 const USER_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -68,9 +72,24 @@ const USER_ID = /^[A-Za-z0-9_-]{1,128}$/;
 /** What deleting the account leaves behind in the Organizations where the person is the only member or the only owner. */
 export interface LeftBehind {
   /** The person is the only member: left without any member. */
-  withoutMembers: Array<OrganizationName & { sites: string[] }>;
+  /** `apiKeys`: the Organization's own API keys that are active; they keep working. */
+  withoutMembers: Array<OrganizationName & { sites: string[]; apiKeys: number }>;
   /** The person is the only owner and `members` others stay: left without an owner. `membersUrl`: where they can make someone else an owner first. */
   withoutOwner: Array<OrganizationName & { members: number; membersUrl: string }>;
+}
+
+/**
+ * What the page says after a deletion that stopped part way: everything that has already happened. `left` and
+ * `invitations` come from the redirect; they only word this message.
+ */
+export function partlyDoneMessage(params: URLSearchParams): string {
+  const count = Number(params.get('left'));
+  const left = Number.isInteger(count) && count > 0 && count < 10_000 ? count : 0;
+  const done = ['Your devices, API tokens and AI connections were signed out'];
+  if (left) done.push(`you left ${left} ${left === 1 ? 'Organization' : 'Organizations'}`);
+  if (params.get('invitations') === 'revoked') done.push('pending invitations were revoked');
+  const list = done.length > 1 ? `${done.slice(0, -1).join(', ')} and ${done.at(-1)}` : done[0];
+  return `Your account could not be deleted right now. ${list}. Try again.`;
 }
 
 /** Read from Core's own members, for the page and for the deletion itself. */
@@ -82,7 +101,8 @@ export async function organizationsLeftBehind(person: { userId: string; orgId?: 
     const name = { id: organization.id, name: organization.name };
     if (!others.length) {
       const sites = (await store.listDocs<Site>(paths.sites(organization.id))).map(site => site.name || site.id).sort((a, b) => a.localeCompare(b));
-      left.withoutMembers.push({ ...name, sites });
+      const apiKeys = (await listApiKeys(organization.id, null)).filter(key => !key.revoked_at).length;
+      left.withoutMembers.push({ ...name, sites, apiKeys });
     } else if (organization.role === 'owner' && !others.some(member => member.role === 'owner')) {
       left.withoutOwner.push({ ...name, members: others.length, membersUrl: `/app/switch?${new URLSearchParams({ organization_id: organization.id, to: 'members' })}` });
     }
@@ -90,18 +110,25 @@ export async function organizationsLeftBehind(person: { userId: string; orgId?: 
   return left;
 }
 
-/** Revoke what is still open to join an Organization that is about to have no member. Runs while the person is still one. */
-async function revokePendingInvitations(orgId: string, person: { userId: string; email?: string | null }, role: Member['role']): Promise<void> {
+/**
+ * Revoke what is still open to join an Organization that is about to have no owner or administrator. Runs while
+ * the person is still a member. Returns whether anything was revoked.
+ */
+async function revokePendingInvitations(orgId: string, person: { userId: string; email?: string | null }): Promise<boolean> {
+  let revoked = false;
   for (const invite of await listInvites(orgId)) {
-    if (!invite.revoked_at) await revokeInvite(orgId, invite.id, { id: person.userId, ...(person.email ? { email: person.email } : {}) });
+    if (!invite.revoked_at && await revokeInvite(orgId, invite.id, { id: person.userId, ...(person.email ? { email: person.email } : {}) })) revoked = true;
   }
-  // Site invitations are revoked by someone who manages the Organization, as everywhere else.
-  if (role !== 'owner' && role !== 'admin') return;
+  // The deletion itself revokes Site invitations, whatever role the person had: nobody who could is left.
   for (const invite of (await listOrganizationSiteAccess(orgId)).invites) {
-    await revokeSiteInvite({ ref: { orgId, siteId: invite.site_id }, actor: { kind: 'org_member', userId: person.userId, role }, via: 'portal', inviteId: invite.id })
-      .catch(error => { if (!(error instanceof SiteMemberError)) throw error; });
+    await revokeSiteInvite({ ref: { orgId, siteId: invite.site_id }, actor: { kind: 'platform_admin', id: 'account-deletion', reason: REVOKED_WITH_ACCOUNT }, via: 'portal', inviteId: invite.id })
+      .then(() => { revoked = true; }, error => { if (!(error instanceof SiteMemberError)) throw error; });
   }
+  return revoked;
 }
+
+const REVOKED_WITH_ACCOUNT = 'The last owner or administrator deleted their account';
+const managesPeople = (role: unknown) => role === 'owner' || role === 'admin';
 
 /**
  * Delete the account of `person`. `memberships` says who decides them: `core`
@@ -125,16 +152,20 @@ export async function removeAccount(person: { userId: string; email?: string | n
   // 1. Delegated credentials stop before anything else changes.
   if (!await store.compareAndUpdateDoc(userPath, () => true, { credentialsValidAfter: new Date().toISOString() })) return { ok: false, code: 'not_found' };
 
-  // 2. Memberships.
+  // 2. Memberships. What has happened so far is reported with a failure.
+  let left = 0;
+  let invitationsRevoked = false;
+  const failed = (): AccountRemoval => ({ ok: false, code: 'try_again', changed: true, left, invitationsRevoked });
   if (memberships === 'core') {
     for (const organization of await builtInListOrganizations({ userId, orgId: person.orgId })) {
       try {
-        const alone = !(await store.listDocs<Member>(paths.members(organization.id))).some(member => member.id !== userId);
-        if (alone) await revokePendingInvitations(organization.id, person, organization.role);
+        const managerStays = (await store.listDocs<Member>(paths.members(organization.id))).some(member => member.id !== userId && managesPeople(member.role));
+        if (!managerStays && await revokePendingInvitations(organization.id, person)) invitationsRevoked = true;
         await removeMember(organization.id, { userId, role: organization.role }, userId, { accountDeleted: true });
+        left += 1;
       } catch (error) {
         // The members changed while saving, or an access provider took over meanwhile.
-        if (error instanceof MemberError) return { ok: false, code: 'try_again', changed: true };
+        if (error instanceof MemberError) return failed();
         throw error;
       }
     }
@@ -166,9 +197,9 @@ export async function removeAccount(person: { userId: string; email?: string | n
     await (await auth.$context).internalAdapter.deleteUser(userId);
   } catch (error) {
     console.error(JSON.stringify({ event: 'account_deletion_incomplete', user_id: userId, error: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }));
-    return { ok: false, code: 'try_again', changed: true };
+    return failed();
   }
-  if (await store.getDoc(userPath)) return { ok: false, code: 'try_again', changed: true };
+  if (await store.getDoc(userPath)) return failed();
   console.log(JSON.stringify({ event: 'account_deleted', user_id: userId, by: memberships === 'core' ? 'person' : 'provider' }));
   return { ok: true };
 }

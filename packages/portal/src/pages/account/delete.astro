@@ -5,7 +5,7 @@
 // identity provider's: the page then only points there.
 import MarketingLayout from '../../layouts/MarketingLayout.astro';
 import { getSession } from '../../lib/auth';
-import { organizationsLeftBehind } from '../../lib/account-deletion';
+import { organizationsLeftBehind, partlyDoneMessage } from '../../lib/account-deletion';
 import { signInMode } from '../../lib/identity/portal-auth';
 import { ACCOUNT_DELETION_PATH, accountDeletionUrl } from '../../lib/mobile-app';
 import { needsPassword } from '../../lib/password-confirmation';
@@ -28,7 +28,7 @@ const askPassword = ownAccount && await needsPassword(session);
 const message = result === 'email_mismatch' ? 'That is not your email address.'
   : result === PASSWORD_INCORRECT ? 'That password is not correct.'
   : result === 'try_again' ? 'Your account could not be deleted right now. Nothing was changed. Try again.'
-  : result === 'try_again_signed_out' ? 'Your account could not be deleted right now. Your devices, API tokens and AI connections were signed out. Try again.'
+  : result === 'try_again_signed_out' ? partlyDoneMessage(Astro.url.searchParams)
   : null;
 ---
 <MarketingLayout title="Delete account — Typeroll">
@@ -45,7 +45,7 @@ const message = result === 'email_mismatch' ? 'That is not your email address.'
         <p class="muted">Your sign-ins, devices, API tokens and AI connections end, and you leave every Organization and Site. This cannot be undone.</p>
         {left.withoutMembers.length > 0 && <div role="alert">
           <p><strong>Left without any member.</strong> Published Sites stay online.</p>
-          <ul>{left.withoutMembers.map(organization => <li style="overflow-wrap: anywhere;">{organization.name || organization.id}{organization.sites.length > 0 && `: ${organization.sites.join(', ')}`}</li>)}</ul>
+          <ul>{left.withoutMembers.map(organization => <li style="overflow-wrap: anywhere;">{organization.name || organization.id}{organization.sites.length > 0 && `: ${organization.sites.join(', ')}`}{organization.apiKeys > 0 && ` · ${organization.apiKeys} ${organization.apiKeys === 1 ? 'API key keeps' : 'API keys keep'} working`}</li>)}</ul>
         </div>}
         {left.withoutOwner.length > 0 && <div role="alert">
           <p><strong>Left without an owner.</strong> Make someone else an owner first, or continue.</p>

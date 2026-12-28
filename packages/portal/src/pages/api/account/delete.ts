@@ -22,7 +22,7 @@ import { asksForPassword } from '../../../lib/recent-sign-in';
 
 export const prerender = false;
 
-const back = (result: string) => new Response(null, { status: 303, headers: { Location: `${ACCOUNT_DELETION_PATH}?${new URLSearchParams({ result })}`, 'Cache-Control': 'no-store' } });
+const back = (result: string, more: Record<string, string> = {}) => new Response(null, { status: 303, headers: { Location: `${ACCOUNT_DELETION_PATH}?${new URLSearchParams({ result, ...more })}`, 'Cache-Control': 'no-store' } });
 
 export const POST: APIRoute = async ({ request, cookies }) => {
   const origin = requireAuthOrigin(request);
@@ -44,7 +44,8 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   const removal = await removeAccount({ userId: session.userId, email: session.email, orgId: session.orgId }, 'core');
   if (!removal.ok) {
     // What already happened is said on the page: nothing for a refusal, ended credentials otherwise.
-    return back(removal.code === 'try_again' && removal.changed ? 'try_again_signed_out' : 'try_again');
+    if (removal.code !== 'try_again' || !removal.changed) return back('try_again');
+    return back('try_again_signed_out', { ...(removal.left ? { left: String(removal.left) } : {}), ...(removal.invitationsRevoked ? { invitations: 'revoked' } : {}) });
   }
   clearSession(cookies);
   return back('deleted');
