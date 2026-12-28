@@ -1,13 +1,15 @@
 // Film attached to a conversation.
 //
-// Core's Media library takes pictures, not film: preparing a film for the web
-// (formats, sizes, a poster, a version for phones) is the work of the
-// Advanced Design app, which has its own upload for files of up to 4 GB.
+// Core's Media library takes small MP4 and WebM films as they are (up to
+// 25 MB). Preparing a larger film for the web (formats, sizes, a poster, a
+// version for phones) is the work of the Advanced Design app, which has its
+// own upload for files of up to 4 GB.
 // A conversation therefore takes a film only on a site where that app is
 // enabled, and hands it to the app: the portal opens an upload with the app
 // on the person's behalf, the browser or the mobile app sends the file's
 // parts straight to the app, and the assistant is given the upload's id and
-// starts the app's processing job.
+// starts the app's processing job. The Media library sends a large film the
+// same way and starts the job itself (lib/media/library-films.ts).
 //
 // The app's own admin API requires a site administrator, so film is offered
 // to administrators only.
@@ -68,17 +70,18 @@ export function parseFilmUpload(input: unknown): FilmUploadInput {
   return { filename, content_type: contentType, size };
 }
 
+export interface FilmPerson { userId: string; orgId: string; siteId: string; permission: SharePermission }
+
 /**
- * Open an upload with the app, as the person. The answer is the app's own:
- * `upload_id`, `part_size`, `parts`, `part_url` and `complete_url`. The file's
- * parts then go straight to the app, which needs nothing but those addresses.
+ * One request to the app's approved admin API, as the person: a delegation
+ * signed for exactly this method, address and body, used once.
  */
-export async function openFilmUpload(
+export async function requestFilmApp(
   app: FilmApp,
-  person: { userId: string; orgId: string; siteId: string; permission: SharePermission },
-  input: FilmUploadInput,
-): Promise<{ installation_id: string; page_id: string; upload: Record<string, unknown> }> {
-  const request: AdminRequest = { page_id: app.pageId, method: 'POST', path: app.open, body: input };
+  person: FilmPerson,
+  operation: Pick<AdminRequest, 'method' | 'path' | 'query' | 'body'>,
+): Promise<{ status: number; data: unknown }> {
+  const request: AdminRequest = { page_id: app.pageId, ...operation };
   const url = adminDestination(app.apiBase, request);
   // Serialize once: the proof covers exactly the bytes that are forwarded.
   const signedRequest: AdminRequest = { ...request, bodyJson: adminRequestBody(request) };
@@ -90,11 +93,24 @@ export async function openFilmUpload(
     permission: person.permission, scopes: effectiveExtensionScopes(installation.granted_scopes, person.permission),
     ...adminProofBinding(signedRequest.method, url, signedRequest.bodyJson),
   });
-  const result = await requestApprovedAdmin(url, signedRequest, signed.token, extensionIssuer());
+  return requestApprovedAdmin(url, signedRequest, signed.token, extensionIssuer());
+}
+
+/**
+ * Open an upload with the app, as the person. The answer is the app's own:
+ * `upload_id`, `part_size`, `parts`, `part_url` and `complete_url`. The file's
+ * parts then go straight to the app, which needs nothing but those addresses.
+ */
+export async function openFilmUpload(
+  app: FilmApp,
+  person: FilmPerson,
+  input: FilmUploadInput,
+): Promise<{ installation_id: string; page_id: string; upload: Record<string, unknown> }> {
+  const result = await requestFilmApp(app, person, { method: 'POST', path: app.open, body: input });
   const upload = result.data && typeof result.data === 'object' ? result.data as Record<string, unknown> : null;
   if (result.status >= 400 || typeof upload?.upload_id !== 'string') {
     const message = typeof upload?.error === 'string' ? upload.error : 'The app could not take the film now.';
     throw new FilmUploadError(message, result.status >= 400 && result.status < 500 ? result.status : 502, 'film_upload_refused');
   }
-  return { installation_id: installation.id, page_id: app.pageId, upload };
+  return { installation_id: app.installation.id, page_id: app.pageId, upload };
 }

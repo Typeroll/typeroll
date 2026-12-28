@@ -335,8 +335,10 @@ export const POST: APIRoute = async (context) => {
 
 /**
  * The visitor's preferred language from Accept-Language, for refusals sent
- * before the token names the site: "sv" when Swedish is the first choice,
- * "nl" when Dutch is.
+ * before the token names the site: the form language of the first choice
+ * (Swedish, Dutch, German, French or Spanish), English for any other. From
+ * the token on the Site's language decides, whatever render version the page
+ * was published at: these answers are not frozen in a publication.
  */
 export function requestLanguage(header: string | null): string {
   const first = (header ?? '').split(',')[0]?.split(';')[0]?.trim().toLowerCase() ?? '';

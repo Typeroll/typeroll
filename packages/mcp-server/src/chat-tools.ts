@@ -4,10 +4,14 @@
 //
 // The assistant works on the content, structure and design of the one site
 // and version its conversation belongs to. Publishing, domains, DNS, access,
-// site transfers, email configuration, versions and other organization
-// administration stay with a person in the portal or an explicit MCP
-// connection: those modules are not part of this catalog at all, so no tool
-// call can reach them.
+// site transfers, email configuration and other organization administration
+// stay with a person in the portal or an explicit MCP connection: those
+// modules are not part of this catalog at all, so no tool call can reach
+// them. The version tools are not in it either. The portal gives the
+// assistant three tools of its own for a branch (create_branch, merge_branch,
+// use_version in portal/src/lib/chat/assistant-tools.ts), which move the one
+// version a conversation works in; deleting and resetting a branch stay with
+// a person.
 
 import { z } from 'zod';
 import { effectFor, toolAllowed, TOOL_CAPABILITY } from './server.js';

@@ -9,6 +9,7 @@ import type { APIContext, MiddlewareHandler, MiddlewareNext } from 'astro';
 import { MAIN_VERSION_ID } from '@typeroll/shared';
 import { enforceCsrf } from './lib/csrf';
 import { getSessionIdentity } from './lib/auth';
+import { pageInterfaceLanguage } from './lib/interface-language';
 import { safeReturnPath } from './lib/return-path';
 import { hasSiteMemberships } from './lib/site-member-access';
 import { isSiteMemberAppPath } from './lib/site-member-surface';
@@ -177,6 +178,8 @@ const handleRequest = (async (context, next) => {
       const next = safeReturnPath(pathname + context.url.search);
       return context.redirect(next && next !== '/app' ? `/login?next=${encodeURIComponent(next)}` : '/login');
     }
+    // The person's language, read here because a page that has begun to stream can no longer set its cookie.
+    if (identity && ['GET', 'HEAD'].includes(context.request.method)) context.locals.interfaceLanguage = await pageInterfaceLanguage(context, identity.userId);
     const session = identity;
     if (session && !session.orgId && !(isSiteMemberAppPath(pathname) && await hasSiteMemberships(session.userId))) {
       return context.redirect(pathname === '/app' ? '/onboarding' : `/onboarding?next=${encodeURIComponent(context.url.pathname + context.url.search)}`);

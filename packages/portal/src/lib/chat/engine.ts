@@ -405,7 +405,8 @@ export function project(view: ConversationView): ChatSnapshotMessage[] {
         if (action && !result.isError && answer) {
           const current: ChatSnapshotMessage = answer;
           // One line per changed item: the newest change of a page replaces the earlier ones.
-          const key = (item: ChatActionSummary) => item.href ?? `${item.type}:${item.target ?? ''}`;
+          // The same page in a branch and in the main version are two changes.
+          const key = (item: ChatActionSummary) => `${item.version ?? ''}|${item.href ?? `${item.type}:${item.target ?? ''}`}`;
           current.actions = [...(current.actions ?? []).filter(item => key(item) !== key(action)), action];
         }
       }

@@ -399,6 +399,65 @@ keeps the parent unless the body names one.
 A caller limited to some content types can move pages of those types only
 (`403 content_type_not_allowed` otherwise); the parent may be any page.
 
+### A new page under another page
+
+`create_page` and `POST /api/v1/sites/{siteId}/pages` take `parent` too. A
+page "under" another page needs both its place in the tree and its address:
+
+```json
+{ "title": "Catering", "path": "/our-menu/catering", "parent": "our-menu" }
+```
+
+From Core 0.3.180, a `parent` that is neither a page id nor `null` is refused
+at creation with `400 invalid_parent`, and the new page's own id with
+`409 parent_cycle`. Nothing is created then.
+
+A page id that is not a page of this version is still accepted and stored as
+written, as it always was, so that an import can create pages in any order.
+The answer then carries a warning, and the breadcrumbs and child lists show
+the page under its parent once a page with that id exists:
+
+```json
+{
+  "warnings": [
+    {
+      "code": "parent_not_found",
+      "parent": "events",
+      "message": "Parent page events is not a page of this version. It was stored as written: …"
+    }
+  ]
+}
+```
+
+When `parent` is left out and the new page's `path` is directly below the
+address of an existing page, the page is placed under that page, and the
+answer says so:
+
+```json
+{
+  "warnings": [
+    {
+      "code": "parent_inferred",
+      "parent": "our-menu",
+      "parent_path": "/our-menu",
+      "message": "The page was placed under page our-menu (/our-menu) in the site tree, …"
+    }
+  ]
+}
+```
+
+Send `"parent": null` to keep such a page at the top level. Only an explicit
+`path` is read this way: a record whose address comes from its content type's
+URL pattern (an article at `/blog/my-post`) is never placed under a page.
+
+`batch_update_pages` and `POST /api/v1/sites/{siteId}/pages/batch-write` treat
+a `parent` in a patch the same way. An entry fails with `invalid_parent`,
+`parent_cycle` or `structure_locked` as its `code`, and the other entries are
+written; a cycle between two entries of one batch is refused too. A parent
+that is not a page of this version is stored, with the `parent_not_found`
+warning on that entry. Only `update_page` and `PATCH`, which move one existing
+page, refuse a missing parent with `400 parent_not_found`.
+
 ## Structured data tools
 
 `add_faq_schema`, `add_recipe_schema` and `add_event_schema` add schema.org JSON-LD to a page without hand-writing `json_ld`.
@@ -517,6 +576,14 @@ Results are paginated: 50 per call by default, `limit` up to 200, and
 `content_type`.
 
 Add `full: true` to include `html_content` and `blocks` — use sparingly on large sites.
+
+Every page in the list has `parent`: the id of the page above it in the site
+tree, or `null` at the top level, the same value `read_page` and
+`GET /api/v1/sites/{siteId}/pages/{pageId}` give. A client can build the tree
+from the list alone. Like the other listed fields it is the saved value: a move
+that is only drafted shows on the page (`has_unsaved_changes: true`) and
+reaches the list when it is saved. Before Core 0.3.180 a
+top-level page had no `parent` key at all.
 
 ## `read_page`
 

@@ -8,6 +8,7 @@ export * from './media-field-values.js';
 export * from './block-unknown-fields.js';
 export * from './block-media.js';
 export * from './ui-text.js';
+export * from './i18n/index.js';
 export * from './interaction-text.js';
 export * from './list-view.js';
 export * from './live-list.js';

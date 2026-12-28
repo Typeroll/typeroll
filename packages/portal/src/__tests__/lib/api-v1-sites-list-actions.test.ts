@@ -26,11 +26,12 @@ import { rememberOrganization } from '../../lib/organization-session';
 import { GET as listSites, POST as createSite } from '../../pages/api/v1/sites/index';
 import { POST as deploy } from '../../pages/api/v1/sites/[siteId]/deploy';
 import { POST as uploadUrl } from '../../pages/api/v1/sites/[siteId]/media/upload-url';
+import { POST as openFilm } from '../../pages/api/v1/sites/[siteId]/media/films/index';
 import { POST as startConversation } from '../../pages/api/v1/sites/[siteId]/chat/conversations/index';
 import { ADMIN_USER, EDITOR_USER, OWNER, OWNER_USER, SIBLING, SITE, addSiteMember, seedOwner, seedSite } from './site-members-fixtures';
 
 type Handler = (context: never) => Promise<Response> | Response;
-type Can = { write: boolean; publish: boolean; media: boolean; assistant: boolean };
+type Can = { write: boolean; publish: boolean; media: boolean; assistant: boolean; films: boolean };
 interface Listed {
   id: string; organization_id: string; permission: string; access?: string; content_types?: string[]; can: Can;
   access_group: { id: string | null; name: string | null; default: boolean } | null;
@@ -76,11 +77,14 @@ async function routes(token: string, site: Listed, personal: boolean): Promise<C
   const published = await run(deploy as Handler, at('/deploy', { dry_run: true }), { siteId: site.id });
   const uploaded = await run(uploadUrl as Handler, at('/media/upload-url'), { siteId: site.id });
   const conversation = await run(startConversation as Handler, at('/chat/conversations'), { siteId: site.id });
+  const film = await run(openFilm as Handler, at('/media/films', { filename: 'film.mov', content_type: 'video/quicktime', size: 1 }), { siteId: site.id });
   return {
     write: write.ok,
     publish: !await refused(published),
     media: !await refused(uploaded),
     assistant: conversation.status === 201,
+    // No Site here has an app that takes films: an administrator is told so (409), anyone else is refused.
+    films: film.status === 201,
   };
 }
 
@@ -116,27 +120,27 @@ afterEach(() => {
 
 describe('can: the list answers what the routes answer', () => {
   it('for an owner, an administrator and an editor of the Organization', async () => {
-    const all = { write: true, publish: true, media: true, assistant: true };
+    const all = { write: true, publish: true, media: true, assistant: true, films: false };
     // The assistant is switched on for one Site only.
     expect(await agrees(await personalToken(OWNER_USER.userId), true)).toEqual({ [SITE]: all, [SIBLING]: { ...all, assistant: false } });
     expect(await agrees(await personalToken(ADMIN_USER.userId), true)).toEqual({ [SITE]: all, [SIBLING]: { ...all, assistant: false } });
     // An editor writes and uploads; publishing needs admin permission.
     expect(await agrees(await personalToken(EDITOR_USER.userId), true)).toEqual({
-      [SITE]: { write: true, publish: false, media: true, assistant: true },
-      [SIBLING]: { write: true, publish: false, media: true, assistant: false },
+      [SITE]: { write: true, publish: false, media: true, assistant: true, films: false },
+      [SIBLING]: { write: true, publish: false, media: true, assistant: false, films: false },
     });
   });
 
   it('for site members: a viewer, and an editor who was given publish', async () => {
     await addSiteMember(VIEWER, 'viewer');
     await addSiteMember(PUBLISHER, 'editor', ['publish']);
-    expect(await agrees(await personalToken(VIEWER.userId), true)).toEqual({ [SITE]: { write: false, publish: false, media: false, assistant: false } });
+    expect(await agrees(await personalToken(VIEWER.userId), true)).toEqual({ [SITE]: { write: false, publish: false, media: false, assistant: false, films: false } });
     // The assistant spends the Organization's key: closed to site members.
-    expect(await agrees(await personalToken(PUBLISHER.userId), true)).toEqual({ [SITE]: { write: true, publish: true, media: true, assistant: false } });
+    expect(await agrees(await personalToken(PUBLISHER.userId), true)).toEqual({ [SITE]: { write: true, publish: true, media: true, assistant: false, films: false } });
   });
 
   it('for a read-only token, an archived Site and a Site being transferred', async () => {
-    const none = { write: false, publish: false, media: false, assistant: false };
+    const none = { write: false, publish: false, media: false, assistant: false, films: false };
     expect(await agrees(await personalToken(OWNER_USER.userId, { read_only: true }), true)).toEqual({ [SITE]: none, [SIBLING]: none });
     await getStore().updateDoc(paths.site(OWNER, SITE), { lifecycle: { status: 'archived', archived_at: '2026-06-01T00:00:00.000Z', archived_by: 'owner' } });
     await getStore().updateDoc(paths.site(OWNER, SIBLING), { transfer: { id: 't1', status: 'executing' } });
@@ -147,9 +151,9 @@ describe('can: the list answers what the routes answer', () => {
     await getStore().setDoc(paths.org(OTHER), { name: 'Other' });
     await seedSite(OTHER, 'shared-site', 'Shared');
     await writeShare({ id: 'share-1', site_id: 'shared-site', owner_org_id: OTHER, shared_with_org_id: OWNER, permission: 'read', created_at: Date.now(), created_by: 'owner@other.example' } satisfies SiteShare);
-    const key = { write: true, publish: true, media: true, assistant: false };
+    const key = { write: true, publish: true, media: true, assistant: false, films: false };
     const org = await createApiKey({ orgId: OWNER, siteId: null, name: 'org', createdBy: 'owner@owner.example' });
-    expect(await agrees(org.token, false)).toEqual({ [SITE]: key, [SIBLING]: key, 'shared-site': { write: false, publish: false, media: false, assistant: false } });
+    expect(await agrees(org.token, false)).toEqual({ [SITE]: key, [SIBLING]: key, 'shared-site': { write: false, publish: false, media: false, assistant: false, films: false } });
     const site = await createApiKey({ orgId: OWNER, siteId: SITE, name: 'site', createdBy: 'owner@owner.example' });
     expect(await agrees(site.token, false)).toEqual({ [SITE]: key });
   });
@@ -185,8 +189,8 @@ describe('with an access provider', () => {
     ]);
     const token = await personalToken(EDITOR_USER.userId);
     expect(await agrees(token, true)).toEqual({
-      [SITE]: { write: true, publish: true, media: true, assistant: true },
-      [SIBLING]: { write: true, publish: false, media: true, assistant: false },
+      [SITE]: { write: true, publish: true, media: true, assistant: true, films: false },
+      [SIBLING]: { write: true, publish: false, media: true, assistant: false, films: false },
     });
     const { sites, organizations } = await listing(token);
     expect(sites.map(site => [site.id, site.access_group])).toEqual([
@@ -199,7 +203,7 @@ describe('with an access provider', () => {
   it('lists only the Sites of the person\'s workspaces, and no Site creation without the right', async () => {
     bind('editor', [group('ws-b', 'Workspace B', ['typeroll.site.read'], { default: true })]);
     const token = await personalToken(EDITOR_USER.userId);
-    expect(await agrees(token, true)).toEqual({ [SIBLING]: { write: false, publish: false, media: false, assistant: false } });
+    expect(await agrees(token, true)).toEqual({ [SIBLING]: { write: false, publish: false, media: false, assistant: false, films: false } });
     const { organizations } = await listing(token);
     expect(organizations.map(entry => [entry.id, entry.can_create_sites])).toEqual([[OWNER, false]]);
     const refused = await run(createSite as Handler, request('/api/v1/sites', token, { method: 'POST', body: { name: 'No', id: 'refused' }, organization: OWNER }));
@@ -211,11 +215,11 @@ describe('with an access provider', () => {
     await setContentTypes({ orgId: OWNER, siteId: SITE, userId: EDITOR_USER.userId, email: null, contentTypes: ['news'], by: 'owner' });
     const token = await personalToken(EDITOR_USER.userId);
     // Not the general write: only pages of their content types. Uploads are open to them.
-    expect(await agrees(token, true)).toEqual({ [SITE]: { write: false, publish: true, media: true, assistant: false } });
+    expect(await agrees(token, true)).toEqual({ [SITE]: { write: false, publish: true, media: true, assistant: false, films: false } });
     expect((await listing(token)).sites[0]).toMatchObject({ permission: 'read', content_types: ['news'] });
     // With none chosen yet nothing is open.
     await setContentTypes({ orgId: OWNER, siteId: SITE, userId: EDITOR_USER.userId, email: null, contentTypes: [], by: 'owner' });
-    expect(await agrees(token, true)).toEqual({ [SITE]: { write: false, publish: false, media: false, assistant: false } });
+    expect(await agrees(token, true)).toEqual({ [SITE]: { write: false, publish: false, media: false, assistant: false, films: false } });
   });
 
   it('gives a key the id of the access group and no name: it carries no person to ask', async () => {

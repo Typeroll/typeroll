@@ -10,7 +10,9 @@ import { validateAnswerSources } from '../../../../../../lib/answer-source-input
 // commits the page's working copy (revision snapshot, SEO transform,
 // redirect hygiene) in the same call — typical for pre-approved sweeps.
 // Each entry is applied independently — one failed page doesn't abort the
-// rest.
+// rest. A `parent` in a patch fails its entry with code invalid_parent,
+// parent_cycle or structure_locked. A parent that is not a page of this
+// version is stored as before, with the warning parent_not_found.
 
 import { visibilitiesAfterWrite } from '../../../../../../lib/page-visibility';
 import type { APIRoute } from 'astro';
@@ -27,6 +29,7 @@ import { writtenValidationIssues, type WrittenValidationIssue } from '../../../.
 import { headingAnchorWarnings, pageDraftBody } from '../../../../../../lib/heading-anchor-warnings';
 import { CONTENT_LIMIT_CODE, contentLimitMessage, contentTypeAllowed } from '../../../../../../lib/content-limit';
 import { blockTreeInputError } from '../../../../../../lib/block-tree-input';
+import { movedPageParent, parentNotFoundWarning, type ParentNotFoundWarning } from '../../../../../../lib/page-parent';
 import { featuredImageWarnings, type DuplicateH1Warning, type FeaturedImageNotRenderedWarning } from '../../../../../../lib/page-body-policy';
 
 const BATCH_MAX = 200;
@@ -94,7 +97,14 @@ export const POST: APIRoute = async ({ request, params }) => {
   if (new Set(ids).size !== ids.length) return apiError('Each page_id may occur only once per batch');
 
   const saved = new Map<string, SavedRow>();
-  const results = await mapWrites(body, async (raw): Promise<{ page_id: string; ok: boolean; saved?: boolean; staged?: string[]; applied_immediately?: string[]; error?: string; code?: string; details?: Record<string, unknown>; warnings?: Array<BlockTreeWarning | HeadingAnchorChangedWarning | EmptyFieldsWarning | DuplicateH1Warning | FeaturedImageNotRenderedWarning>; validation_issues?: WrittenValidationIssue[]; validation_issues_total?: number }> => {
+  // Moves are checked and drafted one at a time: two entries that each move a page below the other must not both pass.
+  let moves: Promise<unknown> = Promise.resolve();
+  const oneMove = <T>(run: () => Promise<T>): Promise<T> => {
+    const next = moves.then(run);
+    moves = next.catch(() => {});
+    return next;
+  };
+  const results = await mapWrites(body, async (raw): Promise<{ page_id: string; ok: boolean; saved?: boolean; staged?: string[]; applied_immediately?: string[]; error?: string; code?: string; details?: Record<string, unknown>; warnings?: Array<BlockTreeWarning | HeadingAnchorChangedWarning | EmptyFieldsWarning | DuplicateH1Warning | FeaturedImageNotRenderedWarning | ParentNotFoundWarning>; validation_issues?: WrittenValidationIssue[]; validation_issues_total?: number }> => {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { page_id: '', ok: false, error: 'Each entry must be an object' };
       const item = raw as Item;
       const pageId = typeof item.page_id === 'string' ? item.page_id : '';
@@ -130,13 +140,19 @@ export const POST: APIRoute = async ({ request, params }) => {
           return { page_id: pageId, ok: false, error: 'no writable fields in patch' };
         }
         const before = 'blocks' in patch || 'html_content' in patch || 'body_html' in patch ? await pageDraftBody(ctx, pageId, existing) : null;
-        const result = await applyContentWrite(
+        const answerSources = item.answer_sources;
+        let missingParent = '';
+        const write = () => applyContentWrite(
           ctx, { kind: 'page', id: pageId }, patch,
-          { save: item.save === true, updatedBy: `api-key:${ctx.keyPrefix}`, ...authority, answerSources: item.answer_sources },
+          { save: item.save === true, updatedBy: `api-key:${ctx.keyPrefix}`, ...authority, answerSources },
         );
+        // parent moves the page in the site tree, with the rules of PATCH /pages/{id} (lib/page-parent.ts).
+        const result = 'parent' in patch
+          ? await oneMove(async () => { patch.parent = await movedPageParent(ctx, pageId, patch.parent, { onMissing: parent => { missingParent = parent; } }); return write(); })
+          : await write();
         // Per entry, beside its own result: a sweep of 200 pages must say
         // which page carried the inert key, not that one of them did.
-        const warnings: Array<BlockTreeWarning | HeadingAnchorChangedWarning | EmptyFieldsWarning | DuplicateH1Warning | FeaturedImageNotRenderedWarning> = rawPatch.blocks === undefined ? [] : await treeWriteWarnings(ctx, rawPatch.blocks, await registry());
+        const warnings: Array<BlockTreeWarning | HeadingAnchorChangedWarning | EmptyFieldsWarning | DuplicateH1Warning | FeaturedImageNotRenderedWarning | ParentNotFoundWarning> = rawPatch.blocks === undefined ? [] : await treeWriteWarnings(ctx, rawPatch.blocks, await registry());
         const fresh = before ? await measureRequestStep('read_page', () => vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, pageId)) : null;
         if (before && fresh) warnings.push(...await headingAnchorWarnings(ctx, existing, before, await pageDraftBody(ctx, pageId, fresh)));
         // A saved entry is read back as saved; a staged one is the saved page with its draft.
@@ -144,6 +160,7 @@ export const POST: APIRoute = async ({ request, params }) => {
         saved.set(pageId, { page: stored, before: existing, unsaved: !result.committed && result.staged.length > 0 });
         const draft = result.committed ? fresh ?? await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, pageId)
           : overlayWorkingCopy(existing, await readWorkingCopy(ctx, { kind: 'page', id: pageId }));
+        if (missingParent) warnings.push(parentNotFoundWarning(missingParent));
         warnings.push(...result.warnings, ...await pageEmptyFieldsWarnings(ctx, draft), ...await featuredImageWarnings(ctx, draft));
         // Malformed links and linked images without a name in this entry, stored as written (P33: page, block and field).
         const written = writtenValidationIssues(existing, patch);

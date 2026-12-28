@@ -5,6 +5,7 @@ import { filterMedia, mediaKind, MediaKindFilter, MediaThumb, mediaThumbStyles, 
 import { publicMediaUrl } from '../lib/media/presentation';
 import { MediaFinalizeError, type UploadInfo } from '../lib/media/client-upload';
 import { LIBRARY_ACCEPT_ALL, sendToLibrary, verifyLibraryUpload } from '../lib/media/library-upload';
+import { filmJobMedia, filmJobPercent, filmsInProgress, followFilmJob, libraryUploadRoute, sendLibraryFilm, siteTakesFilms, type FilmJob } from '../lib/media/library-film-upload';
 import { openMediaPicker, openMediaUpload } from '../lib/media/media-picker-dialog';
 import { openMediaDetail } from '../lib/media/media-detail-dialog';
 import { openDeletedFiles } from '../lib/media/deleted-files-dialog';
@@ -16,7 +17,8 @@ interface UploadState {
   id: string;
   filename: string;
   progress: number;      // 0-100 transferred; verification is a separate phase.
-  phase: 'queued' | 'uploading' | 'verifying' | 'complete' | 'error';
+  /** `processing`: a film is sent and the film app is preparing it for the library. */
+  phase: 'queued' | 'uploading' | 'verifying' | 'processing' | 'complete' | 'error';
   finalize?: UploadInfo;
   retryable?: boolean;
   cdnUrl?: string;
@@ -52,6 +54,10 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
   const [uploads, setUploads] = useState<UploadState[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [uploadStatus, setUploadStatus] = useState<{ enabled: boolean; reason?: string } | null>(null);
+  // A Site with a film app takes films the library's own upload refuses (larger than its limit, or a MOV), from its administrators.
+  const [takesFilms, setTakesFilms] = useState(false);
+  const takesFilmsNow = useRef(false);
+  const unmounted = useRef(false);
   const [preparation, setPreparation] = useState<PreparationStatus | null>(null);
   const [preparationError, setPreparationError] = useState('');
   const [filter, setFilter] = useState<MediaFilter>('all');
@@ -176,6 +182,25 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
     };
   }, [siteId]);
 
+  // Films: whether this Site takes them, and the ones still being processed (a reload does not lose them).
+  useEffect(() => {
+    let cancelled = false;
+    unmounted.current = false;
+    void (async () => {
+      const takes = await siteTakesFilms(siteId);
+      if (cancelled || !takes) return;
+      takesFilmsNow.current = true; setTakesFilms(true);
+      const jobs = await filmsInProgress(siteId);
+      if (cancelled) return;
+      for (const job of jobs) {
+        const id = `film-${job.id}`;
+        setUploads((u) => u.some((x) => x.id === id) ? u : [...u, { id, filename: 'Film', progress: filmJobPercent(job), phase: 'processing' }]);
+        void followFilm(id, job);
+      }
+    })();
+    return () => { cancelled = true; unmounted.current = true; };
+  }, [siteId]);
+
   useEffect(() => {
     let stopped = false;
     const refresh = async () => {
@@ -253,9 +278,36 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
     }
   }
 
+  /** Follow a film's processing; when it is done its files are added to the list. */
+  async function followFilm(id: string, start: FilmJob) {
+    try {
+      const job = await followFilmJob(siteId, start, {
+        stopped: () => unmounted.current,
+        onChange: (now) => setUploads((u) => u.map((x) => x.id === id ? { ...x, phase: 'processing', progress: filmJobPercent(now) } : x)),
+      });
+      if (!job) return;
+      if (job.state === 'failed') throw new Error(job.error || 'The film could not be processed.');
+      for (const item of await filmJobMedia(siteId, job)) add(item);
+      setUploads((u) => u.map((x) => x.id === id ? { ...x, phase: 'complete', progress: 100 } : x));
+      window.setTimeout(() => setUploads((u) => u.filter((x) => x.id !== id)), 1200);
+    } catch (error) {
+      setUploads((u) => u.map((x) => x.id === id ? { ...x, phase: 'error', error: error instanceof Error ? error.message : 'The film could not be processed.' } : x));
+    }
+  }
+
   async function runUpload(task: { id: string; file: File; siteId: string }) {
     setUploads((u) => u.map((x) => x.id === task.id ? { ...x, phase: 'uploading' } : x));
     try {
+      const route = libraryUploadRoute(task.file, takesFilmsNow.current);
+      if (route.route === 'refused') throw new Error(route.reason);
+      if (route.route === 'film') {
+        const job = await sendLibraryFilm(task.siteId, task.file, route.contentType, {
+          onProgress: (pct) => setUploads((u) => u.map((x) => (x.id === task.id ? { ...x, progress: pct } : x))),
+        });
+        // The upload's slot is free again; processing is followed on its own.
+        void followFilm(task.id, job);
+        return;
+      }
       // A HEIC photo becomes a JPEG where the browser can decode it (Safari); elsewhere it uploads as it is, with the HEIC warning.
       const prepared = await prepareImageUpload(task.file);
       if (prepared.note) setUploads((u) => u.map((x) => x.id === task.id ? { ...x, filename: prepared.file.name, note: prepared.note } : x));
@@ -348,19 +400,20 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
         <button className="btn" onClick={() => inputRef.current?.click()}>
           + Upload files
         </button>
-        <span className="muted text-sm">— or drag and drop anywhere on the page. Images, PDFs, MP4 or WebM video and MP3, M4A or OGG audio up to 25 MB.</span>
+        <span className="muted text-sm">— or drag and drop anywhere on the page. Images, PDFs, MP4 or WebM video and MP3, M4A or OGG audio up to 25 MB.{takesFilms && ' MP4, MOV or WebM films up to 4 GB.'}</span>
         {!selectable && <button type="button" className="btn btn--ghost btn--sm" style={{ marginLeft: 'auto' }} onClick={() => void openDeletedFiles({ siteId,
           pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose or upload the new file', manage: false }))?.[0] ?? null })}>Deleted files</button>}
         <input
           ref={inputRef}
           type="file"
-          accept={LIBRARY_ACCEPT_ALL}
+          accept={takesFilms ? `${LIBRARY_ACCEPT_ALL},video/quicktime,.mov` : LIBRARY_ACCEPT_ALL}
           multiple
           style={{ display: 'none' }}
           onChange={(e) => {
             const files = e.target.files;
             // One file chosen (a phone usually picks one): name and describe it first.
-            if (files?.length === 1) void uploadDescribed(files[0]!);
+            // A film for the film app has no description step: its files are made later.
+            if (files?.length === 1 && libraryUploadRoute(files[0]!, takesFilms).route === 'library') void uploadDescribed(files[0]!);
             else if (files && files.length) void uploadFiles(Array.from(files));
             e.target.value = '';
           }}
@@ -387,7 +440,7 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
                 )}
               </div>
               <div className="media__upload-status">
-                {u.phase === 'error' ? '⚠' : u.phase === 'complete' ? '✓' : u.phase === 'queued' ? 'Waiting to upload…' : u.phase === 'verifying' || u.progress >= 100 ? 'Verifying upload…' : `${Math.round(u.progress)}%`}
+                {u.phase === 'error' ? '⚠' : u.phase === 'complete' ? '✓' : u.phase === 'queued' ? 'Waiting to upload…' : u.phase === 'processing' ? 'Processing film…' : u.phase === 'verifying' || u.progress >= 100 ? 'Verifying upload…' : `${Math.round(u.progress)}%`}
               </div>
               {u.error && u.retryable && u.finalize && <button type="button" className="btn btn--secondary btn--sm" onClick={() => void retryVerification(u)}>Retry verification</button>}
               {(u.error || u.warning) && (

@@ -3642,7 +3642,7 @@ One-time, reviewed move of accepted custom-field answers to other paths of the s
 
 Permission: `read`
 
-List pages on the active site. Returns id, title, slug, status, SEO summary and has_unsaved_changes (true while the page has an unsaved draft; the listed fields are the saved values) (no html_content by default — use read_page or batch_read_pages for body content). Supports filtering by status and forward-cursor pagination. Pass full=true to include html_content + blocks in the response.
+List pages on the active site. Returns id, title, slug, status, parent (the id of the page above it in the site tree, or null at the top level), SEO summary and has_unsaved_changes (true while the page has an unsaved draft; the listed fields are the saved values) (no html_content by default — use read_page or batch_read_pages for body content). Supports filtering by status and forward-cursor pagination. Pass full=true to include html_content + blocks in the response.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -3752,6 +3752,7 @@ Create a new page. Every new page is built with blocks inside its content type's
 | `fields` | body | object | no | Custom field values defined by the content type. |
 | `slug` | body | string | no | URL slug — single path segment, no slashes (e.g. "about", "kontakt"). Empty string "" = homepage. For nested URLs set the `path` field explicitly — `slug` stays a leaf id. Already in use → 409 slug_in_use naming the existing page; omit it to derive one from the title (numbered with a slug_adjusted warning on conflict). |
 | `path` | body | string | no | Optional explicit URL path for nested pages (e.g. "/erbjudanden/sommar-2026"). When set, takes precedence over slug for routing. Must start with "/", lowercase a-z/0-9/-/_/ only, no "..", no "//", no trailing slash. Slug is still required as the leaf id but two pages CAN share a slug under different paths. |
+| `parent` | body | string \| null | no | The page above this one in the site tree: a page id from list_pages, or null for the top level. Gives breadcrumb ancestry and "children" menu items; it is not the address, which `path` decides. Set both for a page "under" another page. Left out, a page whose `path` is directly below an existing page's address is placed under that page (warning parent_inferred). A value that is not a page id is refused with invalid_parent (400). An id that is not a page yet is stored as written, with the warning parent_not_found, so pages can be created in any order. |
 | `content_mode` | body | "blocks" \| "html" | no | Leave it out: every new page is "blocks". "html" is refused with html_mode_removed (whole-page HTML is not available for new pages). |
 | `html_content` | body | string | no | Not accepted for new pages: a non-empty value is refused with html_mode_removed. Send body_html instead. |
 | `body_html` | body | string | no | The body as HTML, without the title. Becomes one Text block (core/prose) inside the template's content area. Send blocks or body_html, not both. |

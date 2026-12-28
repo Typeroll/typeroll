@@ -1,0 +1,151 @@
+{
+  "sv": {
+    "term.site": [
+      "webbplats",
+      "webbplatser",
+      "webbplatsen",
+      "hemsida",
+      "hemsidor",
+      "hemsidan"
+    ],
+    "term.workspace": [
+      "arbetsområde",
+      "arbetsområden",
+      "workspace"
+    ],
+    "term.member": [
+      "deltagare",
+      "användare i organisationen"
+    ],
+    "term.delete": [
+      "ta bort permanent"
+    ],
+    "term.template": [
+      "template",
+      "templat"
+    ],
+    "term.submission": [
+      "inskick",
+      "inlämning",
+      "inlämningar"
+    ],
+    "term.branch": [
+      "förgrening",
+      "branch"
+    ],
+    "term.record": [
+      "inlägg",
+      "record"
+    ],
+    "term.sign_in": [
+      "logga på",
+      "signera in"
+    ],
+    "term.preview": [
+      "förhandsgranskning"
+    ]
+  },
+  "de": {
+    "term.site": [
+      "Webseite",
+      "Webseiten",
+      "Seite im Netz"
+    ],
+    "term.workspace": [
+      "Arbeitsplatz",
+      "Workspace"
+    ],
+    "term.sign_in": [
+      "einloggen",
+      "Login"
+    ],
+    "term.sign_out": [
+      "ausloggen",
+      "Logout"
+    ],
+    "term.settings": [
+      "Optionen"
+    ],
+    "term.template": [
+      "Template",
+      "Schablone"
+    ],
+    "term.email": [
+      "Email",
+      "eMail"
+    ]
+  },
+  "fr": {
+    "term.sign_in": [
+      "s'identifier",
+      "login"
+    ],
+    "term.workspace": [
+      "workspace"
+    ],
+    "term.email": [
+      "courriel"
+    ],
+    "term.settings": [
+      "réglages",
+      "options"
+    ],
+    "term.template": [
+      "template",
+      "gabarit"
+    ]
+  },
+  "es": {
+    "term.sign_in": [
+      "ingresar",
+      "loguearse",
+      "login"
+    ],
+    "term.settings": [
+      "configuración",
+      "preferencias"
+    ],
+    "term.email": [
+      "email",
+      "e-mail"
+    ],
+    "term.delete": [
+      "borrar"
+    ],
+    "term.workspace": [
+      "área de trabajo",
+      "workspace"
+    ],
+    "term.file": [
+      "fichero"
+    ]
+  },
+  "nl": {
+    "term.site": [
+      "website",
+      "websites",
+      "webstek"
+    ],
+    "term.workspace": [
+      "werkplek",
+      "workspace"
+    ],
+    "term.sign_in": [
+      "aanmelden",
+      "login"
+    ],
+    "term.sign_out": [
+      "afmelden"
+    ],
+    "term.settings": [
+      "opties",
+      "configuratie"
+    ],
+    "term.template": [
+      "template"
+    ],
+    "term.record": [
+      "record"
+    ]
+  }
+}

@@ -96,7 +96,7 @@ describe('FieldTaxonomyLink', () => {
 describe('portal source', () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   it('links the screen from the site navigation', () => {
-    expect(fs.readFileSync(path.join(root, 'layouts/AppLayout.astro'), 'utf8')).toContain("siteLink('/taxonomies', 'Categories and tags'");
+    expect(fs.readFileSync(path.join(root, 'layouts/AppLayout.astro'), 'utf8')).toContain("siteLink('/taxonomies', t('nav.taxonomies')");
   });
   it('no longer calls the per-field taxonomy routes', () => {
     for (const file of fs.readdirSync(path.join(root, 'components')).filter(name => /\.(tsx?|astro)$/.test(name)))

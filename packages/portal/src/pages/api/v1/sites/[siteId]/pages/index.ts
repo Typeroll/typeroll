@@ -6,6 +6,10 @@
 // answers 409 { error, code: 'slug_in_use' | 'path_in_use', details: { page_id, path } }.
 // Only a title-derived slug is numbered; the 201 then carries
 // warnings: [{ code: 'slug_adjusted', requested, slug, path, conflicting_page_id }].
+// `parent` is a page id or null (400 invalid_parent otherwise; 409 parent_cycle
+// for the page's own id). An id that is not a page here yet is stored, with
+// the warning parent_not_found. Without it, a page with an explicit path directly below an
+// existing page is placed under that page (warning parent_inferred).
 // The 201 also lists what a publication will refuse in the written content
 // (validation_issues: malformed links and linked images without a name, with
 // validation_issues_total beyond 100); the page is created regardless.
@@ -52,7 +56,8 @@ function projectPage(p: Page | PageSummary, full = false): Record<string, unknow
     title: p.title,
     slug: p.slug,
     path: p.path,
-    parent: p.parent,
+    // The page above this one in the site tree, or null at the top level: as GET /pages/{id} gives it.
+    parent: p.parent || null,
     content_type: p.content_type ?? 'page',
     fields: p.fields ?? {},
     status: p.status,

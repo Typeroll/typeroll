@@ -418,7 +418,11 @@ label.
 Everything a visitor reads that you did not write yourself follows the site's
 language (**Settings → General → Site language**): Swedish on sites whose language is `sv`,
 Dutch on sites whose language is `nl` (also `nl-NL` or `nl-BE`; published
-forms from render version 45), English otherwise. These built-in texts cannot
+forms from render version 45), German, French or Spanish on sites whose
+language is `de`, `fr` or `es` (also regional tags such as `de-AT`, `fr-CA` or
+`es-MX`; published forms from [render version 46](../settings/#render-versions)),
+English otherwise. The forms service answers in the site's language on every
+render version. These built-in texts cannot
 be changed per form. That covers button defaults, validation messages, errors
 such as "Vänta en stund och försök igen." for a step sent too quickly, the
 fallback when something goes wrong and the confirmation page shown without

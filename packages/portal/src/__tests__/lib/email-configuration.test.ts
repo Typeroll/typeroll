@@ -119,4 +119,38 @@ describe('Site and Organization email configuration', () => {
     await getStore().deleteDoc(paths.site(org, site));
     expect((await emailQueueUnsubscribe(new Request(url, { method: 'POST', body: new URLSearchParams({ t: token }) }))).status).toBe(410);
   });
+  it('answers an unsubscribe in the Site language, and in English when the Site is not known', async () => {
+    const token = 'b'.repeat(43), digest = createHash('sha256').update(token).digest('hex');
+    const scope = { orgId: org, siteId: site, installationId: 'app-one' }, recipient = queueRecipientDigest(scope, 'profile-invitations', 'owner@example.test');
+    await getStore().setDoc(`mail_queue_unsubscribe/${digest}`, { ...scope, group: 'profile-invitations', recipient_digest: recipient });
+    const url = `https://cms.example.test/api/public/email/unsubscribe?t=${token}`;
+    const pages = async () => [await (await emailQueueUnsubscribe(new Request(url))).text(), await (await emailQueueUnsubscribe(new Request(url, { method: 'POST', body: new URLSearchParams({ t: token }) }))).text()];
+    const expected: Array<[string | undefined, string, string, string, string]> = [
+      [undefined, 'en', 'Unsubscribe from these emails', 'Confirm unsubscribe', 'You are unsubscribed'],
+      ['en-GB', 'en', 'Unsubscribe from these emails', 'Confirm unsubscribe', 'You are unsubscribed'],
+      ['fi', 'en', 'Unsubscribe from these emails', 'Confirm unsubscribe', 'You are unsubscribed'],
+      ['sv-SE', 'sv', 'Avregistrera dig från de här utskicken', 'Bekräfta avregistreringen', 'Du är avregistrerad'],
+      ['nl-BE', 'nl', 'Uitschrijven voor deze e-mails', 'Uitschrijving bevestigen', 'Je bent uitgeschreven'],
+      ['de-AT', 'de', 'Diese E-Mails abbestellen', 'Abbestellung bestätigen', 'Die E-Mails sind abbestellt'],
+      ['fr-CA', 'fr', 'Se désabonner de ces e-mails', 'Confirmer le désabonnement', 'Votre désabonnement est confirmé'],
+      ['es-MX', 'es', 'Cancelar la suscripción a estos correos electrónicos', 'Confirmar la cancelación', 'Suscripción cancelada'],
+    ];
+    for (const [language, code, askHeading, confirm, doneHeading] of expected) {
+      await getStore().setDoc(paths.site(org, site), { name: 'Synthetic A', slug: site, ...(language ? { language } : {}) });
+      const [ask, done] = await pages();
+      expect(ask).toContain(`<html lang="${code}">`);
+      expect(ask).toContain(`<h1>${askHeading}</h1>`);
+      expect(ask).toContain(`<button type="submit">${confirm}</button>`);
+      expect(ask).toContain(`name="t" value="${token}"`);
+      expect(done).toContain(`<html lang="${code}">`);
+      expect(done).toContain(`<h1>${doneHeading}</h1>`);
+    }
+    // The Site's settings win over the Site document, as for its forms.
+    await getStore().setDoc(paths.settings(org, site), { language: 'de' });
+    expect((await pages())[0]).toContain('<h1>Diese E-Mails abbestellen</h1>');
+    // No Site to read a language from: English.
+    expect(await (await emailQueueUnsubscribe(new Request(`https://cms.example.test/api/public/email/unsubscribe?t=${'c'.repeat(43)}`))).text()).toBe('This unsubscribe link is not available.');
+    await getStore().deleteDoc(paths.site(org, site));
+    expect(await (await emailQueueUnsubscribe(new Request(url))).text()).toBe('This site is no longer available.');
+  });
 });

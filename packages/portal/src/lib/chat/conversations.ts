@@ -12,7 +12,7 @@
 // the snapshot has changed.
 
 import { assistantFamily, familyModel, reviewFamily } from '../ai/models';
-import { paths, type OrganizationAiSettings, type SharePermission, type Site } from '@typeroll/shared';
+import { MAIN_VERSION_ID, paths, type OrganizationAiSettings, type SharePermission, type Site } from '@typeroll/shared';
 import { getStore, generateDocId } from '../datastore';
 import { AI_NOT_ENABLED_CODE, AI_NOT_ENABLED_MESSAGE, readAiSettings, settingsAllowSite, settingsHaveProvider } from '../ai/organization-ai';
 import { MAX_PREVIEW_CHARS } from '../ai/chat-attachments';
@@ -24,8 +24,8 @@ import type { ConversationMeta, TurnContext } from './host';
 import { activePageLine, buildChatSystemPrompt, readSiteGuidance, siteGuidanceSection } from './prompt';
 import { chatRuntime, type ChatConversationRpc } from './runtime';
 import {
-  CHAT_MAX_ATTACHMENTS, CHAT_MAX_TEXT,
-  type ChatAttachmentRef, type ChatConversationRecord, type ChatConversationSummary, type ChatSendInput, type ChatSnapshot,
+  CHAT_CLIENTS, CHAT_MAX_ATTACHMENTS, CHAT_MAX_TEXT,
+  type ChatAttachmentRef, type ChatClient, type ChatConversationRecord, type ChatConversationSummary, type ChatSendInput, type ChatSnapshot,
 } from './types';
 
 export interface ChatCaller {
@@ -48,6 +48,15 @@ const refuse = (status: number, error: string, code: string): ChatAnswer => ({ s
 const NOT_FOUND = refuse(404, 'No such conversation.', 'conversation_not_found');
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
 const TITLE_CHARS = 80;
+
+const INVALID_CLIENT = refuse(400, `client must be one of: ${CHAT_CLIENTS.join(', ')}. Leave it out for the portal.`, 'invalid_client');
+
+/** The `client` of a request body: the value, undefined when it names none, or null for a value that is not a client. */
+export function parseClient(input: unknown): ChatClient | undefined | null {
+  const value = input && typeof input === 'object' ? (input as Record<string, unknown>).client : undefined;
+  if (value === undefined) return undefined;
+  return typeof value === 'string' && (CHAT_CLIENTS as readonly string[]).includes(value) ? value as ChatClient : null;
+}
 
 /**
  * Why this person cannot use the assistant on this site, given the owning Organization's AI settings; null when
@@ -73,8 +82,8 @@ export async function chatRefusal(caller: ChatCaller): Promise<ChatAnswer | null
 const collection = (caller: ChatCaller) => paths.chatConversations(caller.orgId, caller.site.id, caller.versionId);
 
 function summary(record: ChatConversationRecord): ChatConversationSummary {
-  const { id, title, status, created_at, updated_at, page_id } = record;
-  return { id, title, status, created_at, updated_at, ...(page_id ? { page_id } : {}) };
+  const { id, title, status, created_at, updated_at, page_id, client } = record;
+  return { id, title, status, created_at, updated_at, ...(page_id ? { page_id } : {}), ...(client ? { client } : {}) };
 }
 
 async function own(caller: ChatCaller, id: string | undefined): Promise<ChatConversationRecord | null> {
@@ -100,12 +109,15 @@ export async function createConversation(caller: ChatCaller, input: unknown): Pr
   const refusal = await chatRefusal(caller);
   if (refusal) return refusal;
   const body = input && typeof input === 'object' ? input as Record<string, unknown> : {};
+  const client = parseClient(body);
+  if (client === null) return INVALID_CLIENT;
   const now = new Date().toISOString();
   const pageId = typeof body.page_id === 'string' && body.page_id.trim() ? body.page_id.trim().slice(0, 200) : undefined;
   const record: ChatConversationRecord = {
     id: generateDocId(), user_id: caller.userId, status: 'idle', created_at: now, updated_at: now,
     title: typeof body.title === 'string' ? body.title.trim().slice(0, TITLE_CHARS) : '',
     ...(pageId ? { page_id: pageId } : {}),
+    ...(client ? { client } : {}),
   };
   await getStore().setDoc(`${collection(caller)}/${record.id}`, record);
   return answer(201, { conversation: summary(record) });
@@ -163,7 +175,9 @@ export function parseSend(input: unknown): ChatSendInput | null {
     previews[address] = encoded;
     held += encoded.length;
   }
-  return { id, text, attachments, ...(typeof body.active_page_id === 'string' && body.active_page_id.trim() ? { active_page_id: body.active_page_id.trim() } : {}), ...(held ? { previews } : {}) };
+  const client = parseClient(body);
+  if (client === null) return null;
+  return { id, text, attachments, ...(typeof body.active_page_id === 'string' && body.active_page_id.trim() ? { active_page_id: body.active_page_id.trim() } : {}), ...(client ? { client } : {}), ...(held ? { previews } : {}) };
 }
 
 /** The message as the model reads it: the page the person is on, their text, and what they attached. */
@@ -182,6 +196,9 @@ export async function sendMessage(caller: ChatCaller, id: string | undefined, in
   if (refusal) return refusal;
   const record = await own(caller, id);
   if (!record) return NOT_FOUND;
+  // A client this server does not know is refused, never taken for the portal: the assistant would describe the wrong place.
+  const named = parseClient(input);
+  if (named === null) return INVALID_CLIENT;
   const message = parseSend(input);
   if (!message) return refuse(400, `Send an id of 8 to 64 letters, digits, - or _, and a text of at most ${CHAT_MAX_TEXT} characters or up to ${CHAT_MAX_ATTACHMENTS} attachments.`, 'invalid_message');
   const limited = await rateLimit(`chat:${caller.userId}`, 30, 60_000);
@@ -204,7 +221,10 @@ export async function sendMessage(caller: ChatCaller, id: string | undefined, in
     permission: caller.permission,
     design: caller.design,
     portalOrigin: caller.portalOrigin,
-    prompt: buildChatSystemPrompt(site.name, settings, guidance, { film: Boolean(film), images: usable('openai') }),
+    prompt: buildChatSystemPrompt(site.name, settings, guidance, {
+      film: Boolean(film), images: usable('openai'), client: message.client ?? record.client ?? 'portal',
+      ...(versionId === MAIN_VERSION_ID ? {} : { branch: versionId }),
+    }),
     guidance: siteGuidanceSection(guidance),
     htmlBlockAllowed: settings?.allow_html_block !== false,
     review: ai?.review_changes !== false,

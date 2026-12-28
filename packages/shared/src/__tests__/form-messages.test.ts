@@ -53,12 +53,12 @@ const topError = (el: HTMLFormElement) => el.querySelector('.form-toplevel-error
 const submit = (window: Window, el: HTMLFormElement) => el.dispatchEvent(new window.Event('submit', { cancelable: true }) as never);
 
 describe('formMessage', () => {
-  it('answers in Swedish for sv site languages and in English otherwise', () => {
+  it('answers in Swedish for sv site languages and in English for a language without form texts', () => {
     expect(formMessage('too_fast', 'sv')).toBe('Vänta en stund och försök igen.');
     expect(formMessage('too_fast', 'sv-SE')).toBe('Vänta en stund och försök igen.');
     expect(formMessage('too_fast', 'SV')).toBe('Vänta en stund och försök igen.');
     expect(formMessage('too_fast', 'en')).toBe('Slow down and try again.');
-    expect(formMessage('too_fast', 'de')).toBe('Slow down and try again.');
+    expect(formMessage('too_fast', 'fi')).toBe('Slow down and try again.');
     expect(formMessage('too_fast', undefined)).toBe('Slow down and try again.');
   });
 });

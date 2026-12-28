@@ -128,5 +128,10 @@ describe('a success message that promises an email', () => {
   it('writes a new email to the visitor in the site language', () => {
     expect(visitorEmailDefaults('sv').subject).toBe('Tack för ditt meddelande');
     expect(visitorEmailDefaults('en').subject).toBe('Thanks for your message');
+    expect(visitorEmailDefaults('nl-BE')).toEqual({ subject: 'Bedankt voor je bericht', body: '<p>Bedankt! We hebben je bericht ontvangen en nemen contact met je op.</p>' });
+    expect(visitorEmailDefaults('de-AT')).toEqual({ subject: 'Vielen Dank für Ihre Nachricht', body: '<p>Vielen Dank! Wir haben Ihre Nachricht erhalten und melden uns bei Ihnen.</p>' });
+    expect(visitorEmailDefaults('fr-CA')).toEqual({ subject: 'Merci pour votre message', body: '<p>Merci\u00a0! Nous avons bien reçu votre message et nous vous répondrons.</p>' });
+    expect(visitorEmailDefaults('es-MX')).toEqual({ subject: 'Gracias por su mensaje', body: '<p>¡Gracias! Hemos recibido su mensaje y nos pondremos en contacto con usted.</p>' });
+    for (const language of ['fi', 'pt-BR', '', undefined]) expect(visitorEmailDefaults(language).subject).toBe('Thanks for your message');
   });
 });
