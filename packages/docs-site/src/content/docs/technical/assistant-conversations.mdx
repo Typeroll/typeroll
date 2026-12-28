@@ -41,7 +41,8 @@ to work on a branch.
 ## Start and list
 
 `POST /conversations` takes an empty object, or `{ "page_id": "…" }` for a
-conversation started from a page. It answers `201` with the conversation:
+conversation started from a page. It may name the [`client`](#where-the-person-is)
+the conversation is started in. It answers `201` with the conversation:
 
 ```json
 {
@@ -97,6 +98,25 @@ this person can attach film here.
   text "I choose this picture: …".
 - `active_page_id` names the page the person is looking at, so "this page"
   means something.
+- `client` says where the person is; see below.
+
+### Where the person is
+
+From Core 0.3.180 a client tells the assistant where the person is, so that it
+describes that place and no other: where publishing is, what the tabs are
+called.
+
+| `client`     | The assistant is told                                                                                                                                                                                                                           |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `portal`     | The person is in the portal, in a browser, and publishes from the portal. The default.                                                                                                                                                          |
+| `mobile_app` | The person is in the Typeroll app. Its tabs are Assistant, Content, Media and More; a page has About, Edit and Preview; publishing is under More › Publishing ("See what waits to be published" from a page). Never to send them to the portal. |
+
+Send it with each message. A message without `client` is taken to come from
+where the conversation was started (`client` of `POST /conversations`, which
+the conversation then carries in every answer), and otherwise from the portal.
+Any other value, also `null` or an empty text, is refused with
+`400 invalid_client`, for a message and for a new conversation: nothing is
+guessed.
 
 The answer is `202` with `{ "id": "…", "status": "accepted" }`: the message is
 stored and the assistant has started. While it works, another message answers
@@ -137,10 +157,18 @@ stored and the assistant has started. While it works, another message answers
         ],
         "actions": [
           {
-            "type": "add_block",
-            "description": "Added a block",
+            "type": "commit_working_copy",
+            "description": "Commit working copy",
+            "target": "contact",
+            "item": { "type": "page", "id": "contact" },
+            "visibility": {
+              "state": "waiting",
+              "message": "Saved. Waits until the site is published. Visitors see the earlier version until then.",
+              "in_next_publication": true,
+              "unsaved_changes": false
+            },
             "href": "/app/sites/…/pages/contact",
-            "link_label": "Open page"
+            "link_label": "Edit page"
           }
         ]
       }
@@ -178,8 +206,7 @@ stored and the assistant has started. While it works, another message answers
 - `after_review: true` marks an answer written after the
   [second check](../../guides/ai-assistant/#second-check-of-the-assistants-changes)
   had remarks; `review_remarks` lists them, one sentence each.
-- `actions` are the changes of the answer, each with the portal address where
-  a person continues.
+- `actions` are the changes of the answer; see [Actions](#actions).
 - `media` are files of the Media library the assistant shows with the answer,
   because the person asked what there is or the assistant made a picture:
   `{ "id": "…", "url": "…", "filename": "arena-evening.jpg", "alt_text": "…", "mime_type": "image/jpeg", "width": 1536, "height": 1024 }`,
@@ -196,6 +223,86 @@ stored and the assistant has started. While it works, another message answers
   was made, counts the pictures (`requests`), their tokens and the image
   `models`, without a cost: the model catalog has no price for image models.
 - The snapshot holds the newest 200 messages.
+
+## Actions
+
+An answer's `actions` say what the assistant changed, one entry per changed
+item: several changes of the same page are one entry, the newest.
+
+| Field         | Meaning                                                                                                                                              |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `type`        | The tool that made the change, such as `update_block`, `create_page_template` or `merge_branch`.                                                     |
+| `description` | The same in words: "Create page template".                                                                                                           |
+| `item`        | What was changed: `{ "type": "…", "id": "…" }`. From Core 0.3.180. Absent when the server cannot tell.                                               |
+| `target`      | The id of `item` alone, as before 0.3.180. Read `item`: an id says nothing without its type.                                                         |
+| `version`     | The id of the branch the change was made in, when that is not the conversation's own version. From Core 0.3.180.                                     |
+| `visibility`  | What visitors see of the change, when the write said so. From Core 0.3.180.                                                                          |
+| `preview_url` | A preview address the tool returned.                                                                                                                 |
+| `href`        | The portal's editor for the item, relative to the portal, with `link_label` as its text. Absent for a removed item and for a kind without an editor. |
+
+`item.type` is one of the following, and `item.id` is the id the REST API uses
+for that resource:
+
+| `item.type`      | `item.id`                                                      |
+| ---------------- | -------------------------------------------------------------- |
+| `page`           | Page id. Every record of a content type is a page.             |
+| `partial`        | Global block id (the header, the footer, a free global block). |
+| `page_template`  | Page template id.                                              |
+| `content_type`   | Content type id.                                               |
+| `block_type`     | Block type id.                                                 |
+| `block_template` | Block template id.                                             |
+| `menu`           | Menu id.                                                       |
+| `snippet`        | Snippet id.                                                    |
+| `media`          | Media id.                                                      |
+| `redirect`       | Redirect id.                                                   |
+| `style`          | Style id.                                                      |
+| `form`           | Form id.                                                       |
+| `taxonomy`       | Taxonomy id.                                                   |
+| `branch`         | Version id of a branch the assistant created or merged.        |
+| `site_fields`    | None: a Site has one set of site fields.                       |
+| `settings`       | None: the Site's settings, fonts or handover.                  |
+
+More types may be added; a client shows an action it does not know by its
+`description`. A change to several items at once (a batch of pages, a text
+replaced across pages, several redirects) has no `item`.
+
+`visibility` repeats what the write itself answered about the page (the
+`visibility` of the [pages API](../../tools/pages/)), so it is present for a
+saved page or record and absent for a change that is still a draft, for other
+kinds of item and for a merge:
+
+- `state`: `waiting`, `visible`, `updating`, `draft`, `scheduled`,
+  `not_listed`, `leaving`, `failed`, `deleted` or `unknown`.
+- `message`: the same in sentences, in English.
+- `in_next_publication`: `true` when the saved change waits for a
+  publication, so the next one includes it. `false` when visitors already see
+  it (a record in a list that updates at once), when it is a draft, or when
+  the change is not saved.
+- `unsaved_changes`: `true` when part of the change is still an unsaved
+  draft, which no publication includes.
+
+### Changes in a branch
+
+From Core 0.3.180 the assistant makes a larger or vague change to a published
+page in a [branch](../../guides/ai-assistant/#small-changes-directly-larger-ones-in-a-branch)
+and merges it after the person approves it in the conversation. A client sees
+this in the actions:
+
+- `{ "type": "create_branch", "item": { "type": "branch", "id": "start-page-redesign" } }`
+  when the branch is created.
+- Every change made in the branch carries `"version": "start-page-redesign"`.
+  Its `href` and `item.id` name the page; read that page with
+  `?version=start-page-redesign` to see the change, since the main version
+  does not have it yet. The answer's text holds the preview address the
+  assistant gives the person.
+- `{ "type": "merge_branch", "item": { "type": "branch", "id": "start-page-redesign" } }`
+  when the person approved and the branch was merged into the main version.
+  Nothing is published by a merge.
+
+The conversation itself stays where it was started: it is listed and read
+under its own version throughout. Creating and merging need Site admin
+permission; for anyone else the tool call fails (`ok: false` in `tool_calls`,
+with the reason) and the assistant says so in its answer.
 
 ## Follow changes
 
@@ -243,6 +350,7 @@ The assistant then asks the app to prepare the film and places the result.
 | `insufficient_permission` | 403      | The person can only read the Site.                                                 |
 | `conversation_not_found`  | 404      | No such conversation, or it is another person's.                                   |
 | `invalid_message`         | 400      | The id, text or attachments do not fit the limits above.                           |
+| `invalid_client`          | 400      | `client` is neither `portal` nor `mobile_app`.                                     |
 | `conversation_busy`       | 409      | The assistant is still answering the previous message.                             |
 | `rate_limited`            | 429      | More than 30 messages in a minute.                                                 |
 | `film_not_available`      | 404, 400 | The Site does not have Advanced Design, or the person is not a Site administrator. |

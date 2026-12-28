@@ -126,8 +126,65 @@ AI changes use the normal [saving and review workflow](../../tools/drafts-and-sa
 A chat answer is not evidence that a change has been published.
 
 The assistant cannot publish the Site. It saves changes and sets a page's
-status, and says when a change waits for a publication, which a person starts
-in the portal.
+status, and says when a change waits for a publication, which a person starts.
+It says where: in the portal, or, to a person who writes from the Typeroll
+app, under **More › Publishing** there. The app tells the assistant that the
+person is in the app, so it describes the app's own tabs and never sends them
+to the web portal.
+
+### Small changes directly, larger ones in a branch
+
+From Core 0.3.180 the assistant treats two kinds of request differently on a
+page visitors can see:
+
+- **Small and precise** requests are saved on the page at once, as before:
+  "change the phone number to 08-123 45", a typo, a sentence you give it, this
+  picture instead of that one, one block you name.
+- **Larger or vague** requests are never saved straight onto the page: "make
+  the start page nicer", a redesign, several sections restructured or
+  rewritten, the same change on many pages, and anything that would remove
+  content you did not name. When the assistant cannot tell which kind a
+  request is, it treats it as larger.
+
+For a larger change the assistant creates a
+[branch](../../tools/versions/) of the Site with an English name, makes the
+change there and saves it there. The Site's main version and what visitors see
+stay as they were. It then gives you a preview address, says that the change
+is in a branch and what it changed and removed, and asks whether you approve
+it. When you say yes in the conversation, the assistant merges the branch into
+the Site's main version itself. Merging does not publish: the change then
+waits for a publication like any other saved change. Say what you want
+different instead, and it goes on in the branch.
+
+The conversation stays in the branch from message to message until the branch
+is merged. Ask for something small meanwhile and the assistant makes it in the
+main version and returns to the branch.
+
+Creating and merging a branch needs Site admin permission, in the chat as
+under **Versions**. For an editor without it the assistant says so, and does
+not make the larger change on the published page instead; it offers to
+describe the change, to do the small parts directly, or to save it on the page
+if the editor says in words that this is what they want.
+
+The assistant never removes existing content you did not ask it to remove
+without saying what would go and getting your yes.
+
+Two checks on the server back this up, as reminders to the assistant and not
+as locks:
+
+- A branch that the assistant changed in a message is not merged in that same
+  message, since you have not seen it, unless your message itself asked it to
+  merge without showing you first.
+- When one message has changed a lot directly on the Site's main version (two
+  blocks removed from a page, six block changes to a page, a page's whole body
+  replaced, three or more pages in one call), the assistant is reminded of the
+  rule and of how to undo: an unsaved draft is discarded, a saved page is
+  restored from its [revisions](../../tools/pages/). It goes on when you asked
+  for exactly that. A new page, a draft and a Site that was never published
+  are left alone.
+
+A conversation opened in a branch already works off the main version and makes
+no further branch.
 
 ### What the assistant knows about the Site
 
@@ -244,7 +301,7 @@ never beyond them. A few things stay with people whatever the person's role:
   iframes, external routes, the raw HTML block switch, the render version and
   the Site's own instructions to agents (`assistant_setting_refused`).
 - Publishing. The assistant says what is ready and what is missing; a person
-  publishes.
+  publishes. Merging a branch the person approved is not publishing.
 
 A refused change is shown as a failed step in the chat with its reason.
 
