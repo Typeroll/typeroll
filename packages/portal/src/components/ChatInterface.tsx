@@ -440,6 +440,8 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
           ? message.attachments.map((item) => (smallCopies.current.has(item.cdn_url) ? { ...item, preview: smallCopies.current.get(item.cdn_url) } : item))
           : undefined,
         active_page_id: activePageId,
+        // The assistant describes where things are done in the client the person is in.
+        client: 'portal',
       });
       markOptimistic(message.id, { state: 'sent' });
       refreshRef.current();
@@ -845,12 +847,13 @@ function Message({ msg, siteId, onRetry, retryDisabled, onChoose }: {
           {msg.actions && msg.actions.length > 0 && (
             <div className="chat__actions">
               {msg.actions.map((a, i) => {
-                const edit = chatActionEditLink(a, siteId);
+                // A change in a branch is not on the page this link would open, which is the main version's.
+                const edit = a.version ? null : chatActionEditLink(a, siteId);
                 const preview = httpUrl(a.preview_url);
                 return (
                   <div key={i} className="chat__action">
                     <span className="chat__action-icon" aria-hidden="true">✓</span>
-                    <span className="chat__action-desc">{a.description}</span>
+                    <span className="chat__action-desc">{a.description}{a.version ? ` (in the branch ${a.version})` : ''}</span>
                     {(preview || edit) && (
                       <span className="chat__action-links">
                         {preview && (

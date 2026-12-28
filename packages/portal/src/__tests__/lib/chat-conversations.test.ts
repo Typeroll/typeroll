@@ -49,7 +49,7 @@ class FakeConversation implements ChatConversationRpc {
 }
 
 let objects: Map<string, FakeConversation>;
-const objectOf = (id: string, versionId = MAIN_VERSION_ID) => objects.get(conversationObjectName({ orgId: ORG, siteId: SITE, versionId, conversationId: id }));
+const objectOf = (id: string, versionId: string = MAIN_VERSION_ID) => objects.get(conversationObjectName({ orgId: ORG, siteId: SITE, versionId, conversationId: id }));
 
 const caller = (over: Partial<ChatCaller> = {}): ChatCaller => ({
   userId: 'anna', orgId: ORG, site: { id: SITE, name: 'The Bakery' } as ChatCaller['site'], versionId: MAIN_VERSION_ID,
@@ -395,6 +395,54 @@ describe('sending a message', () => {
     await enableAi({ review_changes: true });
     await sendMessage(caller(), id, msg('client-msg-0003'));
     expect(objectOf(id)!.sent.map(sent => sent.turn.review)).toEqual([true, false, true]);
+  });
+
+  it('tells the assistant where the person is: the portal unless the message or the conversation says the app', async () => {
+    const prompts = async (id: string, extra: Record<string, unknown>, n: number) => {
+      expect(code(await sendMessage(caller(), id, msg(`client-msg-${n}000`, 'Hello', extra)))).toEqual([202, undefined]);
+      return objectOf(id)!.sent.at(-1)!.turn.prompt;
+    };
+    const id = await created();
+    const portal = await prompts(id, {}, 1);
+    expect(portal).toContain('The user is in the Typeroll portal');
+    expect(await prompts(id, { client: 'portal' }, 2)).toBe(portal);
+    const app = await prompts(id, { client: 'mobile_app' }, 3);
+    expect(app).toContain('Publishing is under More › Publishing.');
+    expect(app).not.toContain('publishes from the portal');
+    // A conversation started in the app stays there for a message that names no client, and a message can still say otherwise.
+    const started = await createConversation(caller(), { client: 'mobile_app' });
+    expect(started.body).toMatchObject({ conversation: { client: 'mobile_app' } });
+    const inApp = (started.body as { conversation: { id: string } }).conversation.id;
+    expect(await prompts(inApp, {}, 4)).toBe(app);
+    expect(await prompts(inApp, { client: 'portal' }, 5)).toBe(portal);
+    expect((await listConversations(caller())).body).toMatchObject({ conversations: expect.arrayContaining([expect.objectContaining({ id: inApp, client: 'mobile_app' })]) });
+    expect(((await readConversation(caller(), id)).body as { conversation: Record<string, unknown> }).conversation).not.toHaveProperty('client');
+  });
+
+  it('refuses a client it does not know with 400 invalid_client, for a message and for a new conversation, and stores nothing', async () => {
+    const id = await created();
+    for (const client of ['ios', 'Portal', 'mobile', '', null, 7, true, ['portal'], { name: 'portal' }]) {
+      expect(code(await sendMessage(caller(), id, msg('client-msg-0001', 'Hello', { client }))), JSON.stringify(client)).toEqual([400, 'invalid_client']);
+      expect(code(await createConversation(caller(), { client })), JSON.stringify(client)).toEqual([400, 'invalid_client']);
+      expect(parseSend(msg('client-msg-0001', 'Hello', { client })), JSON.stringify(client)).toBeNull();
+    }
+    expect(objectOf(id)).toBeUndefined();
+    expect((await listConversations(caller())).body).toMatchObject({ conversations: [{ id }] });
+    expect(parseSend(msg('client-msg-0001', 'Hello', { client: 'mobile_app' }))).toMatchObject({ client: 'mobile_app' });
+    expect(parseSend(msg('client-msg-0001', 'Hello'))).not.toHaveProperty('client');
+  });
+
+  it('describes the branch flow on the main version, and says so in a conversation opened in a branch', async () => {
+    const id = await created();
+    await sendMessage(caller(), id, msg());
+    expect(objectOf(id)!.sent[0]!.turn.prompt).toContain('larger or vague changes in a branch');
+    await getStore().setDoc(paths.version(ORG, SITE, 'spring'), { name: 'Spring', kind: 'branch', base_version_id: MAIN_VERSION_ID, created_at: '2026-01-02T00:00:00.000Z' });
+    const inBranch = caller({ versionId: 'spring' });
+    const other = await created(inBranch);
+    await sendMessage(inBranch, other, msg('client-msg-0002'));
+    const prompt = objectOf(other, 'spring')!.sent[0]!.turn.prompt;
+    expect(prompt).toContain('This conversation was opened in the branch "spring"');
+    expect(prompt).not.toContain('`create_branch`');
   });
 
   it('refuses an invalid message with 400 before anything is read or sent', async () => {
