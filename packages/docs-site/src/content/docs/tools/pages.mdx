@@ -367,6 +367,38 @@ value is fine). On an existing HTML page, `html_content` stays editable and
 `body_html` is refused with 409 `page_in_html_mode`. `content_mode` is not a
 writable field; use [`set_page_mode`](#set_page_mode).
 
+### Move a page in the site tree
+
+From Core 0.3.179 / MCP 0.45.236, `update_page` and
+`PATCH /api/v1/sites/{siteId}/pages/{pageId}` take `parent`: the id of the
+page's new parent, or `null` for the top level. Before that the field was
+accepted only at creation and in batch writes, and `PATCH` ignored it.
+
+```json
+{ "page_id": "piano-moving", "patch": { "parent": "services" }, "save": true }
+```
+
+The parent is the page's place in the hierarchy: it gives the breadcrumb
+ancestry and the pages a "children" menu item lists. It is not part of the
+address. The content type's URL pattern, or the page's explicit `path`,
+decides that, so a move changes no URL, of the page or of the pages below
+it, and creates no redirect. Pages below the moved page keep it as their
+parent and move with it.
+
+Like other content, the move lands in the page's draft until it is saved, and
+visitors see the new breadcrumbs and menus after the next publication. `PUT`
+keeps the parent unless the body names one.
+
+| Status | `code`             | When                                                               |
+| ------ | ------------------ | ------------------------------------------------------------------ |
+| `400`  | `invalid_parent`   | `parent` is neither a page id nor `null`                           |
+| `400`  | `parent_not_found` | no page with that id in this version                               |
+| `409`  | `parent_cycle`     | the parent is the page itself or a page below it                   |
+| `403`  | `structure_locked` | the site's structure is locked for the caller (a handed-over site) |
+
+A caller limited to some content types can move pages of those types only
+(`403 content_type_not_allowed` otherwise); the parent may be any page.
+
 ## Structured data tools
 
 `add_faq_schema`, `add_recipe_schema` and `add_event_schema` add schema.org JSON-LD to a page without hand-writing `json_ld`.

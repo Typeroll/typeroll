@@ -5,8 +5,9 @@
  * Pure functions over bytes, with the compression codecs passed in so the
  * module runs in browsers, Workers and Node alike (the portal passes
  * `node:zlib`). Reads TrueType/OpenType (sfnt), WOFF and WOFF2; writes WOFF2
- * with the null transform, which every WOFF2 decoder accepts. Only the tables
- * needed to name a font and match its fallback metrics are parsed.
+ * with the null transform, which every WOFF2 decoder accepts, and decodes
+ * WOFF2 back to sfnt for tools that read only that. Only the tables needed to
+ * name a font and match its fallback metrics are parsed.
  */
 
 export interface FontCodecs {
@@ -163,7 +164,8 @@ function readBase128(view: DataView, cursor: { at: number }): number {
   throw new FontFileError('Invalid WOFF2 number');
 }
 
-function readWoff2(bytes: Uint8Array, view: DataView, codecs: FontCodecs): FontTables {
+/** Tables stored transformed are left out, and collected in `transformed` when the caller rebuilds them. */
+function readWoff2(bytes: Uint8Array, view: DataView, codecs: FontCodecs, transformed?: Map<string, Uint8Array>): FontTables {
   const flavor = view.getUint32(4);
   if (flavor === COLLECTION) throw new FontFileError('Font collections are not supported; upload each font as its own file', 'font_collection');
   const count = view.getUint16(12);
@@ -192,7 +194,7 @@ function readWoff2(bytes: Uint8Array, view: DataView, codecs: FontCodecs): FontT
   let offset = 0;
   for (const entry of entries) {
     if (offset + entry.length > stream.byteLength) throw new FontFileError('The WOFF2 data is truncated');
-    if (!entry.transformed) tables.set(entry.tag, stream.subarray(offset, offset + entry.length));
+    (entry.transformed ? transformed : tables)?.set(entry.tag, stream.subarray(offset, offset + entry.length));
     offset += entry.length;
   }
   return { flavor, tables };
@@ -368,6 +370,257 @@ function writeBase128(value: number, out: number[]) {
 }
 
 const pad4 = (n: number) => (n + 3) & ~3;
+
+/** A read position in one stream of a transformed table; reading past the end throws. */
+function reader(data: Uint8Array) {
+  const v = view(data);
+  let at = 0;
+  const self = {
+    u8: () => v.getUint8(at++),
+    u16: () => { at += 2; return v.getUint16(at - 2); },
+    i16: () => { at += 2; return v.getInt16(at - 2); },
+    u32: () => { at += 4; return v.getUint32(at - 4); },
+    bytes: (length: number) => {
+      if (at + length > data.byteLength) throw new FontFileError('The WOFF2 data is truncated');
+      at += length;
+      return data.subarray(at - length, at);
+    },
+    /** 255UInt16 (WOFF2 spec section 3.2). */
+    u255: () => {
+      const code = self.u8();
+      if (code === 253) return self.u16();
+      if (code === 255) return self.u8() + 253;
+      if (code === 254) return self.u8() + 506;
+      return code;
+    },
+  };
+  return self;
+}
+type Reader = ReturnType<typeof reader>;
+
+const bit = (bitmap: Uint8Array, index: number) => (bitmap[index >> 3] & (0x80 >> (index & 7))) !== 0;
+
+/** The step to one point of a transformed simple glyph: its flag byte and coordinate triplet (WOFF2 spec section 5.2). */
+function pointDelta(flag: number, glyphs: Reader): [dx: number, dy: number] {
+  const code = flag & 0x7f;
+  const sign = (bits: number, value: number) => bits & 1 ? value : -value;
+  if (code < 10) return [0, sign(code, ((code & 14) << 7) + glyphs.u8())];
+  if (code < 20) return [sign(code, (((code - 10) & 14) << 7) + glyphs.u8()), 0];
+  if (code < 84) {
+    const b0 = code - 20, b1 = glyphs.u8();
+    return [sign(code, 1 + (b0 & 0x30) + (b1 >> 4)), sign(code >> 1, 1 + ((b0 & 0x0c) << 2) + (b1 & 0x0f))];
+  }
+  if (code < 120) {
+    const b0 = code - 84;
+    return [sign(code, 1 + (Math.floor(b0 / 12) << 8) + glyphs.u8()), sign(code >> 1, 1 + (((b0 % 12) >> 2) << 8) + glyphs.u8())];
+  }
+  if (code < 124) {
+    const b0 = glyphs.u8(), b1 = glyphs.u8(), b2 = glyphs.u8();
+    return [sign(code, (b0 << 4) + (b1 >> 4)), sign(code >> 1, ((b1 & 0x0f) << 8) + b2)];
+  }
+  return [sign(code, glyphs.u16()), sign(code >> 1, glyphs.u16())];
+}
+
+/** A TrueType simple glyph from absolute points, with the flag repeats and short coordinates a font compiler writes. */
+function simpleGlyph(ends: number[], points: Array<{ x: number; y: number; on: boolean }>, instructions: Uint8Array, box: Uint8Array | null, overlap: boolean): Uint8Array {
+  const flags: number[] = [], xs: number[] = [], ys: number[] = [];
+  let lastX = 0, lastY = 0, lastFlag = -1, repeats = 0;
+  let xMin = 0, yMin = 0, xMax = 0, yMax = 0;
+  const coordinate = (delta: number, out: number[], short: number, same: number) => {
+    if (delta === 0) return same;
+    if (delta > -256 && delta < 256) { out.push(Math.abs(delta)); return short | (delta > 0 ? same : 0); }
+    out.push((delta >> 8) & 0xff, delta & 0xff);
+    return 0;
+  };
+  points.forEach((point, index) => {
+    let flag = (point.on ? 0x01 : 0) | (overlap && index === 0 ? 0x40 : 0);
+    flag |= coordinate(point.x - lastX, xs, 0x02, 0x10) | coordinate(point.y - lastY, ys, 0x04, 0x20);
+    if (flag === lastFlag && repeats !== 255) { flags[flags.length - 1] |= 0x08; repeats++; }
+    else { if (repeats) flags.push(repeats); flags.push(flag); repeats = 0; }
+    lastFlag = flag; lastX = point.x; lastY = point.y;
+    if (index === 0) { xMin = xMax = point.x; yMin = yMax = point.y; }
+    else { xMin = Math.min(xMin, point.x); xMax = Math.max(xMax, point.x); yMin = Math.min(yMin, point.y); yMax = Math.max(yMax, point.y); }
+  });
+  if (repeats) flags.push(repeats);
+  const out = new Uint8Array(10 + ends.length * 2 + 2 + instructions.byteLength + flags.length + xs.length + ys.length);
+  const v = view(out);
+  v.setInt16(0, ends.length);
+  // Without a stored box the glyph's is the extent of its points.
+  if (box) out.set(box, 2);
+  else { v.setInt16(2, xMin); v.setInt16(4, yMin); v.setInt16(6, xMax); v.setInt16(8, yMax); }
+  let at = 10;
+  for (const end of ends) { v.setUint16(at, end); at += 2; }
+  v.setUint16(at, instructions.byteLength); at += 2;
+  out.set(instructions, at); at += instructions.byteLength;
+  out.set(flags, at); at += flags.length;
+  out.set(xs, at); at += xs.length;
+  out.set(ys, at);
+  return out;
+}
+
+/** A composite glyph: its components are stored as in `glyf`, the box and instructions apart. */
+function compositeGlyph(composites: Reader, glyphs: Reader, instructions: Reader, box: Uint8Array | null): Uint8Array {
+  if (!box) throw new FontFileError('A WOFF2 composite glyph has no bounding box');
+  const parts: Uint8Array[] = [];
+  let size = 10, more = true, instructed = false;
+  while (more) {
+    const head = composites.bytes(2);
+    const flags = (head[0] << 8) | head[1];
+    const rest = composites.bytes(2 + (flags & 0x0001 ? 4 : 2) + (flags & 0x0008 ? 2 : flags & 0x0040 ? 4 : flags & 0x0080 ? 8 : 0));
+    parts.push(head, rest);
+    size += 2 + rest.byteLength;
+    more = (flags & 0x0020) !== 0;
+    instructed ||= (flags & 0x0100) !== 0;
+  }
+  const program = instructed ? instructions.bytes(glyphs.u255()) : null;
+  const out = new Uint8Array(size + (program ? 2 + program.byteLength : 0));
+  const v = view(out);
+  v.setInt16(0, -1);
+  out.set(box, 2);
+  let at = 10;
+  for (const part of parts) { out.set(part, at); at += part.byteLength; }
+  if (program) { v.setUint16(at, program.byteLength); out.set(program, at + 2); }
+  return out;
+}
+
+/**
+ * Rebuild `glyf` and `loca` from WOFF2's transformed glyph table (spec
+ * section 5.1). `xMins` are the glyphs' left edges, which a transformed
+ * `hmtx` leaves out.
+ */
+function reconstructGlyf(data: Uint8Array): { glyf: Uint8Array; loca: Uint8Array; indexFormat: number; xMins: Int16Array } {
+  const header = reader(data);
+  header.u16();
+  const options = header.u16(), glyphCount = header.u16(), indexFormat = header.u16();
+  const sizes = Array.from({ length: 7 }, () => header.u32());
+  const body = reader(data.subarray(36));
+  const [contours, pointCounts, flags, glyphs, composites, boxes, instructions] = sizes.map(size => reader(body.bytes(size)));
+  const boxBitmap = boxes.bytes(((glyphCount + 31) >> 5) << 2);
+  const overlaps = options & 1 ? body.bytes((glyphCount + 7) >> 3) : null;
+  const parts: Uint8Array[] = [];
+  const offsets: number[] = [];
+  const xMins = new Int16Array(glyphCount);
+  let total = 0;
+  for (let glyph = 0; glyph < glyphCount; glyph++) {
+    const contourCount = contours.i16();
+    const box = bit(boxBitmap, glyph) ? boxes.bytes(8) : null;
+    let out: Uint8Array | null = null;
+    if (contourCount === -1) out = compositeGlyph(composites, glyphs, instructions, box);
+    else if (contourCount > 0) {
+      const ends: number[] = [];
+      let pointCount = 0;
+      for (let contour = 0; contour < contourCount; contour++) { pointCount += pointCounts.u255(); ends.push(pointCount - 1); }
+      if (pointCount > 0xffff) throw new FontFileError('A WOFF2 glyph has too many points');
+      const points: Array<{ x: number; y: number; on: boolean }> = [];
+      let x = 0, y = 0;
+      for (let point = 0; point < pointCount; point++) {
+        const flag = flags.u8();
+        const [dx, dy] = pointDelta(flag, glyphs);
+        x += dx; y += dy;
+        points.push({ x, y, on: !(flag & 0x80) });
+      }
+      out = simpleGlyph(ends, points, instructions.bytes(glyphs.u255()), box, !!overlaps && bit(overlaps, glyph));
+    } else if (contourCount !== 0 || box) throw new FontFileError('The WOFF2 glyph data is invalid');
+    offsets.push(total);
+    if (!out) continue;
+    xMins[glyph] = view(out).getInt16(2);
+    parts.push(out);
+    total += pad4(out.byteLength);
+    if (total > MAX_FONT_DECODED_BYTES) throw decodedTooLarge();
+  }
+  offsets.push(total);
+  // The short loca format stores half offsets in 16 bits.
+  if (!indexFormat && total > 0x1fffe) throw new FontFileError('The WOFF2 glyph data does not fit its index format');
+  const glyf = new Uint8Array(total);
+  let at = 0;
+  for (const part of parts) { glyf.set(part, at); at += pad4(part.byteLength); }
+  const loca = new Uint8Array(offsets.length * (indexFormat ? 4 : 2));
+  const l = view(loca);
+  offsets.forEach((offset, index) => indexFormat ? l.setUint32(index * 4, offset) : l.setUint16(index * 2, offset / 2));
+  return { glyf, loca, indexFormat, xMins };
+}
+
+/** Rebuild `hmtx` from WOFF2's transformed table (spec section 5.4): left side bearings it leaves out equal the glyph's xMin. */
+function reconstructHmtx(data: Uint8Array, metricCount: number, xMins: Int16Array): Uint8Array {
+  const source = reader(data);
+  const flags = source.u8();
+  const glyphCount = xMins.length;
+  if (metricCount < 1 || metricCount > glyphCount) throw new FontFileError('The WOFF2 metrics are invalid');
+  const out = new Uint8Array(metricCount * 4 + (glyphCount - metricCount) * 2);
+  const v = view(out);
+  for (let glyph = 0; glyph < metricCount; glyph++) v.setUint16(glyph * 4, source.u16());
+  for (let glyph = 0; glyph < metricCount; glyph++) v.setInt16(glyph * 4 + 2, flags & 1 ? xMins[glyph] : source.i16());
+  for (let glyph = metricCount; glyph < glyphCount; glyph++) v.setInt16(metricCount * 4 + (glyph - metricCount) * 2, flags & 2 ? xMins[glyph] : source.i16());
+  return out;
+}
+
+function checksum(data: Uint8Array): number {
+  const v = view(data);
+  let sum = 0, at = 0;
+  for (; at + 4 <= data.byteLength; at += 4) sum = (sum + v.getUint32(at)) >>> 0;
+  for (let shift = 24; at < data.byteLength; at++, shift -= 8) sum = (sum + (data[at] << shift)) >>> 0;
+  return sum;
+}
+
+/** Write tables as a TrueType/OpenType file: sorted directory, tables padded to four bytes, checksums set. */
+function writeSfnt(flavor: number, tables: Map<string, Uint8Array>): Uint8Array {
+  const tags = [...tables.keys()].sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
+  let offset = 12 + tags.length * 16;
+  const out = new Uint8Array(tags.reduce((size, tag) => size + pad4(tables.get(tag)!.byteLength), offset));
+  const v = view(out);
+  const entrySelector = Math.floor(Math.log2(tags.length || 1));
+  v.setUint32(0, flavor);
+  v.setUint16(4, tags.length);
+  v.setUint16(6, 16 << entrySelector);
+  v.setUint16(8, entrySelector);
+  v.setUint16(10, tags.length * 16 - (16 << entrySelector));
+  let headOffset = -1;
+  tags.forEach((tag, index) => {
+    const data = tables.get(tag)!, record = 12 + index * 16;
+    out.set(data, offset);
+    // The file's checksum is computed with this field at zero, and the table's too.
+    if (tag === 'head' && data.byteLength >= 12) { headOffset = offset; v.setUint32(offset + 8, 0); }
+    for (let i = 0; i < 4; i++) out[record + i] = tag.charCodeAt(i);
+    v.setUint32(record + 4, checksum(out.subarray(offset, offset + data.byteLength)));
+    v.setUint32(record + 8, offset);
+    v.setUint32(record + 12, data.byteLength);
+    offset += pad4(data.byteLength);
+  });
+  if (headOffset >= 0) v.setUint32(headOffset + 8, (0xb1b0afba - checksum(out)) >>> 0);
+  return out;
+}
+
+/**
+ * Decode a WOFF2 file to the TrueType/OpenType file it was made from, for
+ * tools that read only sfnt. Transformed `glyf`, `loca` and `hmtx` tables are
+ * rebuilt; the outlines and metrics are the same, the bytes need not be.
+ */
+export function decodeWoff2(bytes: Uint8Array, codecs: FontCodecs = {}): Uint8Array {
+  if (fontFileFormat(bytes) !== 'woff2') throw new FontFileError('The file is not a WOFF2 font', 'font_unsupported');
+  try {
+    const transformed = new Map<string, Uint8Array>();
+    const { flavor, tables } = readWoff2(bytes, view(bytes), codecs, transformed);
+    const glyf = transformed.get('glyf'), hmtx = transformed.get('hmtx');
+    if (transformed.size !== (glyf ? 2 : 0) + (hmtx ? 1 : 0) || !glyf !== !transformed.has('loca') || (hmtx && !glyf)) throw new FontFileError('The WOFF2 file uses a table transform that is not supported', 'font_unsupported');
+    if (glyf) {
+      const rebuilt = reconstructGlyf(glyf);
+      const head = tables.get('head'), hhea = tables.get('hhea');
+      if (!head || head.byteLength < 54) throw new FontFileError('The font is missing required tables (head)');
+      // The offsets were rebuilt in the format the WOFF2 file names, whatever the original head said.
+      const ownHead = head.slice();
+      view(ownHead).setInt16(50, rebuilt.indexFormat ? 1 : 0);
+      tables.set('head', ownHead).set('glyf', rebuilt.glyf).set('loca', rebuilt.loca);
+      if (hmtx) {
+        if (!hhea || hhea.byteLength < 36) throw new FontFileError('The font is missing required tables (hhea)');
+        tables.set('hmtx', reconstructHmtx(hmtx, view(hhea).getUint16(34), rebuilt.xMins));
+      }
+    }
+    return writeSfnt(flavor, tables);
+  } catch (error) {
+    if (error instanceof FontFileError) throw error;
+    throw new FontFileError(`The font file is damaged (${error instanceof Error ? error.message : 'unreadable'})`);
+  }
+}
 
 /**
  * Encode a TrueType/OpenType or WOFF font as WOFF2 with the null transform:

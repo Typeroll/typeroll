@@ -18,7 +18,7 @@ export const extensionTools: ToolDef[] = [
   {
     name: 'list_extension_installations',
     description:
-      'List the site\'s installed Extensions, including installation ids, manifests, config schemas, and masked current config. Each entry also has requested_permissions (every permission the current release asks for, with description, the app\'s reason, optional, sensitive and granted) and connection (connected, reconnect_needed, failed, not_connected, or manual for an app without auth.provisioning_url). Read this before updating installation config. Admin permission required.',
+      'List the site\'s installed Extensions, including installation ids, manifests, config schemas, and masked current config. Each entry also has requested_permissions (every permission the current release asks for, with description, the app\'s reason, optional, sensitive and granted) and connection (connected, reconnect_needed, failed, not_connected, or manual for an app without auth.provisioning_url). Read this before updating installation config. That whole answer needs admin permission. Below admin the answer is reduced to what the portal\'s sidebar shows: the enabled apps with a page you may open, each as { id, extension_id, name, developer: { name }, status, pages }. `pages` [{ id, label, icon?, minimum_permission, native }] lists the admin pages you may open with launch_extension_admin_page, on both answers. A site member gets 403.',
     inputSchema: { version: versionParam },
     handler: withErrorBoundary(async (args, { client, siteId }) => {
       return ok(await client.get(siteId, 'extensions', { version: args.version }));
@@ -173,7 +173,7 @@ export const extensionTools: ToolDef[] = [
   {
     name: 'launch_extension_admin_page',
     description:
-      'Issue a single-use, short-lived launch grant for one of the Extension\'s admin pages (manifest admin.pages), as opening the page in the portal does. Returns { launch_url, method, form, expires_at }: a browser tool must POST the `form` fields to launch_url before expires_at. The provider sees the caller as api-key:{prefix}. Treat the code as a credential. For approved native pages prefer call_extension_admin. The page\'s minimum_permission applies.',
+      'Issue a single-use, short-lived launch grant for one of the Extension\'s admin pages (manifest admin.pages), as opening the page in the portal does. Returns { launch_url, method, form, expires_at }: a browser tool must POST the `form` fields to launch_url before expires_at. The provider sees the caller as api-key:{prefix}. Treat the code as a credential. For approved native pages prefer call_extension_admin. The page\'s minimum_permission applies, as in the portal: a page that asks for read opens for someone who only reads the Site, one that asks for write for an editor. list_extension_installations names the pages you may open (`pages`).',
     inputSchema: {
       installation_id: z.string().min(1),
       page_id: z.string().min(1).describe('Admin page id from the installation manifest.'),

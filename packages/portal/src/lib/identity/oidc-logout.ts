@@ -12,8 +12,12 @@
 //   endpoint, sign-out stays local.
 // - Back-Channel Logout 1.0: the provider posts a signed `logout_token` to
 //   POST /api/auth/backchannel-logout when the person signs out elsewhere.
-//   Typeroll ends the matching sessions; API keys, personal tokens and
-//   MCP/OAuth connections stay.
+//   Typeroll ends the matching sessions. A token that names the person and no
+//   provider session (`sub` without `sid`: signed out everywhere, password
+//   reset, account disabled or deleted there) also signs out the person's
+//   devices of the Typeroll app; a token with `sid` ends that one browser
+//   session and leaves devices alone. API keys, personal tokens and MCP/OAuth
+//   connections stay.
 //
 // Sessions that begin at the provider record it (`signInProvider`), the ID
 // token's `sid`, when it has one (`oidcSid`), so a logout token naming that
@@ -24,6 +28,7 @@
 //
 // Imports no runtime code of portal-auth.ts, which uses this module.
 
+import { readAuthBody } from '../auth-request';
 import { fallBack, ignoreError, logSkipped } from '../runtime/error-log';
 import { createHash, randomBytes } from 'node:crypto';
 import { symmetricDecrypt, symmetricEncrypt, type SecretConfig } from 'better-auth/crypto';
@@ -154,6 +159,12 @@ export interface LogoutClaims {
   sub: string | null;
   sid: string | null;
   jti: string;
+  /**
+   * The token carries the installation's app parameter (OIDC_SIGNIN_APP_PARAM) as a top-level claim with
+   * exactly the configured value: the provider ended a session it had labelled as the Typeroll app's.
+   * Always false without the setting.
+   */
+  appSession: boolean;
 }
 
 /**
@@ -189,11 +200,10 @@ export async function signedFormField(request: Request, field: string): Promise<
   if (Number(request.headers.get('content-length') ?? 0) > MAX_LOGOUT_REQUEST_BYTES) return { error: 'The request is too large.' };
   let values: string[];
   try {
-    const body = await request.text();
-    if (body.length > MAX_LOGOUT_REQUEST_BYTES) return { error: 'The request is too large.' };
-    values = new URLSearchParams(body).getAll(field);
-  } catch {
-    return { error: 'The request could not be read.' };
+    // Read with a byte cap: a body without Content-Length is never taken in whole first.
+    values = new URLSearchParams(await readAuthBody(request, MAX_LOGOUT_REQUEST_BYTES)).getAll(field);
+  } catch (error) {
+    return { error: error instanceof Error && /too large/i.test(error.message) ? 'The request is too large.' : 'The request could not be read.' };
   }
   return values.length === 1 && values[0] ? { value: values[0] } : { error: `Send exactly one ${field}.` };
 }
@@ -206,7 +216,7 @@ export async function signedFormField(request: Request, field: string): Promise<
  */
 export async function verifyLogoutToken(
   token: string,
-  { issuer, clientId, endpoints, now = Date.now() }: { issuer: string; clientId: string; endpoints: OidcLogoutEndpoints; now?: number },
+  { issuer, clientId, endpoints, now = Date.now(), appParam }: { issuer: string; clientId: string; endpoints: OidcLogoutEndpoints; now?: number; appParam?: { name: string; value: string } },
 ): Promise<LogoutClaims | string> {
   const verified = await verifyProviderToken(token, { issuer, clientId, endpoints, now });
   if (typeof verified === 'string') return verified;
@@ -224,14 +234,23 @@ export async function verifyLogoutToken(
   const sid = text(payload.sid);
   if (('sub' in payload && !sub) || ('sid' in payload && !sid)) return 'the sub or sid claim is not valid';
   if (!sub && !sid) return 'the token names neither sub nor sid';
-  return { sub, sid, jti };
+  // Read from the verified payload only, own property, a string equal to the configured value.
+  const appSession = !!appParam && Object.hasOwn(payload, appParam.name) && payload[appParam.name] === appParam.value;
+  return { sub, sid, jti, appSession };
 }
+
+/**
+ * Signs out every device of the Typeroll app of a person (lib/api-keys.ts revokeMobileDevices).
+ * Passed in by the route, since this module imports nothing that imports portal-auth.ts.
+ */
+export type RevokeProviderDevices = (userId: string, only?: { oidcSid: string }) => Promise<unknown>;
 
 type BackchannelDeps = {
   auth: PortalAuth;
   oidc: OidcSignInConfig;
   store: () => ReadWriteStore;
   now?: () => number;
+  revokeDevices?: RevokeProviderDevices;
 };
 
 const answer = (status: 200 | 400, body?: { error: string; error_description: string }) =>
@@ -243,23 +262,23 @@ const invalid = (description: string) => answer(400, { error: 'invalid_request',
 
 /**
  * POST /api/auth/backchannel-logout (Back-Channel Logout 1.0): verify the provider's logout token, refuse a
- * token seen before (`jti`), and end the sessions it names. 200 when done (also when no session matched),
- * 400 otherwise; nothing but sessions ends.
+ * token seen before (`jti`), and end the sessions it names, with the devices of the Typeroll app signed in
+ * through them. 200 when done (also when nothing matched), 400 otherwise; nothing else ends.
  */
-export async function receiveBackchannelLogout(request: Request, { auth, oidc, store, now = Date.now }: BackchannelDeps): Promise<Response> {
+export async function receiveBackchannelLogout(request: Request, { auth, oidc, store, now = Date.now, revokeDevices }: BackchannelDeps): Promise<Response> {
   const token = await signedFormField(request, 'logout_token');
   if ('error' in token) return invalid(token.error);
   // Discovery runs when the instance starts (portal-auth.ts).
   const context = await auth.$context;
   const endpoints = oidcLogoutEndpoints(oidc.discoveryUrl);
   if (!endpoints) return invalid('The provider\'s keys are not available right now.');
-  const claims = await verifyLogoutToken(token.value, { issuer: oidc.issuer, clientId: oidc.clientId, endpoints, now: now() });
+  const claims = await verifyLogoutToken(token.value, { issuer: oidc.issuer, clientId: oidc.clientId, endpoints, now: now(), appParam: oidc.appParam });
   if (typeof claims === 'string') return invalid(`The logout token is not valid: ${claims}.`);
   const seen = await claimLogoutToken(store, oidc.issuer, claims.jti, now()).catch(fallBack('oidc-logout/receiveBackchannelLogout/claimLogoutToken', null));
   if (seen === null) return invalid('The logout token cannot be recorded right now.');
   if (!seen) return invalid('The logout token was used before.');
   try {
-    await endProviderSessions(context, oidc.providerId, claims);
+    await endProviderSessions(context, oidc.providerId, claims, revokeDevices);
   } catch (error) {
     // Let the provider send it again.
     await store().deleteDoc(logoutTokenPath(oidc.issuer, claims.jti)).catch(ignoreError('oidc-logout/receiveBackchannelLogout/deleteDoc'));
@@ -271,6 +290,14 @@ export async function receiveBackchannelLogout(request: Request, { auth, oidc, s
 
 const logoutTokenPath = (issuer: string, jti: string) =>
   `${PORTAL_AUTH_PREFIX}_logout_token/${createHash('sha256').update(`${issuer}\u0000${jti}`).digest('hex')}`;
+
+/**
+ * A token of the provider that may act once (a logout token, an account event): true when its `jti` is new
+ * (and is now recorded until any token carrying it is too old), false for a replay.
+ */
+export const claimProviderToken = (store: () => ReadWriteStore, issuer: string, jti: string, now: number): Promise<boolean> => claimLogoutToken(store, issuer, jti, now);
+/** Forget a claimed `jti`, so the provider can send the token again after a failure. */
+export const releaseProviderToken = (store: () => ReadWriteStore, issuer: string, jti: string): Promise<unknown> => store().deleteDoc(logoutTokenPath(issuer, jti));
 
 /** True when this `jti` is new (and is now recorded until any token carrying it is too old), false for a replay. */
 async function claimLogoutToken(store: () => ReadWriteStore, issuer: string, jti: string, now: number): Promise<boolean> {
@@ -288,12 +315,24 @@ type SessionRow = { token: string; userId: string; signInProvider?: string | nul
  * provider session, since any of them may have begun in it. A session that recorded another provider session
  * stays: signing out in one browser starts at Typeroll, which deletes that browser's session before the
  * provider's logout token names it, so the person's other devices are not signed out.
+ *
+ * Devices of the Typeroll app (`revokeDevices`) stay signed in until they are revoked:
+ * - a token with `sub` and no `sid`, which a provider sends when the person is signed out everywhere, signs
+ *   out every device of the person;
+ * - a token with `sid` that the provider marked as an app session (`appSession`, the installation's
+ *   OIDC_SIGNIN_APP_PARAM as a claim) and `sub` signs out the person's devices that were approved in that
+ *   provider session. The `sid` is on the device itself, so this works when the approving browser session is
+ *   already gone. `sub` is required: without it no device is touched;
+ * - any other token with `sid` is one browser signing out and never touches a device.
+ * Devices go first: a failure then leaves sessions the provider's retry still finds.
  */
-export async function endProviderSessions(context: AuthContext, providerId: string, { sub, sid }: Pick<LogoutClaims, 'sub' | 'sid'>): Promise<void> {
+export async function endProviderSessions(context: AuthContext, providerId: string, { sub, sid, appSession }: Pick<LogoutClaims, 'sub' | 'sid'> & { appSession?: boolean }, revokeDevices?: RevokeProviderDevices): Promise<void> {
   const userId = sub ? (await context.internalAdapter.findAccountByKey({ providerId, accountId: sub }))?.userId ?? null : null;
   if (sid) {
-    const rows = await context.adapter.findMany<SessionRow>({ model: 'session', where: [{ field: 'oidcSid', value: sid }] });
-    const tokens = rows.filter(row => row.signInProvider === providerId && (!sub || row.userId === userId)).map(row => row.token);
+    if (appSession && userId && revokeDevices) await revokeDevices(userId, { oidcSid: sid });
+    const rows = (await context.adapter.findMany<SessionRow>({ model: 'session', where: [{ field: 'oidcSid', value: sid }] }))
+      .filter(row => row.signInProvider === providerId && (!sub || row.userId === userId));
+    const tokens = rows.map(row => row.token);
     if (tokens.length) return context.internalAdapter.deleteSessions(tokens);
     if (!userId) return;
     const unrecorded = (await context.adapter.findMany<SessionRow>({ model: 'session', where: [{ field: 'userId', value: userId }] }))
@@ -301,5 +340,7 @@ export async function endProviderSessions(context: AuthContext, providerId: stri
     if (unrecorded.length) await context.internalAdapter.deleteSessions(unrecorded);
     return;
   }
-  if (userId) await context.internalAdapter.deleteUserSessions(userId);
+  if (!userId) return;
+  if (revokeDevices) await revokeDevices(userId);
+  await context.internalAdapter.deleteUserSessions(userId);
 }

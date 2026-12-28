@@ -69,7 +69,8 @@ async function handle(request: Request): Promise<Response> {
   if (!apiKey) return unauthorized(request);
 
   const verified = await verifyApiToken(apiKey);
-  if (!verified) return unauthorized(request);
+  // A device of the Typeroll app is no MCP connection: its tokens have the REST API's audience.
+  if (!verified || verified.mobileApp) return unauthorized(request);
   const limited = await rateLimit(`mcp:${verified.prefix}`, 600, 60_000);
   if (!limited.allowed) return new Response('Too many MCP requests. Try again shortly.', { status: 429, headers: { 'Retry-After': '60' } });
 

@@ -642,6 +642,22 @@ variants and their recipe are unchanged, so no other image is prepared again.
 A page lists only logo variants its publication prepared and verified; without
 them the logo keeps its earlier markup. Animated logos and SVG logos get none.
 
+From Core 0.3.179, a raster image at least 1024 pixels wide also gets one mid
+variant 768 pixels wide, in WebP and AVIF with the same quality as the ordinary
+variants. Without it a slot between 640 and 1024 pixels downloads the 1024
+pixel file. The mid variant is a role of its own, published next to the image
+as `<name>.mid-m1.w768.<hash>.webp`/`.avif` with one receipt. The ordinary
+variants, their recipe and their URLs are unchanged, so no existing file is
+prepared again and no published address changes. The first publication after
+the upgrade reads each such image once and writes its two mid files; later
+publications reuse them. A narrower image gets none: its own width already
+follows 640 in the list, so a 768 pixel copy would repeat that file or save too
+little. Animated images, SVG files and images served as uploaded get none
+either. A page lists `768w` between `640w` and `1024w` only for a mid variant
+its publication prepared and verified, and leaves it out when it is no smaller
+than the next file. Existing `<picture>` markup saved in content keeps the list
+it has.
+
 ## `suggest_alt_text_context`
 
 Returns what an agent needs to write alt text for one image: the image URL, a
@@ -677,7 +693,7 @@ Deletes a media item by `media_id`, and everything it left behind:
   media record still uses, because the same file was imported twice, is kept);
 - every published copy in the organization's public R2 bucket: the file, its
   `.v2.` and `.v3.` `<width>.<hash>.webp`/`.avif` variants, their receipts,
-  share copies and logo variants,
+  share copies, logo variants and mid variants,
   at every media host address a publication served it from, and the copies a
   build that served the file from the website host itself wrote into the
   bucket (`media/<media_id>/media/<name>`, from Core 0.3.109);

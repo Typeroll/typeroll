@@ -141,8 +141,26 @@ export async function forgetProviderPerson(oidcProviderId: string | undefined, r
     // The provider's own forget, also in the mode `link` (where built-in access decides and forgets nothing).
     await externalAccess(service).forget(userId);
   } catch {
-    throw failed('This account cannot be changed right now. Try again in a moment.');
+    if (!deletedAtProvider.has(userId)) throw failed('This account cannot be changed right now. Try again in a moment.');
+    // The provider itself said the account is gone: its link cannot pass to anyone, so an answer that the link
+    // is not there (or no answer) does not keep the account here. What Core kept of their access goes all the same.
+    console.warn(JSON.stringify({ event: 'access_provider_forget_skipped', reason: 'account_deleted_at_provider' }));
+    await forgetCachedAccess(userId, 'forget').catch(error => {
+      console.error(JSON.stringify({ event: 'access_answer_not_dropped', error: error instanceof Error ? error.message.slice(0, 300) : 'unknown' }));
+    });
   }
+}
+
+/** People whose account the provider reported as deleted, while Core removes what it holds of them. */
+const deletedAtProvider = new Set<string>();
+
+/**
+ * Run `work`, which removes a person the provider reported as deleted (./access-events.ts). While it runs, a
+ * `forget` the provider cannot confirm for that person does not stop the removal (forgetProviderPerson).
+ */
+export async function removingProviderDeletedPerson<T>(userId: string, work: () => Promise<T>): Promise<T> {
+  deletedAtProvider.add(userId);
+  try { return await work(); } finally { deletedAtProvider.delete(userId); }
 }
 
 /**

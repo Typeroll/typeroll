@@ -586,6 +586,14 @@ const siteImageFields = [
         <p class="muted text-sm">Pages are built with blocks. A raw HTML block is for a specially designed part no other block can build, and each one needs the editor's approval and a reason. Turn this off to refuse new HTML blocks; existing ones keep showing.</p>
       </div>
       <div class="field">
+        <label for="setting-stylesheet_delivery">Stylesheets</label>
+        <select id="setting-stylesheet_delivery" name="stylesheet_delivery" aria-describedby="setting-stylesheet_delivery-help">
+          <option value="files" selected={settings.stylesheet_delivery !== 'inline'}>Separate files (default)</option>
+          <option value="inline" selected={settings.stylesheet_delivery === 'inline'}>In each page</option>
+        </select>
+        <p id="setting-stylesheet_delivery-help" class="muted text-sm">Separate files are downloaded once and reused on every page. In each page, a first visit starts drawing sooner and every page is larger; it suits a Site where most visitors read one page. The look is the same. Applies from the next publication{renderVersion < 37 ? '; this Site already has its styles in each page before render version 37, so this changes nothing yet' : ''}.</p>
+      </div>
+      <div class="field">
         <label for="setting-scripts_head">&lt;head&gt; scripts (analytics, etc.)</label>
         <textarea id="setting-scripts_head" name="scripts_head" rows="3">{settings.scripts_head ?? ''}</textarea>
       </div>

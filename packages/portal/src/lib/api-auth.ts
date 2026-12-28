@@ -27,6 +27,7 @@ import { getStore } from './datastore';
 import { json, resolveRequestedVersion, siteOwnerConflictBody, unknownVersionResponse, type SiteOwnerConflict } from './access';
 import { apiKeyCreatedOutsideOwner, recordKeyUse, verifyApiToken, type VerifiedKey } from './api-keys';
 import { CHAT_TURN_PREFIX, verifyChatTurnToken } from './chat/turn-token';
+import { verifyMobileAccessToken } from './mobile-app';
 import { accountAllowsDelegatedAccess } from './identity/account-standing';
 import { rateLimit } from './rate-limit';
 import { recordAudit, previewBody, shouldAudit } from './api-audit';
@@ -96,6 +97,34 @@ export interface ApiContext {
   grantedCapabilities?: SiteCapability[];
   /** As SiteContext.content_types: the caller changes only these content types (lib/content-limit.ts). */
   contentTypes?: string[];
+  /**
+   * Root routes, personal connection only: false when the person is a member
+   * of the Organization without being its owner or administrator. Only the
+   * Site creation routes admit such a caller (SITE_CREATION_ROUTES).
+   */
+  organizationAdmin?: boolean;
+  /** Root routes: a read-only personal token. Site routes fold it into `permission`. */
+  tokenReadOnly?: boolean;
+  /**
+   * The caller is a device signed in with the Typeroll app (lib/mobile-app.ts):
+   * the person's own access, as in the portal. `keyPrefix` names the device's
+   * connection. Account routes (lib/mobile-account.ts) admit only such a caller.
+   */
+  mobileApp?: boolean;
+  /** When the presented access token ends (ms epoch); set for a device of the Typeroll app. */
+  credentialExpiresAtMs?: number;
+  /**
+   * Set for a device of the Typeroll app: asks again whether the presented
+   * token is still accepted (device signed in, account in good standing), for
+   * a response that stays open (lib/mobile-app.ts endStreamAt).
+   */
+  credentialStillValid?: () => Promise<boolean>;
+  /**
+   * Root routes, organization and site keys: the site capabilities recorded
+   * on the key at creation. Site routes carry them as `grantedCapabilities`;
+   * a root route has no site to apply them to and only reports them.
+   */
+  keyCapabilities?: SiteCapability[];
 }
 
 /**
@@ -171,6 +200,30 @@ function getBearer(request: Request): string | null {
   const h = request.headers.get('authorization') ?? '';
   if (!h.toLowerCase().startsWith('bearer ')) return null;
   return h.slice(7).trim() || null;
+}
+
+type VerifiedBearer = VerifiedKey & { tokenExpiresAtMs?: number };
+
+/**
+ * The credential behind a bearer token of the REST API: an API key or
+ * personal token, or an access token of the Typeroll app (`trm1_`, audience
+ * and scope `mobile`, lib/mobile-app.ts). No other `trm1_` token is one: an
+ * MCP or build-agent token has another audience. A device's own key is
+ * accepted only inside the app's token, never presented as is.
+ */
+async function verifyBearer(token: string, request: Request): Promise<VerifiedBearer | null> {
+  if (token.startsWith('trm1_')) return verifyMobileAccessToken(token, request);
+  const verified = await verifyApiToken(token);
+  return verified?.mobileApp ? null : verified;
+}
+
+/** The fields a device of the Typeroll app adds to the request's context. */
+function mobileContext(verified: VerifiedBearer, token: string, request: Request): Pick<ApiContext, 'mobileApp' | 'credentialExpiresAtMs' | 'credentialStillValid'> {
+  if (!verified.mobileApp) return {};
+  return {
+    mobileApp: true, ...(verified.tokenExpiresAtMs ? { credentialExpiresAtMs: verified.tokenExpiresAtMs } : {}),
+    credentialStillValid: async () => await verifyBearer(token, request) !== null,
+  };
 }
 
 /**
@@ -458,6 +511,20 @@ export function organizationMismatch(request: Request, resolvedOrgId: string): R
   );
 }
 
+/**
+ * Root routes a personal connection of any member of the Organization may
+ * call, as any member may open the portal's New site page: the route then
+ * asks authorizeSiteCreation (lib/access-provider/site-creation.ts), which
+ * decides exactly as the portal does. Every other root route needs an owner
+ * or administrator.
+ */
+const SITE_CREATION_ROUTES: Record<string, string> = {
+  '/api/v1/sites': 'POST',
+  '/api/v1/sites/create-and-migrate': 'POST',
+  '/api/v1/sites/create-and-plan': 'POST',
+  '/api/v1/organization/access-groups': 'GET',
+};
+
 async function resolveAnyApiKey(request: Request): Promise<GuardResult<ApiContext>> {
   const token = getBearer(request);
   if (!token) {
@@ -472,7 +539,7 @@ async function resolveAnyApiKey(request: Request): Promise<GuardResult<ApiContex
   if (token.startsWith('tri_')) {
     return { ok: false, response: json({ error: 'Extension credentials require a site-bound API route' }, 403) };
   }
-  const verified = await verifyApiToken(token);
+  const verified = await verifyBearer(token, request);
   if (!verified) {
     return { ok: false, response: json({ error: 'Invalid or revoked token' }, 401) };
   }
@@ -490,7 +557,9 @@ async function resolveAnyApiKey(request: Request): Promise<GuardResult<ApiContex
     // invariant; personal discovery is the only exception and never mutates.
     // Anyone may leave an organization (lib/members.ts refuses the last owner).
     const leaving = request.method === 'DELETE' && pathname === `/api/v1/organization/members/${encodeURIComponent(verified.personalUserId)}`;
-    if (!discovery && (!membership || (!accessRead && !leaving && !['owner', 'admin'].includes(membership.role)))) {
+    const organizationAdmin = !!membership && ['owner', 'admin'].includes(membership.role);
+    const siteCreation = SITE_CREATION_ROUTES[pathname] === request.method;
+    if (!discovery && (!membership || (!accessRead && !leaving && !siteCreation && !organizationAdmin))) {
       return { ok: false, response: json({ error: 'Select an organization where you are an owner or administrator using Typeroll-Organization.' }, 403) };
     }
     const isWrite = request.method !== 'GET' && request.method !== 'HEAD';
@@ -500,7 +569,10 @@ async function resolveAnyApiKey(request: Request): Promise<GuardResult<ApiContex
     return { ok: true, value: {
       personalUserId: verified.personalUserId, personalAllowedOrgIds: verified.allowedOrgIds, orgId, tokenOrgId: orgId, tokenSiteId: null,
       siteId: '', site: { id: '' } as Site & { id: string }, versionId: MAIN_VERSION_ID,
-      keyPrefix: verified.prefix, permission: discovery || accessRead ? 'read' : 'admin', request, path: pathname,
+      keyPrefix: verified.prefix, permission: discovery || accessRead ? 'read' : organizationAdmin || leaving ? 'admin' : isWrite ? 'write' : 'read', request, path: pathname,
+      ...(discovery ? {} : { organizationAdmin }),
+      ...(verified.readOnly ? { tokenReadOnly: true } : {}),
+      ...mobileContext(verified, token, request),
     } };
   }
   // Checked against the token's own organization here: with no site in the
@@ -555,6 +627,7 @@ async function resolveAnyApiKey(request: Request): Promise<GuardResult<ApiContex
       versionId: MAIN_VERSION_ID,
       keyPrefix: verified.prefix,
       permission: 'admin',
+      ...(verified.capabilities ? { keyCapabilities: verified.capabilities } : {}),
       request,
       path: new URL(request.url).pathname,
     },
@@ -589,6 +662,21 @@ export interface RequireApiKeyOptions {
    * must refuse anything but the caller's own record.
    */
   siteMemberSelfService?: boolean;
+  /**
+   * A POST a caller with read permission may make, because the route decides
+   * by what is opened: launching an app page, which asks for its own
+   * `minimum_permission` as opening it in the portal does. It stays a write
+   * for the archive and transfer freeze and for the rate limit. A read-only
+   * token calls it as a reader.
+   */
+  readerAllowed?: boolean;
+  /**
+   * A POST that stores nothing: it needs write permission and respects the
+   * archive and transfer freeze like any write, but is counted in the read
+   * rate-limit bucket (minting a preview link signs a token and costs what
+   * one preview view costs).
+   */
+  readRateLimit?: boolean;
 }
 
 /**
@@ -612,6 +700,52 @@ async function chatTurnKey(token: string, urlSiteId: string, declaredOrg: string
   if (!await accountAllowsDelegatedAccess(grant.userId, grant.issuedAt)) return null;
   identifyRequest({ key: 'chat', user_id: grant.userId });
   return { orgId: '', siteId: null, prefix: `chat-${grant.userId}`, personalUserId: grant.userId };
+}
+
+/** What apiAccessRefusal reads: the caller's access to one site and what the route asks for. */
+export interface ApiAccessQuestion {
+  /** A request that changes something (not GET, HEAD or a side-effect-free POST). */
+  isWrite: boolean;
+  /** The permission after a read-only token and a content limit were applied. */
+  permission: SharePermission;
+  /** A read-only personal token. */
+  readOnly: boolean;
+  /** Set for a site member: their grant. */
+  siteMember: SiteMemberGrant | null;
+  /** A person limited to these content types (lib/content-limit.ts). */
+  contentTypes?: readonly string[];
+  /** The site capabilities an external access provider granted the person. */
+  providerCapabilities?: readonly SiteCapability[];
+  /** RequireApiKeyOptions.capability and .siteMemberSelfService of the route. */
+  capability?: SiteCapability;
+  siteMemberSelfService?: boolean;
+}
+
+/**
+ * The 403 body when the caller's role does not allow the request, or null.
+ * The one decision of the site guard (resolveApiKey) about roles; the Site
+ * list (lib/site-actions.ts) asks it too, so `can` there cannot disagree with
+ * what the routes answer.
+ */
+export function apiAccessRefusal(q: ApiAccessQuestion): Record<string, unknown> | null {
+  const memberCapabilities = q.siteMember?.capabilities ?? [];
+  const limitedMayPublish = !!q.contentTypes && !q.readOnly && q.capability === 'publish'
+    && !!q.providerCapabilities?.includes('publish');
+  const siteMemberMayWrite = !!q.siteMember && !q.readOnly && (
+    !!q.siteMemberSelfService
+    || (q.capability !== undefined && memberCapabilities.includes(q.capability)));
+  // A site member without the capability the route names is told which one
+  // is missing, whatever their role, as the portal does.
+  if (q.siteMember && q.capability !== undefined && !q.readOnly && !memberCapabilities.includes(q.capability)) {
+    return capabilityRefusal(q.capability);
+  }
+  if (q.isWrite && q.permission === 'read' && q.contentTypes && !q.readOnly && !siteMemberMayWrite && !limitedMayPublish) {
+    return contentLimitRefusal(q.contentTypes);
+  }
+  if (q.isWrite && q.permission === 'read' && !siteMemberMayWrite && !limitedMayPublish) {
+    return { error: 'This token has read-only access to this site' };
+  }
+  return null;
 }
 
 async function resolveApiKey(
@@ -640,7 +774,7 @@ async function resolveApiKey(
   // person's, on the one site their conversation belongs to.
   const verified = token.startsWith(CHAT_TURN_PREFIX)
     ? await chatTurnKey(token, urlSiteId, declaredOrg)
-    : await verifyApiToken(token);
+    : await verifyBearer(token, request);
   if (!verified) {
     return { ok: false, response: json({ error: 'Invalid or revoked token' }, 401) };
   }
@@ -713,23 +847,13 @@ async function resolveApiKey(
     pathname: url.pathname, method: request.method, orgId: ownerOrgId, siteId: urlSiteId, versionId,
     limit: contentTypes, uploaders: [verified.personalUserId!, `api-key:${verified.prefix}`],
   })) permission = 'write';
-  const limitedMayPublish = !!contentTypes && !verified.readOnly && options.capability === 'publish'
-    && !!(resolved as { capabilities?: SiteCapability[] }).capabilities?.includes('publish');
-  const siteMemberMayWrite = personalGrant?.access === 'site_member' && !verified.readOnly && (
-    options.siteMemberSelfService
-    || (options.capability !== undefined && (personalGrant.siteMember?.capabilities ?? []).includes(options.capability)));
-  // A site member without the capability the route names is told which one
-  // is missing, whatever their role, as the portal does.
-  if (personalGrant?.access === 'site_member' && options.capability !== undefined && !verified.readOnly
-    && !(personalGrant.siteMember?.capabilities ?? []).includes(options.capability)) {
-    return { ok: false, response: json(capabilityRefusal(options.capability), 403) };
-  }
-  if (isWrite && permission === 'read' && contentTypes && !verified.readOnly && !siteMemberMayWrite && !limitedMayPublish) {
-    return { ok: false, response: json(contentLimitRefusal(contentTypes), 403) };
-  }
-  if (isWrite && permission === 'read' && !siteMemberMayWrite && !limitedMayPublish) {
-    return { ok: false, response: json({ error: 'This token has read-only access to this site' }, 403) };
-  }
+  const refusal = apiAccessRefusal({
+    isWrite: isWrite && !options.readerAllowed, permission, readOnly: !!verified.readOnly,
+    siteMember: personalGrant?.access === 'site_member' ? personalGrant.siteMember ?? { role: 'viewer', capabilities: [] } : null,
+    contentTypes, providerCapabilities: (resolved as { capabilities?: SiteCapability[] }).capabilities,
+    capability: options.capability, siteMemberSelfService: options.siteMemberSelfService,
+  });
+  if (refusal) return { ok: false, response: json(refusal, 403) };
   // Same rule as the session API: archived means frozen, not hidden. Without
   // this an API key or an MCP agent would keep writing to a site the portal
   // no longer shows anyone.
@@ -742,8 +866,9 @@ async function resolveApiKey(
   }
   // Rate limit per key. Reads and writes share separate buckets so a
   // chatty read agent doesn't starve a deploy-trigger write.
-  const bucketKey = `${isWrite ? 'w' : 'r'}:${verified.prefix}`;
-  const limit = isWrite ? WRITE_LIMIT : READ_LIMIT;
+  const countedAsWrite = isWrite && !options.readRateLimit;
+  const bucketKey = `${countedAsWrite ? 'w' : 'r'}:${verified.prefix}`;
+  const limit = countedAsWrite ? WRITE_LIMIT : READ_LIMIT;
   const rl = await rateLimit(bucketKey, limit, WINDOW_MS);
   if (!rl.allowed) {
     const retryAfter = Math.ceil((rl.resetAt - Date.now()) / 1000);
@@ -811,6 +936,7 @@ async function resolveApiKey(
         grantedCapabilities: grantedCapabilities.filter(capability => !verified.readOnly || capability === 'forms'),
       } : {}),
       ...(contentTypes ? { contentTypes } : {}),
+      ...mobileContext(verified, token, request),
       request,
       path: new URL(request.url).pathname,
     },

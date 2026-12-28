@@ -57,6 +57,15 @@ range in use, and a self-hosted family gets a metric-matched fallback face so
 text keeps its place while the font loads. Before render version 15 every
 family loads 400–700.
 
+Google serves a variable family as files that hold its whole weight axis,
+whatever range is asked for. When Typeroll copies a self-hosted variable
+family, it reduces the basic Latin files, upright and italic, to the weight
+range the site loads; text looks the same and the files are smaller (Inter
+with weights 400–700: about 39 KB instead of 48 KB). Files for other
+character sets, and files that would not get at least 5% smaller, are
+published as Google serves them. This applies at every render version from
+the Site's next publication.
+
 From render version 17 the weights and italics written in CSS count too:
 `font-weight`, `font-style` and the `font` shorthand in the site's and the
 pages' custom CSS, a block's own custom CSS, the template and styles of the

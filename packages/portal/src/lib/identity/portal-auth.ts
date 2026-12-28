@@ -44,6 +44,7 @@ import { firebaseScryptParamsFromEnv, isFirebaseScryptHash, verifyFirebaseScrypt
 import { consumeRateLimit, storeAdapter, storeRateLimitStorage, withRequestReads } from './store-adapter';
 import { reservePasswordAttempt, returnPasswordAttempt } from './password-attempts';
 import { isProductionRuntime } from '../local-e2e';
+import { MOBILE_CLIENT_ID } from '../mobile-app';
 
 import { PORTAL_AUTH_BASE_PATH, PORTAL_AUTH_PREFIX, PORTAL_COOKIE_PREFIX } from './constants';
 
@@ -88,6 +89,11 @@ export interface OidcSignInConfig {
    * `prompt=create` (OpenID Connect Prompt Create). Off by default; set only for a provider that supports it.
    */
   signUp?: boolean;
+  /**
+   * OIDC_SIGNIN_APP_PARAM (`name=value`): one authorization parameter Core adds when the sign-in returns to
+   * the Typeroll app's approval page, so the provider can tell such a session from a browser's. Unset: none.
+   */
+  appParam?: { name: string; value: string };
 }
 
 /** Which password routes the deployment offers. Both on by default. */
@@ -140,10 +146,33 @@ export function oidcSignInConfig(env: Record<string, string | undefined> = proce
   const resource = env.OIDC_SIGNIN_RESOURCE?.trim() || undefined;
   if (resource !== undefined && (!isSecureUrl(resource) || new URL(resource).hash)) throw new Error('OIDC_SIGNIN_RESOURCE must be an https URL without a fragment');
   const signUp = switchedOn('OIDC_SIGNIN_SIGNUP', env.OIDC_SIGNIN_SIGNUP, false);
+  const appParam = appAuthorizationParam(env.OIDC_SIGNIN_APP_PARAM);
   return {
     providerId, name: env.OIDC_SIGNIN_NAME?.trim() || 'SSO', issuer, discoveryUrl, clientId, clientSecret,
     ...(extraScopes.length ? { extraScopes } : {}), ...(resource ? { resource } : {}), ...(signUp ? { signUp } : {}),
+    ...(appParam ? { appParam } : {}),
   };
+}
+
+/** Parameters of the authorization request that Core or the sign-in library sets itself. */
+const RESERVED_AUTHORIZATION_PARAMS = new Set([
+  'client_id', 'client_secret', 'redirect_uri', 'response_type', 'response_mode', 'scope', 'state', 'nonce', 'code_challenge',
+  'code_challenge_method', 'resource', 'prompt', 'max_age', 'login_hint', 'id_token_hint', 'acr_values', 'claims', 'request',
+  'request_uri', 'display', 'ui_locales', 'audience', 'access_type',
+  // The same name and value mark an ended app session as a claim of a logout token (oidc-logout.ts), so the
+  // name is never a claim every token has.
+  'iss', 'aud', 'sub', 'sid', 'exp', 'iat', 'nbf', 'jti', 'events', 'typ', 'azp', 'auth_time', 'acr', 'amr', 'at_hash', 'c_hash',
+]);
+const APP_PARAM = /^([a-z][a-z0-9_]{0,39})=([A-Za-z0-9._-]{1,64})$/;
+
+function appAuthorizationParam(setting: string | undefined): { name: string; value: string } | null {
+  const text = setting?.trim();
+  if (!text) return null;
+  const match = APP_PARAM.exec(text);
+  if (!match || RESERVED_AUTHORIZATION_PARAMS.has(match[1]!)) {
+    throw new Error('OIDC_SIGNIN_APP_PARAM must be name=value: a lower-case name of letters, digits and underscores that is not a standard authorization parameter or token claim, and a value of letters, digits, dots, hyphens and underscores');
+  }
+  return { name: match[1]!, value: match[2]! };
 }
 
 /**
@@ -437,7 +466,12 @@ export function portalAuthOptions(config: PortalAuthConfig) {
         if ((ctx.path === '/sign-in/social' || ctx.path === '/link-social') && (ctx.body as { idToken?: unknown } | undefined)?.idToken !== undefined) {
           throw new APIError('BAD_REQUEST', { code: 'ID_TOKEN_SIGN_IN_NOT_SUPPORTED', message: 'Sign in through the provider.' });
         }
-        if (ctx.path === '/sign-in/social' || ctx.path === '/link-social') refuseAuthorizationParams(config.oidc, ctx.path, ctx.body);
+        if (ctx.path === '/sign-in/social' || ctx.path === '/link-social') {
+          refuseAuthorizationParams(config.oidc, ctx.path, ctx.body);
+          const body = ctx.path === '/sign-in/social' ? withAppAuthorizationParam(config.oidc, origin, ctx.body) : null;
+          if (body) return { context: { body } };
+          return;
+        }
         if (ctx.path === '/unlink-account' && !passwordSignIn) {
           await refuseUnlinkingLastProvider(ctx);
           return;
@@ -523,6 +557,27 @@ function refuseAuthorizationParams(oidc: OidcSignInConfig | undefined, path: str
   if (!oidc || provider !== oidc.providerId || additionalParams === undefined) return;
   if (path === '/sign-in/social' && oidc.signUp && isOnlyPrompt(additionalParams, PROVIDER_SIGN_UP_PARAMS.prompt)) return;
   throw new APIError('BAD_REQUEST', { code: 'AUTHORIZATION_PARAMS_NOT_ALLOWED', message: 'Sign in through the provider.' });
+}
+
+/**
+ * The sign-in request with OIDC_SIGNIN_APP_PARAM added, or null when it does not apply. Core decides alone:
+ * the name and value come from configuration, and it applies only to a sign-in at the OpenID Connect provider
+ * that returns to the Typeroll app's approval page. Runs after refuseAuthorizationParams, so nothing a browser
+ * sent can already carry or replace the parameter.
+ */
+function withAppAuthorizationParam(oidc: OidcSignInConfig | undefined, origin: string, body: unknown): Record<string, unknown> | null {
+  const request = (body ?? {}) as { provider?: unknown; callbackURL?: unknown; additionalParams?: Record<string, string> };
+  if (!oidc?.appParam || request.provider !== oidc.providerId || !returnsToAppApproval(origin, request.callbackURL)) return null;
+  return { ...request, additionalParams: { ...request.additionalParams, [oidc.appParam.name]: oidc.appParam.value } };
+}
+
+function returnsToAppApproval(origin: string, callbackURL: unknown): boolean {
+  if (typeof callbackURL !== 'string') return false;
+  try {
+    const url = new URL(callbackURL, origin);
+    const clients = url.searchParams.getAll('client_id');
+    return url.origin === origin && url.pathname === '/mcp/consent' && clients.length === 1 && clients[0] === MOBILE_CLIENT_ID;
+  } catch { return false; }
 }
 
 /** The extra authorization parameters Core sends: account creation at the provider. */

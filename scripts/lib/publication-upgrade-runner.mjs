@@ -39,7 +39,8 @@ globalThis.fetch = async (address, options = {}) => {
 
 // The library's media recipe: v2 (no `media_recipe`, as frozen legacy
 // publications) or v3, which adds prepared-image metadata and the site logo's
-// logo variants (recipe l1) where the release knows them.
+// logo variants (recipe l1) and the mid variants (recipe m1) where the release
+// knows them.
 const version = fixture.media_recipe ?? 'v2';
 const manifest = { delivery: 'static', ...(fixture.media_recipe ? { media_recipe: fixture.media_recipe } : {}), account_id: account, original_bucket: 'private', public_bucket: 'public', site_prefix: prefix,
   website_host: 'www.example.com', media_host: 'www.example.com', entries: fixture.entries };
@@ -60,6 +61,9 @@ for (const entry of fixture.entries) {
   // The site logo's logo variants and their receipt, under the logo's own key, where the release prepares them.
   const logo = typeof recipe.logoVariantTarget === 'function' ? recipe.logoVariantTarget(manifest, entry) : null;
   if (logo) for (const key of [logo.receipt_key, ...logo.variants.map(variant => variant.key)]) objects[key] = grant(key);
+  // An image's mid variants and their receipt, likewise under its own key.
+  const mid = typeof recipe.midVariantTarget === 'function' ? recipe.midVariantTarget(manifest, entry) : null;
+  if (mid) for (const key of [mid.receipt_key, ...mid.variants.map(variant => variant.key)]) objects[key] = grant(key);
   const completion = mediaReceiptKey(manifest, entry); objects[completion] = grant(completion);
 }
 const grants = Buffer.from(JSON.stringify({ publication_id: publication.publication_id, expires_at: Date.now() + 3600_000, account_id: account, original_bucket: 'private', public_bucket: 'public', originals, objects, prepared }));
@@ -76,4 +80,4 @@ if (typeof media.prepareMediaBatch === 'function') {
 } else files = await media.prepareMedia(publication, workDir);
 const output = {};
 for (const file of files) if (file.source) output[file.path] = sha(await fs.readFile(file.source));
-console.log(JSON.stringify({ recipe_version: MEDIA_RECIPE_VERSION, logo_recipe: recipe.LOGO_RECIPE_VERSION ?? null, writes: writes.filter(key => !key.startsWith('grants/')), files: output }));
+console.log(JSON.stringify({ recipe_version: MEDIA_RECIPE_VERSION, logo_recipe: recipe.LOGO_RECIPE_VERSION ?? null, mid_recipe: recipe.MID_RECIPE_VERSION ?? null, writes: writes.filter(key => !key.startsWith('grants/')), files: output }));

@@ -23,6 +23,7 @@
 // a change (`fresh`, e.g. moving a Site to another access group) ask the
 // provider again whatever is kept, and keep the new answer.
 
+import { ACCOUNT_DELETED_AT_PROVIDER, providerNoLongerKnows } from './unlinked';
 import { fallBack, logSkipped } from '../runtime/error-log';
 import { joinOwn, RequestOwned } from '../runtime/request-owned';
 import { randomUUID } from 'node:crypto';
@@ -68,10 +69,10 @@ type SiteDoc = Site & { id: string };
 
 /**
  * Why a kept answer was dropped. `session_ended`: the person signed out, or a session of theirs ended otherwise, which
- * does not change their access. `forget` (Core forgets the person) and `organization_created` (a sign-in created an
- * Organization of theirs) may change it. A marker without a reason (an older Core) counts as one that may.
+ * does not change their access. `forget` (Core forgets the person), `organization_created` (a sign-in created an
+ * Organization of theirs) and `access_changed` (the provider reported a change, ./access-events.ts) may change it. A marker without a reason (an older Core) counts as one that may.
  */
-export type AccessDropReason = 'session_ended' | 'forget' | 'organization_created';
+export type AccessDropReason = 'session_ended' | 'forget' | 'organization_created' | 'access_changed';
 
 /**
  * The kept answer every isolate reads, or the marker of a dropped one. Expiry is checked here; `delete_at` only cleans
@@ -114,7 +115,8 @@ let descriptionEpoch = 0;
 
 /** Tests: a new collection after each reset, so answers kept by an earlier test are not seen. */
 let testCollection = '';
-const sharedPath = (userId: string) => `${PORTAL_AUTH_PREFIX}_access_answers${testCollection}/${userId}`;
+const sharedCollection = () => `${PORTAL_AUTH_PREFIX}_access_answers${testCollection}`;
+const sharedPath = (userId: string) => `${sharedCollection()}/${userId}`;
 
 /** Tests: this isolate starts over, as a new isolate would; answers kept for every isolate stay. */
 export function _newIsolateForTests(): void {
@@ -165,6 +167,22 @@ export async function forgetCachedAccess(userId: string, reason: AccessDropReaso
     }),
     forgetNavigation(userId),
   ]);
+}
+
+/**
+ * The provider reported that access in an Organization changed for everyone (./access-events.ts): drop the kept
+ * answer of every person whose answer names it, and what this isolate keeps about its people. With `orgId` null
+ * (the provider's Organization could not be matched to one here) every kept answer is dropped: asking again is
+ * always right. Returns how many answers were dropped. A copy another isolate already holds may answer there
+ * until it expires (ACCESS_CACHE_MS), as after any drop.
+ */
+export async function forgetOrganizationAccess(orgId: string | null): Promise<number> {
+  for (const key of [...peopleCache.keys()]) if (orgId === null || key.startsWith(`[${JSON.stringify(orgId)},`)) peopleCache.delete(key);
+  const names = (value: unknown) => orgId === null || (isKnown(value) && value.organizations.some(organization => organization.id === orgId));
+  const people = new Set<string>([...cache].filter(([, kept]) => names(kept.value)).map(([userId]) => userId));
+  for (const doc of await getStore().listDocs<SharedAccess>(sharedCollection())) if (doc.value !== undefined && names(doc.value)) people.add(doc.id);
+  for (const userId of people) await forgetCachedAccess(userId, 'access_changed');
+  return people.size;
 }
 
 /**
@@ -645,7 +663,11 @@ async function load(service: AccessProviderMethods, userId: string): Promise<Kno
   if (result?.ok !== true) {
     const code = result?.ok === false ? result.error?.code : 'invalid_response';
     console.error(JSON.stringify({ event: 'access_provider_refused', code: typeof code === 'string' ? code.slice(0, 80) : 'unknown' }));
-    if (code === 'sign_in_required') throw AccessProviderFailure.signInRequired();
+    // The provider no longer knows the person: their devices end, or their account when it says the account is gone (./unlinked.ts).
+    if (code === 'sign_in_required' || code === ACCOUNT_DELETED_AT_PROVIDER) {
+      await providerNoLongerKnows(userId, code === ACCOUNT_DELETED_AT_PROVIDER ? ACCOUNT_DELETED_AT_PROVIDER : 'sign_in_required');
+      throw AccessProviderFailure.signInRequired();
+    }
     throw AccessProviderFailure.unavailable();
   }
   return { organizations: await knownOrganizations(result.value) };

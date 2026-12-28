@@ -20,6 +20,7 @@ import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireAnyApiKey } from '../../../../lib/api-auth';
 import { createInvite, InviteRequestError, listInvites, parseInviteOptions } from '../../../../lib/invite';
 import { isFormsSigningConfigured } from '../../../../lib/forms-signing';
+import { ORGANIZATION_WITHOUT_MEMBERS, apiKeyMayInvite } from '../../../../lib/members';
 
 const ORG_KEY_REQUIRED_FOR_INVITES = 'An organization API key is required to manage organization invites. This key is bound to a single site.';
 
@@ -40,6 +41,10 @@ export const POST: APIRoute = async ({ request }) => {
   if (ctx.tokenSiteId !== null) return apiError(ORG_KEY_REQUIRED_FOR_INVITES, 403, ctx);
   if (!isFormsSigningConfigured()) {
     return apiError('Invites are unavailable: FORMS_HMAC_SECRET is not configured on this server.', 503, ctx);
+  }
+  // A person's own connection is a member; only a key can outlive every member (lib/members.ts).
+  if (!ctx.personalUserId && !await apiKeyMayInvite(ctx.tokenOrgId)) {
+    return apiError('This Organization has no member, so an API key cannot invite anyone to it. The installation\'s operator adds an owner first.', 409, ctx, { code: ORGANIZATION_WITHOUT_MEMBERS });
   }
   // The body is optional; an empty or absent body uses the defaults.
   const text = await request.text();

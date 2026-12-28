@@ -1,7 +1,7 @@
 import { applyMediaReplacements } from '../media/replacement';
 import { deletedFileReferences, forwardedPrivateReferences, forwardTargetIds, removalPointers } from '../media/forwarding';
 import { findReferences, replaceReferences } from '../../../../../scripts/fixtures/static-publication/references.mjs';
-import { MEDIA_RECIPE_VERSION, mediaRecipe, legacyPreparedSource, registeredVariantAliases, generatedVariantSourcesFor, validPreparedImageReceipt, shareBackground } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
+import { MEDIA_RECIPE_VERSION, mediaRecipe, legacyPreparedSource, registeredVariantAliases, generatedVariantSourcesFor, validPreparedImageReceipt, shareBackground, CURRENT_RASTER_TYPES } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
 import { withoutRemovedPageRedirects } from './removed-page-redirects';
 import { focalPointOf, paths, type Media, type Redirect } from '@typeroll/shared';
 import { createHash } from 'node:crypto';
@@ -294,7 +294,7 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
         // source_aliases includes responsive/share copies for reference lookup.
         // Their bytes differ from the original, even when the extension matches.
         // Keep them in the lookup, never in the list promoted as original bytes.
-        const derivative = /\.(?:v\d+\.(?:w\d+|original)|share-s\d+\.(?:photo|card)|logo-l\d+\.w\d+)\.([a-f0-9]{16})(?:\.[a-f0-9]{6})?\.(?:webp|avif|jpg|png)$/.exec(legacy?.[1] ?? '');
+        const derivative = /\.(?:v\d+\.(?:w\d+|original)|share-s\d+\.(?:photo|card)|logo-l\d+\.w\d+|mid-m\d+\.w\d+)\.([a-f0-9]{16})(?:\.[a-f0-9]{6})?\.(?:webp|avif|jpg|png)$/.exec(legacy?.[1] ?? '');
         if (derivative?.[1] === item.sha256!.slice(0, 16)) continue;
         if (legacy?.[1].startsWith(`${item.sha256!.slice(0, 16)}-`) && mediaNameMatchesType(legacy[1], item.mime_type)) {
           oldPaths.add(`/${legacy[1]}`); legacyUrls.push(parsed.href);
@@ -328,7 +328,10 @@ export async function publicationMediaManifest<T extends Record<string, any>>(or
       // The build's media stage sees no pages, so it learns here which files a page may share.
       ...(references(item).some(url => shareSources.has(url)) ? { share_source: true } : {}),
       // A site logo gets small logo variants (render version 37); the build learns here which file it is.
-      ...(references(item).some(url => logoSources.has(url)) ? { logo_source: true } : {}) };
+      ...(references(item).some(url => logoSources.has(url)) ? { logo_source: true } : {}),
+      // An image the recipe prepares may get a 768 px mid variant; the build decides once it has read the width.
+      // One always shown as its original file lists no variants, so it gets none.
+      ...(CURRENT_RASTER_TYPES.includes(safe.mime_type) && item.use_original !== true ? { mid_source: true } : {}) };
     byPath.set(publicPath, entry);
     return entry;
   }).filter((entry): entry is Record<string, any> => entry !== null);

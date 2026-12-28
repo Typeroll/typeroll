@@ -92,7 +92,10 @@ A site id is unique within an organization, not across organizations, so the
 header decides which site you reach. For a site you were invited to as a site
 member, name the organization that owns it: its `organization_id`. Organization routes, such as
 `/api/v1/publishing/builds`, need the owner or administrator role in the
-organization you name.
+organization you name. Creating a Site (`POST /api/v1/sites` and the two
+`create-and-…` routes) and `GET /api/v1/organization/access-groups` are the
+exception: they answer anyone who may create a Site on the portal's **New
+site** page.
 
 An organization or site API key belongs to one organization. You can send the
 same header with it as a safety check: if the key belongs to another

@@ -165,7 +165,7 @@ export default function DeployHistory({ siteId }: Props) {
     <ul className="dh">
       {jobs.map((j) => {
         const target = customerJobTarget(j);
-        const by = customerTriggeredBy(j.triggered_by);
+        const by = customerTriggeredBy(j.triggered_by, j.triggered_by_name);
         const phase = j.status === 'running' ? customerPhase(j) : null;
         // The compression note below says the same, with a link.
         const warnings = customerDeployWarnings(j.transport_compression?.state === 'permission_required' ? j.warnings?.filter(warning => !isCompressionPermissionWarning(warning)) : j.warnings);

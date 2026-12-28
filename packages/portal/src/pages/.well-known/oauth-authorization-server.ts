@@ -21,12 +21,16 @@ export const GET: APIRoute = async ({ request }) => {
       authorization_endpoint: `${base}/api/mcp/oauth/authorize`,
       token_endpoint: `${base}/api/mcp/oauth/token`,
       registration_endpoint: `${base}/api/mcp/oauth/register`,
+      // RFC 7009: revoking a token ends its connection (a device of the Typeroll app signs out this way).
+      revocation_endpoint: `${base}/api/mcp/oauth/revoke`,
+      revocation_endpoint_auth_methods_supported: ['none'],
       response_types_supported: ['code'],
       grant_types_supported: ['authorization_code', 'refresh_token'],
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
       // build_agent: the Typeroll Build Agent app; its tokens are accepted only by POST /api/build-agents.
-      scopes_supported: ['mcp', 'build_agent'],
+      // mobile: the Typeroll app, a built-in client (lib/mobile-app.ts); its tokens are accepted only by /api/v1.
+      scopes_supported: ['mcp', 'build_agent', 'mobile'],
       // Public clients use PKCE. DCR validates and signs exact callbacks.
     }),
     {

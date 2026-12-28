@@ -3,6 +3,7 @@ import { fontDelivery, resolveRenderVersion, webFontFamilies, type FontPlan, typ
 import { captureGoogleFonts, MAX_FONT_FILES, MAX_TOTAL_BYTES, type FrozenThemeFonts } from '../extensions/theme-fonts';
 import { completeFontPlan, fontFileName, libraryFontFaceCss, plannedLibraryFiles, publicationFontUsage, siteFontPlan } from '../fonts/font-delivery';
 import { listSiteFonts, readSiteFontBytes } from '../fonts/font-library';
+import { shrinkVariableFonts } from '../fonts/font-shrink';
 import { createSafeFetch } from '../net/safe-fetch';
 import { ConnectionError } from './connections';
 
@@ -35,11 +36,13 @@ export interface FrozenSiteFonts {
  * without network access, without Google and without the Fonts library.
  *
  * The plan comes from the frozen content (the weights and italics in use,
- * from render version 15). Google files are copied when the site self-hosts;
- * uploaded files are always served from the site. A transient failure is
- * retried. When Google stays unreachable the previous publication's
- * identical fonts are reused; otherwise, and when an uploaded file cannot be
- * read, the publication stops before anything changes.
+ * from render version 15). Google files are copied when the site self-hosts,
+ * with a variable family's basic Latin files reduced to the weights the
+ * stylesheet declares (fonts/font-shrink.ts); uploaded files are always
+ * served from the site. A transient failure is retried. When Google stays
+ * unreachable the previous publication's identical fonts are reused;
+ * otherwise, and when an uploaded file cannot be read, the publication stops
+ * before anything changes.
  *
  * `theme_fonts.css_url` identifies the copied set for that reuse: the Google
  * stylesheet URL, plus `#library=` and the uploaded files' hashes.
@@ -75,7 +78,7 @@ export async function freezeSiteFonts(publication: Parameters<typeof publication
   if (googleCssUrl) {
     const fetchImpl = options.fetchImpl ?? createSafeFetch({ label: 'Asset URL', maxRedirects: 0, timeoutMs: 15_000, maxBytes: 2 * 1024 * 1024 });
     try {
-      const google = await withRetries(() => captureGoogleFonts(googleCssUrl, fetchImpl), delay);
+      const google = shrinkVariableFonts(await withRetries(() => captureGoogleFonts(googleCssUrl, fetchImpl), delay));
       themeFonts = combine(cssUrl, google, rules, copied);
     } catch (error) {
       const lastError = message(error, 'Theme fonts could not be copied');

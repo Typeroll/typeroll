@@ -16,6 +16,7 @@ import type { ResolvedSiteMembership } from '../lib/site-member-access';
 import { paths, MAIN_VERSION_ID, isDemoSite } from '@typeroll/shared';
 import type { ExtensionInstallation, ExtensionAdminPage, Site, SiteVersion } from '@typeroll/shared';
 import { resolveExtensionVersion } from '../lib/extensions/resolution';
+import { openableAdminPages } from '../lib/extensions/admin-pages';
 import OrganizationSwitcher from '../components/OrganizationSwitcher.tsx';
 import { listOrganizations } from '../lib/organization-session';
 import SiteSwitcher from '../components/SiteSwitcher.tsx';
@@ -148,15 +149,12 @@ if (siteId) {
   const appsDoc = activeOwnerOrgId ? await store.getDoc<import('@typeroll/shared').SiteApps>(paths.apps(activeOwnerOrgId, siteId)) : null;
   analyticsEnabled = Boolean(appsDoc?.apps?.analytics?.enabled);
   const installations = showApps && activeOwnerOrgId ? await store.listDocs<ExtensionInstallation>(paths.extensionInstallations(activeOwnerOrgId, siteId)) : [];
-  const rank: Record<SharePermission, number> = { read: 0, write: 1, admin: 2 };
   for (const installation of installations) {
     if (installation.status !== 'enabled') continue;
     const version = (await resolveExtensionVersion(installation)).version;
-    if (!version) continue;
-    for (const page of version.manifest.admin?.pages ?? []) {
-      if (rank[activePermission] >= rank[page.minimum_permission]) {
-        extensionNavItems.push({ installationId: installation.id, page });
-      }
+    // The same rule answers the API's list of app pages (lib/extensions/admin-pages.ts).
+    for (const page of openableAdminPages(installation, version?.manifest, activePermission)) {
+      extensionNavItems.push({ installationId: installation.id, page });
     }
   }
 }
@@ -278,7 +276,9 @@ const initials = (session.displayName ?? session.email ?? 'U')
             </button>
           </div>
 
-          {!siteOnly && <OrganizationSwitcher client:load organizations={organizations} currentOrgId={session.orgId!} managed={externalAccessActive()} />}
+          {/* Two choices at most. With workspaces the Organization only ties them together: it is changed in the
+              bar above the portal, and the menu names the workspace and the Site. */}
+          {!siteOnly && !accessGroup && <OrganizationSwitcher client:load organizations={organizations} currentOrgId={session.orgId!} managed={externalAccessActive()} />}
           {!siteOnly && accessGroup && <AccessGroupSwitcher client:load orgId={session.orgId!} currentId={accessGroup.current.id!} words={accessGroup.words}
             groups={accessGroup.groups.map(group => ({ id: group.id!, name: group.name }))} />}
           <SiteSwitcher client:load sites={sites} currentSiteId={siteId} />

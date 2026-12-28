@@ -578,17 +578,19 @@ OpenID Connect provider, for example your organization's identity provider.
 **Continue with &lt;name&gt;** appears on the sign-in page when the issuer,
 client ID and client secret are all set:
 
-| Setting                     | Where            | Default                                        |
-| --------------------------- | ---------------- | ---------------------------------------------- |
-| `OIDC_SIGNIN_ISSUER`        | `vars`           | none; the provider's issuer URL (HTTPS)        |
-| `OIDC_SIGNIN_CLIENT_ID`     | `vars`           | none                                           |
-| `OIDC_SIGNIN_CLIENT_SECRET` | `.env.self-host` | none                                           |
-| `OIDC_SIGNIN_PROVIDER_ID`   | `vars`           | `oidc`; lower-case letters, digits and hyphens |
-| `OIDC_SIGNIN_NAME`          | `vars`           | `SSO`; the name on the button                  |
-| `OIDC_SIGNIN_DISCOVERY_URL` | `vars`           | `<issuer>/.well-known/openid-configuration`    |
-| `OIDC_SIGNIN_SCOPES`        | `vars`           | none; scopes besides `openid profile email`    |
-| `OIDC_SIGNIN_RESOURCE`      | `vars`           | none; a resource indicator (HTTPS)             |
-| `OIDC_SIGNIN_SIGNUP`        | `vars`           | `off`; `on` offers account creation there      |
+| Setting                            | Where            | Default                                                                                    |
+| ---------------------------------- | ---------------- | ------------------------------------------------------------------------------------------ |
+| `OIDC_SIGNIN_ISSUER`               | `vars`           | none; the provider's issuer URL (HTTPS)                                                    |
+| `OIDC_SIGNIN_CLIENT_ID`            | `vars`           | none                                                                                       |
+| `OIDC_SIGNIN_CLIENT_SECRET`        | `.env.self-host` | none                                                                                       |
+| `OIDC_SIGNIN_PROVIDER_ID`          | `vars`           | `oidc`; lower-case letters, digits and hyphens                                             |
+| `OIDC_SIGNIN_NAME`                 | `vars`           | `SSO`; the name on the button                                                              |
+| `OIDC_SIGNIN_DISCOVERY_URL`        | `vars`           | `<issuer>/.well-known/openid-configuration`                                                |
+| `OIDC_SIGNIN_SCOPES`               | `vars`           | none; scopes besides `openid profile email`                                                |
+| `OIDC_SIGNIN_RESOURCE`             | `vars`           | none; a resource indicator (HTTPS)                                                         |
+| `OIDC_SIGNIN_SIGNUP`               | `vars`           | `off`; `on` offers account creation there                                                  |
+| `OIDC_SIGNIN_ACCOUNT_DELETION_URL` | `vars`           | none; the provider's page for deleting an account (HTTPS), used with provider-only sign-in |
+| `OIDC_SIGNIN_APP_PARAM`            | `vars`           | none; `name=value` added to the provider's sign-in address for a Typeroll app sign-in      |
 
 1. Register Typeroll with the provider as a confidential web client that
    authenticates with `client_secret_basic` and uses the authorization code
@@ -727,11 +729,129 @@ With `sid`, Typeroll ends the sessions that began in that provider session
 token's `sid` at sign-in when the provider includes one, so
 `backchannel_logout_session_required` may be on. With `sub` alone, or with a
 `sid` no session recorded, it ends every Typeroll session of the person whose
-provider account is `sub`, password sessions included. It ends nothing else:
-personal API tokens, Organization and Site API keys and MCP/OAuth connections
-stay. The answer is 200, also when no session matched, or 400 with
+provider account is `sub`, password sessions included. From Core 0.3.179 a
+token with `sub` and no `sid`, a logout of the whole account, also signs out
+the person's devices signed in with the
+[Typeroll app](../../technical/app-sign-in/). A token with `sid`, one browser
+signing out, leaves them signed in, with one exception: when
+`OIDC_SIGNIN_APP_PARAM` is set and the token carries that name and value as a
+top-level claim (for example `"surface": "app"`) together with `sub`, the
+provider ended the session it listed for the app, and Typeroll also signs out
+the person's devices that were approved in that provider session. Typeroll
+keeps the `sid` on the device for this, so it works after the approving
+browser session has ended here. It ends nothing else: personal API
+tokens, Organization and Site API keys and MCP/OAuth connections stay. The
+answer is 200, also when no session matched, or 400 with
 `{ "error": "invalid_request", "error_description": "…" }`; without OpenID
 Connect sign-in configured the address answers 404.
+
+### Devices and deleting an account
+
+From Core 0.3.179 a person's **Account** page lists the devices signed in with
+the [Typeroll app](../../technical/app-sign-in/), each with **Sign out**, and
+links to **Delete account** (`/account/delete`). There the person types their
+email address, and their password when their sign-in is more than ten minutes
+old. Deleting ends every session, device, personal API token and AI
+connection, removes the person from their Organizations and Sites and erases
+the account and its logins. An account cannot be deleted through the REST API
+or MCP.
+
+Owning an Organization never stops a person from deleting their account, and
+only the account is removed, never an Organization or a Site. Before the
+confirmation the page says what is left behind:
+
+- **Left without any member**: Organizations where the person is the only
+  member, with their Sites and the number of its API keys. Published Sites
+  stay online, scheduled publishing and form delivery keep running, and API
+  keys keep working. Pending invitations to such an Organization and to its
+  Sites are revoked whatever role the person had, because nobody is left to
+  vouch for them or take them back, and one of them could make a stranger its
+  administrator. For the same reason an Organization API key cannot create an
+  invitation while the Organization has no member
+  (`409 organization_without_members`).
+- **Left without an owner**: Organizations where the person is the only owner
+  and other members remain, with a link to **Members** to make someone else an
+  owner first. That is recommended, not required. Nobody is promoted
+  automatically. The members who remain keep their roles, and an administrator
+  still manages members, invitations and API keys. When no owner and no
+  administrator remains, nobody could take a pending invitation to the
+  Organization back, so those are revoked too. What only an owner can do
+  waits for an owner: deleting a Site, proposing a Site transfer, changing the
+  Organization's email account and making someone an owner.
+
+Leaving an Organization on the Members page keeps its rule: the last owner
+cannot leave or be removed there.
+
+If the deletion cannot finish, the person is signed out and the page says
+what already happened: their devices, API tokens and AI connections were
+signed out, and how many Organizations they left and whether pending
+invitations were revoked. Trying again finishes it.
+
+To give such an Organization an owner again, the installation's operator
+writes a member document with the role `owner` for a person who has an account
+(`organizations/{id}/members/{user id}`, with the index entry
+`user_organizations/{user id}/organizations/{id}`), through the
+[operator API](#operator-api-and-deployment-hooks)'s document methods or
+directly in the store. There is no operator method that only adds a member.
+
+What stays belongs to the Organization: the person's content, the history and
+audit log entries that name them (by account id, and by the name or email
+address an entry stored at the time), and Organization and Site API keys they
+created, which keep working until someone revokes them. Their conversations
+with the assistant also stay with the Site version they were held in: nobody
+else can open them, and they are erased with that version or Site.
+
+What a device of the app changes on its person's account is recorded with the
+device's connection id, as an API key's prefix is: creating an Organization and
+accepting an invitation in that Organization's or Site's audit log, and every
+change, a new name, a signed-out device and an ended session too, as an
+`app_account_change` line in the server log.
+
+**Telling an app sign-in apart at the provider.** `OIDC_SIGNIN_APP_PARAM` is
+one `name=value` pair, for example `surface=app`. Typeroll adds it to the
+address it sends the browser to at the provider when that sign-in returns to
+the app's approval page, and to no other sign-in. The name is lower-case
+letters, digits and underscores and neither a standard authorization parameter
+nor a standard token claim (`sub`, `sid`, `iss`, `aud`, `nonce` and the like,
+which every logout token may carry); the
+value is letters, digits, dots, hyphens and underscores. Only Typeroll sets it:
+a parameter from a browser is refused. It is not signed, so a provider uses it
+as a label, not as proof.
+
+With provider-only sign-in the page links to the provider instead
+(`OIDC_SIGNIN_ACCOUNT_DELETION_URL`), see
+[Events from the provider](#events-from-the-provider).
+
+### App links for the Typeroll app
+
+The app
+signs in with the callback `typerollmobile://oauth`, which needs no setting. To
+also accept an https callback that a phone hands only to your build of the
+app, name its identities:
+
+| Variable                               | Value                                                          |
+| -------------------------------------- | -------------------------------------------------------------- |
+| `MOBILE_APP_IOS_APP_IDS`               | app ids, `TEAMID.bundle.id`, separated by commas or spaces     |
+| `MOBILE_APP_ANDROID_PACKAGE`           | the Android package name                                       |
+| `MOBILE_APP_ANDROID_CERT_FINGERPRINTS` | SHA-256 signing certificate fingerprints (`AA:BB:…`, 32 bytes) |
+| `MOBILE_APP_REQUIRE_APP_LINK`          | `off`; `on` accepts only the https callback                    |
+
+With either platform set, on an https portal, Typeroll accepts
+`https://<portal host>/mobile-app/oauth` as the app's callback, answers it
+first in `GET /api/version`, serves `/.well-known/apple-app-site-association`
+(for that path only) and `/.well-known/assetlinks.json` from these values, and
+shows a page at the callback's address that tells a person to open the app
+when a browser opened the link instead. No other client can register that
+path on the portal's own address; the same path on a client's own host or
+scheme is that client's. The Android settings are set together. A value that is not exactly an
+identity is logged as `mobile_app_links_misconfigured` and no app can sign in
+until it is corrected, so that a mistake never publishes an association with
+another app.
+
+While both callbacks are accepted, an app that claims the custom scheme on a
+phone can still receive a sign-in the person approves. Set
+`MOBILE_APP_REQUIRE_APP_LINK=on` once every build in use receives the https
+callback; builds that only know the custom scheme then cannot sign in.
 
 ### Provider-only sign-in
 
@@ -885,7 +1005,7 @@ names the contract's version as `access_provider_version` (now `1`).
 | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `describe()`                                                     | `{ api: "typeroll-access-provider", version: 1, name, manage_url }`. `name` and `manage_url` (HTTPS or `null`) appear where Typeroll points people to manage members. A refusal, or another `api` or `version`, counts as no description.                                                                                                                                                                                                                    |
 | `signedIn(input)`                                                | Called once for every OpenID Connect sign-in, before the sign-in completes: `{ user_id, provider_id, subject, email, tokens: { access_token, refresh_token, access_token_expires_at, scope } }`. Answer `{ stored: boolean, organizations?, access? }` (see [Organizations named at sign-in](#organizations-named-at-sign-in-optional)); `access`, optional, is the person's access as `access` would answer it now. A refusal or failure fails the sign-in. |
-| `access({ user_id })`                                            | The person's access: `{ organizations: [{ id, name, role, groups: [{ id, name, default, internal, capabilities }] }] }`. Answer `sign_in_required` when the person has to sign in again; any other refusal means the provider cannot answer.                                                                                                                                                                                                                 |
+| `access({ user_id })`                                            | The person's access: `{ organizations: [{ id, name, role, groups: [{ id, name, default, internal, capabilities }] }] }`. Answer `sign_in_required` only when the person's link has ended (their app devices are then signed out); any other refusal means the provider cannot answer.                                                                                                                                                                        |
 | `members(query)`                                                 | An Organization's people for display and email: `{ organization_id, group_id?, default_group?, acting_user_id? }`, answer `{ members: [{ user_id, subject, name, role, group? }] }`. See below.                                                                                                                                                                                                                                                              |
 | `forget({ user_id })`                                            | Typeroll is about to remove the person's link to the identity provider (that sign-in account, or the whole Typeroll account). Drop what `signedIn` recorded; answer `{ forgotten: boolean }`. Idempotent. A refusal stops the removal.                                                                                                                                                                                                                       |
 | `navigation(query)`                                              | Optional. The shared navigation for a person on a page: `{ user_id, organization_id?, group_id? }`, answer `{ data, attributes?, fallback }`. See [Shared navigation](#shared-navigation-optional).                                                                                                                                                                                                                                                          |
@@ -1324,12 +1444,81 @@ not valid answers 400, and 503 means that Typeroll cannot say right now: do not
 delete then. Without a provider that implements `organizationFor` the route
 answers 404.
 
+### Events from the provider
+
+From Core 0.3.179 a provider can tell Typeroll that someone's access changed
+or that an account was deleted, so that neither waits for Typeroll to ask.
+The two event names are the provider's own; set the ones it sends:
+
+| Variable                                | Value                                        |
+| --------------------------------------- | -------------------------------------------- |
+| `ACCESS_PROVIDER_EVENT_ACCESS_CHANGED`  | the event name (a URI) for changed access    |
+| `ACCESS_PROVIDER_EVENT_ACCOUNT_DELETED` | the event name (a URI) for a deleted account |
+
+```http
+POST /api/access-provider/access-events
+Content-Type: application/x-www-form-urlencoded
+
+event_token=<JWT>
+```
+
+The token is signed with the provider's ID token keys and has the header `typ`
+`access-event+jwt`, `iss`, `aud` (Typeroll's client id), `iat` at most five
+minutes old, `exp`, `jti`, and exactly one event:
+
+```json
+{
+  "events": {
+    "urn:example:event:access-changed": {
+      "organization_id": "org_123",
+      "account_id": "user_123"
+    }
+  }
+}
+```
+
+- **Access changed** (`organization_id`, optional `account_id` and `kind`).
+  Typeroll drops the access answers it kept: that person's, or without
+  `account_id` everyone's in the Organization. The next request asks the
+  provider again. Without the event a change takes effect within 30 seconds,
+  which is as long as an answer is kept; another server of the same
+  installation may use its own copy that long also after the event.
+- **Account deleted** (`account_id`, the subject of the person's ID tokens).
+  With provider-only sign-in the account belongs to the provider and Typeroll
+  has no page to delete it. Typeroll ends the person's sessions, devices,
+  personal tokens and AI connections, removes what it still stores about their
+  memberships and deletes the account. It calls `forget` for the person first;
+  when the provider answers that the person is already gone, the account is
+  removed here anyway. If the event never arrives, the provider's back-channel
+  logout of the account still ends every session and device and the provider
+  refuses the person. The unused account record is removed the next time
+  that person's access is asked for, when the provider's `access` answers
+  with the code `account_deleted`. A provider that answers `sign_in_required`
+  for a deleted account, as for someone who only removed the link, leaves the
+  record: Typeroll then signs out the person's devices and deletes nothing.
+  Nothing runs on a schedule.
+
+The answer is 200 with `{ "accepted": true }` and `dropped` (a number) or
+`deleted` (`false` when no account here has that subject). A token acts once.
+A token that is not valid, or names an event that is not configured, answers
+400; 503 with `Retry-After` means try again, with the same or a new token.
+Without provider-only sign-in, or with neither event name set, the route
+answers 404.
+
+Set `OIDC_SIGNIN_ACCOUNT_DELETION_URL` to the provider's page where a person
+deletes their account: the Typeroll app and the portal page `/account/delete`
+link to it.
+
 ### When the provider cannot answer
 
 Typeroll fails closed: it never falls back to its own members and roles.
 
 - `sign_in_required` (or an id Typeroll cannot use): API requests answer 401
-  `access_sign_in_required`; pages send the person to sign in again.
+  `access_sign_in_required`; pages send the person to sign in again, and the
+  person's devices of the Typeroll app are signed out. A provider answers it
+  from `access` only when the person's link has ended. For a session it can
+  refresh, or a condition that will pass, it answers `provider_unavailable`
+  or keeps answering from its own state.
 - Anything else, including a thrown error or a malformed answer: API requests
   answer 503 `access_provider_unavailable` with `Retry-After: 5`; pages show
   **Try again in a moment**, with **Try again** and **Sign out**. Nothing was
@@ -1431,6 +1620,10 @@ The portal serves the MCP Streamable HTTP transport at `/api/mcp`. Users add
 in and select **Allow access**. The connection follows the person's own access;
 no API key is copied. Issued tokens are signed with `MCP_OAUTH_SIGNING_KEY` and
 bound to `PORTAL_PUBLIC_URL`.
+
+The same signing key and address let the official
+[Typeroll app](../../technical/app-sign-in/) sign in (Core 0.3.179): nothing
+else is configured, and `GET /api/version` tells the app where.
 
 Agent clients that run local processes can use the stdio package instead
 (`npx -y @typeroll/mcp-server` with `TYPEROLL_API_URL` pointed at your portal
@@ -2004,14 +2197,15 @@ plain HTTP and redirects every request.
 
 Optional variables go in `vars` and reach both Workers:
 
-| Variable                                                                                                                                                                                      | Purpose                                                                                                                                   |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `FORMS_TURNSTILE_SITE_KEY`                                                                                                                                                                    | Site key of the installation's forms Turnstile widget; needs `FORMS_TURNSTILE_SECRET_KEY` ([Form spam protection](#form-spam-protection)) |
-| `TYPEROLL_SITE_DNS_RECORDS`                                                                                                                                                                   | `off` turns [customer DNS records](#customer-dns-records) off; on when unset                                                              |
-| `OIDC_SIGNIN_ISSUER`, `OIDC_SIGNIN_CLIENT_ID`, `OIDC_SIGNIN_PROVIDER_ID`, `OIDC_SIGNIN_NAME`, `OIDC_SIGNIN_DISCOVERY_URL`, `OIDC_SIGNIN_SCOPES`, `OIDC_SIGNIN_RESOURCE`, `OIDC_SIGNIN_SIGNUP` | [OpenID Connect sign-in](#openid-connect-sign-in-optional)                                                                                |
-| `ORGANIZATION_CREATION`                                                                                                                                                                       | `open` (default) or `invited` ([Who can create an Organization](#who-can-create-an-organization))                                         |
-| `TYPEROLL_PUBLISH_GITHUB_APP_ID`, `TYPEROLL_PUBLISH_GITHUB_APP_SLUG`, `TYPEROLL_PUBLISH_GITHUB_CLIENT_ID`                                                                                     | Your [publisher GitHub App](#create-the-publisher-github-app)                                                                             |
-| `AUTH_PASSWORD_SIGNUP`, `AUTH_PASSWORD_SIGNIN`                                                                                                                                                | `off` turns password sign-up, or all password sign-in, off ([Provider-only sign-in](#provider-only-sign-in))                              |
+| Variable                                                                                                                                                                                                                                                                                                                                                                                  | Purpose                                                                                                                                   |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `FORMS_TURNSTILE_SITE_KEY`                                                                                                                                                                                                                                                                                                                                                                | Site key of the installation's forms Turnstile widget; needs `FORMS_TURNSTILE_SECRET_KEY` ([Form spam protection](#form-spam-protection)) |
+| `TYPEROLL_SITE_DNS_RECORDS`                                                                                                                                                                                                                                                                                                                                                               | `off` turns [customer DNS records](#customer-dns-records) off; on when unset                                                              |
+| `OIDC_SIGNIN_ISSUER`, `OIDC_SIGNIN_CLIENT_ID`, `OIDC_SIGNIN_PROVIDER_ID`, `OIDC_SIGNIN_NAME`, `OIDC_SIGNIN_DISCOVERY_URL`, `OIDC_SIGNIN_SCOPES`, `OIDC_SIGNIN_RESOURCE`, `OIDC_SIGNIN_SIGNUP`, `OIDC_SIGNIN_ACCOUNT_DELETION_URL`, `OIDC_SIGNIN_APP_PARAM`, `MOBILE_APP_IOS_APP_IDS`, `MOBILE_APP_ANDROID_PACKAGE`, `MOBILE_APP_ANDROID_CERT_FINGERPRINTS`, `MOBILE_APP_REQUIRE_APP_LINK` | [OpenID Connect sign-in](#openid-connect-sign-in-optional)                                                                                |
+| `ACCESS_PROVIDER_EVENT_ACCESS_CHANGED`, `ACCESS_PROVIDER_EVENT_ACCOUNT_DELETED`                                                                                                                                                                                                                                                                                                           | [Events from the provider](#events-from-the-provider)                                                                                     |
+| `ORGANIZATION_CREATION`                                                                                                                                                                                                                                                                                                                                                                   | `open` (default) or `invited` ([Who can create an Organization](#who-can-create-an-organization))                                         |
+| `TYPEROLL_PUBLISH_GITHUB_APP_ID`, `TYPEROLL_PUBLISH_GITHUB_APP_SLUG`, `TYPEROLL_PUBLISH_GITHUB_CLIENT_ID`                                                                                                                                                                                                                                                                                 | Your [publisher GitHub App](#create-the-publisher-github-app)                                                                             |
+| `AUTH_PASSWORD_SIGNUP`, `AUTH_PASSWORD_SIGNIN`                                                                                                                                                                                                                                                                                                                                            | `off` turns password sign-up, or all password sign-in, off ([Provider-only sign-in](#provider-only-sign-in))                              |
 
 ## Isolated preview domain
 

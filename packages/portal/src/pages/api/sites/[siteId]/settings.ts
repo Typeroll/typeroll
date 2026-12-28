@@ -148,6 +148,8 @@ export const POST: APIRoute = async ({ request, cookies, params, redirect, local
     header_behavior: ['sticky', 'reveal_on_scroll_up'].includes(String(form.get('header_behavior')))
       ? String(form.get('header_behavior')) as 'sticky' | 'reveal_on_scroll_up'
       : undefined,
+    // files is the default and is stored as an absent value.
+    stylesheet_delivery: form.get('stylesheet_delivery') === 'inline' ? 'inline' : undefined,
     // medium is the default and is stored as an absent value.
     date_format: ['long', 'numeric', 'iso'].includes(String(form.get('date_format'))) ? String(form.get('date_format')) : undefined,
     // Never empty: an empty or unknown value keeps the zone the site has (or the usual one for its language).

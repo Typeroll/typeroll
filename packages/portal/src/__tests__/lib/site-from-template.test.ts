@@ -373,8 +373,8 @@ describe('a new site from another site of the organization', () => {
 
   it('refuses a site of another organization, through both doors', async () => {
     await clientSite('foreign', OTHER_ORG);
-    await expect(apiNewSiteFrom(ORG, { kind: 'site', site_id: 'foreign' })).rejects.toMatchObject({ status: 404, code: 'site_source_not_found' });
-    await expect(apiNewSiteFrom(ORG, { kind: 'site', site_id: 'foreign', version: 'nope' })).rejects.toMatchObject({ code: 'site_source_not_found' });
+    await expect(apiNewSiteFrom({ tokenOrgId: ORG }, { kind: 'site', site_id: 'foreign' })).rejects.toMatchObject({ status: 404, code: 'site_source_not_found' });
+    await expect(apiNewSiteFrom({ tokenOrgId: ORG }, { kind: 'site', site_id: 'foreign', version: 'nope' })).rejects.toMatchObject({ code: 'site_source_not_found' });
 
     // The portal: a site shared in from another organization is not a source either.
     access.owners = { foreign: OTHER_ORG };

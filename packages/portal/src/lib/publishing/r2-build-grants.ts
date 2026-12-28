@@ -2,7 +2,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { S3Client, GetObjectCommand, PutObjectCommand, getSignedUrl } from '../net/s3';
 import { mediaReceiptKey } from '../../../../../scripts/fixtures/static-publication/media-receipt.mjs';
 
-import { MEDIA_VARIANT_SLOTS, MEDIA_RASTER_TYPES, CURRENT_RASTER_TYPES, mediaContentDisposition, mediaRecipe, mediaVariantSuffix, preparedImageReceiptKey, shareCopyTarget, logoVariantTarget } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
+import { MEDIA_VARIANT_SLOTS, MEDIA_RASTER_TYPES, CURRENT_RASTER_TYPES, mediaContentDisposition, mediaRecipe, mediaVariantSuffix, preparedImageReceiptKey, shareCopyTarget, logoVariantTarget, midVariantTarget } from '../../../../../scripts/fixtures/static-publication/media-recipe.mjs';
 
 /**
  * Grants authorize exact objects and methods, never a bucket, listing, deletion, or parent key.
@@ -62,6 +62,12 @@ export async function createBuildMediaGrants(client: S3Client, scope: any, publi
     const logo = logoVariantTarget(manifest, entry);
     const logoSuffixes = new Set(logo ? [...logo.variants.map((variant: { suffix: string }) => variant.suffix), logo.receipt_suffix] : []);
     if (logo) suffixes.push(...logo.variants.map((variant: { suffix: string; mime_type: string }) => ({ suffix: variant.suffix, mime: variant.mime_type })), { suffix: logo.receipt_suffix, mime: 'application/json' });
+    // An image's mid variants and their receipt, likewise under its own key only.
+    const mid = midVariantTarget(manifest, entry);
+    if (mid) {
+      for (const suffix of [...mid.variants.map((variant: { suffix: string }) => variant.suffix), mid.receipt_suffix]) logoSuffixes.add(suffix);
+      suffixes.push(...mid.variants.map((variant: { suffix: string; mime_type: string }) => ({ suffix: variant.suffix, mime: variant.mime_type })), { suffix: mid.receipt_suffix, mime: 'application/json' });
+    }
     for (const base of [entry.public_key, ...(materializeOnly ? [] : entry.aliases ?? []).map((alias: any) => alias.key)]) {
       if (!base.startsWith(`${manifest.site_prefix}/`) || base.split('/').some((part: string) => part === '..' || part === '.')) throw new Error('Public object escaped publication scope');
       for (const { suffix, mime } of suffixes) {

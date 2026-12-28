@@ -17,7 +17,9 @@ import { previewDerivation, receiptOf } from '../../../../../lib/publishing/prev
 import { buildExtensionRuntimeSnapshot } from '../../../../../lib/extensions/runtime-snapshot';
 
 export const POST: APIRoute = async ({ request, params }) => {
-  const guard = await requireApiKey(request, params.siteId);
+  // Stores nothing, so it does not use up the write limit that saving shares;
+  // it still needs write permission, as before.
+  const guard = await requireApiKey(request, params.siteId, { readRateLimit: true });
   if (!guard.ok) return guard.response;
   const ctx = guard.value;
   if (!isPreviewSigningConfigured()) {

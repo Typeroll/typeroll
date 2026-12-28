@@ -1,7 +1,8 @@
-// GET /app/switch?organization_id=<id>[&group_id=<id>]
+// GET /app/switch?organization_id=<id>[&group_id=<id>][&to=members]
 //
 // Open the portal in one of the person's Organizations: select it and go to
-// its dashboard. A link for navigation drawn outside the portal (an external
+// its dashboard, or with `to=members` to its Members page (the only other
+// destination; the account deletion page links there). A link for navigation drawn outside the portal (an external
 // access provider's shared navigation, lib/access-provider/navigation.ts),
 // which can only link, not post. Selecting is the same as the organization
 // switcher's POST /api/orgs/switch: a browser-local preference, never an
@@ -25,6 +26,8 @@ import { fallBack } from '../../lib/runtime/error-log';
 import { externalAccessActive } from '../../lib/access-provider';
 import { rememberAccessGroup } from '../../lib/access-provider/current-group';
 import { organizationAccessGroups } from '../../lib/access-provider/site-groups';
+
+export const MEMBERS_PAGE = '/app/settings/members';
 
 const go = (location: string) => new Response(null, { status: 303, headers: { Location: location, 'Cache-Control': 'no-store' } });
 
@@ -56,5 +59,5 @@ export const GET: APIRoute = async ({ cookies, url, request }) => {
       if (groups.some(group => group.id === groupId)) rememberAccessGroup(cookies, session.userId, orgId, groupId);
     }
   }
-  return go('/app');
+  return go(orgId && membership && url.searchParams.get('to') === 'members' ? MEMBERS_PAGE : '/app');
 };

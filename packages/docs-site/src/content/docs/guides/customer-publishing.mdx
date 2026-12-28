@@ -1123,6 +1123,14 @@ updated. [Publication checks](../publication-validation/) stop a publication
 whose page links a shared stylesheet that is missing or does not match its name
 (`stylesheet_missing`, `stylesheet_mismatch`); a missing stylesheet the site
 links itself is a warning.
+
+A Site can keep this CSS in each page instead: with the Site setting
+[`stylesheet_delivery`](../../tools/settings/#stylesheets) set to `inline`, the
+publication writes the same CSS, minified from render version 40, into a
+`<style>` at the place of each link and writes no stylesheet file. A first
+visit then draws the page without waiting for a stylesheet request, and every
+page carries the CSS again, so it suits a Site where most visitors read one
+page. This step also travels with the frozen publication.
 Sites on render version 36 or earlier keep their inline CSS byte for byte until
 they [upgrade their render version](../../tools/settings/#render-versions).
 

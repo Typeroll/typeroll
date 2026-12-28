@@ -234,7 +234,7 @@ export async function mirrorExportMedia({ siteDir, siteId, mediaDir, portalUrl, 
 
 // Smaller renditions of a library file. They name files that were not
 // mirrored, so a mirrored record keeps only its original.
-const VARIANT_FIELDS = ['variants', 'logo_variants', 'generated_variant_sources', 'registered_variant_aliases'];
+const VARIANT_FIELDS = ['variants', 'logo_variants', 'mid_variants', 'generated_variant_sources', 'registered_variant_aliases'];
 
 /**
  * Write the tree the renderer builds from: the export's documents with every

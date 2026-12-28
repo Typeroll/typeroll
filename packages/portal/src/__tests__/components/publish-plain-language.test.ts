@@ -74,6 +74,8 @@ describe('publication warnings in plain words', () => {
     expect(customerJobTarget({ status: 'succeeded', environment: 'production' })).toBeNull();
     expect(customerTriggeredBy('scheduled-publish')).toBe('scheduled');
     expect(customerTriggeredBy('api-key:tr_abc')).toBe('started through the API');
+    expect(customerTriggeredBy('api-key:tr_abc', 'Anna Andersson')).toBe('Anna Andersson, through the API');
+    expect(customerTriggeredBy('anna@example.com', 'Somebody Else')).toBe('anna@example.com');
     expect(customerTriggeredBy('anna@example.com')).toBe('anna@example.com');
   });
 });

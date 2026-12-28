@@ -170,7 +170,7 @@ export function legacyBaseline(baselinePublication: any, currentPublication: any
 
 /** Stored media fields that captureImpact never reads: where a file is kept and how it was prepared. */
 export const MEDIA_FIELDS_WITHOUT_IMPACT = ['storage', 'prepared_image', 'preparation', 'public_path_allocation', 'public_path_history',
-  'file_publication', 'file_operation', 'migration_source', 'logo_variants'] as const;
+  'file_publication', 'file_operation', 'migration_source', 'logo_variants', 'mid_variants'] as const;
 
 /** Fingerprint only the public projection. Working copies and private fields never enter this snapshot. */
 export function captureImpact(publication: any, orgId: string, siteId: string, media: any[] = []): ImpactSnapshot {

@@ -1,9 +1,10 @@
 // Public-API handlers for creating a site together with its first workflow:
 // POST /api/v1/sites/create-and-migrate and POST /api/v1/sites/create-and-plan.
 //
-// Organization API keys only, like POST /api/v1/sites: a site-scoped key is
-// bound to one existing site and has no authority to create sites. The new
-// site lands under the key's organization.
+// Organization API keys and personal connections, like POST /api/v1/sites: a
+// site-scoped key is bound to one existing site and has no authority to
+// create sites. The new site lands under the key's organization. A personal
+// connection is decided by authorizeSiteCreation, as in the portal.
 
 import type { APIContext, APIRoute } from 'astro';
 import { apiError, apiResponse, requireAnyApiKey } from '../api-auth';

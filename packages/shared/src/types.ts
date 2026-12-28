@@ -699,6 +699,13 @@ export interface SiteSettings {
   ai_crawler_policy?: 'allow_all' | 'no_training' | 'block_all';
   /** Site header while scrolling: static (default), sticky, or hidden on scroll down and shown compact on scroll up. */
   header_behavior?: 'static' | 'sticky' | 'reveal_on_scroll_up';
+  /**
+   * Where a published page gets the CSS every page shares (render version 37,
+   * shared-stylesheets.ts): `files` (default, absent) links cached stylesheet
+   * files; `inline` keeps the CSS in each page, so a first visit needs no
+   * stylesheet request. The look is the same.
+   */
+  stylesheet_delivery?: 'files' | 'inline';
   /** How page and card dates read (render version 14): medium (default), long, numeric, iso or a YYYY/MMM/D pattern. */
   date_format?: string;
   /** IANA time zone for opening hours and other time-of-day content, e.g. Europe/Stockholm (the default). */
@@ -1193,6 +1200,12 @@ export interface Media {
    * srcset from render version 37. Absent for every other file.
    */
   logo_variants?: Array<MediaVariant & { sha256: string }>;
+  /**
+   * The prepared copy 768 px wide (WebP and AVIF) of an image at least
+   * 1024 px wide, which its srcset lists between 640w and 1024w. Set by the
+   * publication that prepared it; absent for every other file.
+   */
+  mid_variants?: Array<MediaVariant & { sha256: string }>;
 }
 
 export interface MediaVariant {
@@ -2483,6 +2496,8 @@ export interface DeployJob {
   started_at: string;
   finished_at?: string;
   triggered_by?: string;
+  /** The person behind `triggered_by` when it is a personal connection (`api-key:…`): their name, else their email. For display. */
+  triggered_by_name?: string;
   /** Estimated platform cost of running this build. Written when the job
    *  reaches a terminal state — failed builds cost money too, so they get
    *  a cost row as well. Absent on jobs that ran before cost accounting. */

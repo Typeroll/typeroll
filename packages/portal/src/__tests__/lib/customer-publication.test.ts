@@ -1607,6 +1607,19 @@ it('marks no logo source without a site logo', async () => {
   expect(frozen.media_manifest.entries.some((entry: any) => 'logo_source' in entry)).toBe(false);
 });
 
+it('marks a raster image for its mid variant, and not a vector or an image served as uploaded', async () => {
+  const store = getStore();
+  const stored = { sha256: 'd'.repeat(64), size_bytes: 12, storage: { provider: 'organization_r2', state: 'ready', account_id: 'a'.repeat(32), bucket: 'originals', key: 'mark.svg' } };
+  await store.setDoc(`${paths.media('org', 'site')}/mark`, { ...stored, filename: 'mark.svg', mime_type: 'image/svg+xml', cdn_url: 'https://media.example.com/mark.svg' });
+  await store.setDoc(`${paths.media('org', 'site')}/exact`, { ...stored, sha256: 'e'.repeat(64), filename: 'exact.png', mime_type: 'image/png', cdn_url: 'https://media.example.com/exact.png', use_original: true,
+    storage: { ...stored.storage, key: 'exact.png' } });
+  await engineJobWithMedia();
+  await store.updateDoc(`${paths.pages('org', 'site')}/home`, {});
+  const entries: any[] = mocks.source.mock.calls[0][0].media_manifest.entries;
+  expect(entries.find(entry => entry.id === 'photo')).toMatchObject({ mid_source: true });
+  for (const entry of entries.filter(entry => entry.id !== 'photo')) expect('mid_source' in entry).toBe(false);
+});
+
 it('freezes the share fallback plan into the source passed to any organization engine', async () => {
   await getStore().updateDoc(paths.page('org', 'site', 'home'), { og_image: 'https://media.example.com/photo.png' });
   await engineJobWithMedia();

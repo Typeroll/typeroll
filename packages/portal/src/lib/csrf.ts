@@ -48,6 +48,11 @@ const CSRF_EXEMPT_PATHS = new Set([
   // server to server; a token signed by the sign-in provider is the
   // authorization, no cookie is read, and nothing changes.
   '/api/access-provider/sites',
+  // The sign-in provider says that someone's access changed or that a person
+  // deleted their account there, server to server; a single-use token signed by
+  // the provider is the authorization, no cookie is read, and it only works with
+  // provider-only sign-in.
+  '/api/access-provider/access-events',
   // MCP Streamable HTTP transport — Bearer-authed, not browser-driven.
   '/api/mcp',
   // Build agent registration — a build_agent OAuth access token only, never cookies.
@@ -147,6 +152,10 @@ export function enforceCsrf(args: { request: Request; url: URL }): Response | nu
   // The built-in assistant's own calls to the site API (lib/chat/turn-token.ts): a sealed
   // token the portal issues to itself, never a cookie. Only the site API accepts it.
   if (url.pathname.startsWith('/api/v1/sites/') && /^Bearer typeroll_chat_\S+$/i.test(auth)) return null;
+
+  // The Typeroll app's access token (lib/mobile-app.ts): a bearer credential the REST API
+  // verifies itself, never a cookie. requireApiKey refuses it without falling back to a session.
+  if (url.pathname.startsWith('/api/v1/') && /^Bearer trm1_\S+$/i.test(auth)) return null;
 
   // Installation credentials are explicit server-to-server authorization.
   // Limit the exemption to bearer-only routes; never let a token-shaped header

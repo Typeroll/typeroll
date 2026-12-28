@@ -29,7 +29,13 @@ describe('the access group switcher', () => {
     expect(accessGroupHref('acme', 'client a')).toBe('/app/switch?organization_id=acme&group_id=client%20a');
   });
 
-  it('sits between the Organization and the Site, and the site lists follow it', () => {
+  it('replaces the Organization choice, so the menu has two choices at most', () => {
+    const layout = source('layouts/AppLayout.astro');
+    expect(layout).toContain('{!siteOnly && !accessGroup && <OrganizationSwitcher');
+    expect(layout).toContain('{!siteOnly && accessGroup && <AccessGroupSwitcher');
+  });
+
+  it('sits where the Organization choice was, before the Site, and the site lists follow it', () => {
     const layout = source('layouts/AppLayout.astro');
     const organization = layout.indexOf('<OrganizationSwitcher');
     const group = layout.indexOf('<AccessGroupSwitcher');

@@ -909,6 +909,15 @@ are left out; their counts stay (`error_count`,
 and `details_omitted` names what was left out of that job. Read one job whole
 with `get_deploy_status`, or pass `full: true` (`?full=true`) to get every
 job of the page whole, which is large on a big site.
+
+`triggered_by` says who started a publication: the email of a person who
+published in the portal, `scheduled-publish`, or `api-key:` followed by the
+public prefix of the key or connection (never the secret). When that
+connection is a person's own, `triggered_by_name` carries their name, or
+their email when no name is set; the portal shows it as "Anna Andersson,
+through the API". A key that belongs to no person has no
+`triggered_by_name`.
+
 In the portal the same retry is **Retry upload** on the site overview, in Recent
 deploys and in the editor's Publish menu, for people who may publish.
 

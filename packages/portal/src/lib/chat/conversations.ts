@@ -12,7 +12,7 @@
 // the snapshot has changed.
 
 import { assistantFamily, familyModel, reviewFamily } from '../ai/models';
-import { paths, type SharePermission, type Site } from '@typeroll/shared';
+import { paths, type OrganizationAiSettings, type SharePermission, type Site } from '@typeroll/shared';
 import { getStore, generateDocId } from '../datastore';
 import { AI_NOT_ENABLED_CODE, AI_NOT_ENABLED_MESSAGE, readAiSettings, settingsAllowSite, settingsHaveProvider } from '../ai/organization-ai';
 import { MAX_PREVIEW_CHARS } from '../ai/chat-attachments';
@@ -49,13 +49,25 @@ const NOT_FOUND = refuse(404, 'No such conversation.', 'conversation_not_found')
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
 const TITLE_CHARS = 80;
 
-/** Why this person cannot use the assistant on this site now; null when they can. */
-export async function chatRefusal(caller: ChatCaller): Promise<ChatAnswer | null> {
+/**
+ * Why this person cannot use the assistant on this site, given the owning Organization's AI settings; null when
+ * they can. chatRefusal reads the settings; the Site list (lib/site-actions.ts) reads them once per Organization.
+ */
+export function chatRefusalWith(caller: Pick<ChatCaller, 'permission' | 'siteMember' | 'site'>, settings: () => OrganizationAiSettings | null, available: () => boolean = () => !!chatRuntime()): ChatAnswer | null {
   if (caller.permission === 'read') return refuse(403, 'The assistant changes the site, which your role here does not allow.', 'insufficient_permission');
   if (caller.siteMember) return refuse(403, AI_NOT_ENABLED_MESSAGE, AI_NOT_ENABLED_CODE);
-  if (!settingsAllowSite(await readAiSettings(caller.orgId), caller.site.id)) return refuse(403, AI_NOT_ENABLED_MESSAGE, AI_NOT_ENABLED_CODE);
-  if (!chatRuntime()) return refuse(503, 'The assistant is not available on this server.', 'assistant_unavailable');
+  if (!settingsAllowSite(settings(), caller.site.id)) return refuse(403, AI_NOT_ENABLED_MESSAGE, AI_NOT_ENABLED_CODE);
+  if (!available()) return refuse(503, 'The assistant is not available on this server.', 'assistant_unavailable');
   return null;
+}
+
+/** Why this person cannot use the assistant on this site now; null when they can. */
+export async function chatRefusal(caller: ChatCaller): Promise<ChatAnswer | null> {
+  // The settings are read only when the role allows the assistant at all.
+  const early = chatRefusalWith(caller, () => null);
+  if (early && (caller.permission === 'read' || caller.siteMember)) return early;
+  const settings = await readAiSettings(caller.orgId);
+  return chatRefusalWith(caller, () => settings);
 }
 
 const collection = (caller: ChatCaller) => paths.chatConversations(caller.orgId, caller.site.id, caller.versionId);

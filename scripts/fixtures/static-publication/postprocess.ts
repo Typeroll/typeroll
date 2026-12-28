@@ -10,16 +10,17 @@ import { publicationPagesHeaders } from './source/pages-headers';
 import { vendorExtensionAssets } from './source/extensions/assets';
 import { vendorThemeFonts, writeFrozenThemeFonts, type FrozenThemeFonts } from './source/extensions/theme-fonts';
 import type { ExtensionRuntimeSnapshot, FrozenExtensionMarkup } from '@typeroll/shared';
-import { extractSharedStylesheets, minifiesSharedStylesheets, withPlannedLinks } from '@typeroll/shared';
+import { extractSharedStylesheets, inlinesSharedStylesheets, minifiesSharedStylesheets, withPlannedLinks } from '@typeroll/shared';
 // @ts-ignore -- the validator is plain JavaScript; planned links resolve exactly as it does.
 import { artifactIndex, artifactTargets, externalRouteOwners, plannedTarget } from '../packages/site-template/src/lib/publication-validation.mjs';
 
-export async function postprocess(dist: string, publication: { bulk_redirects_enabled?: boolean; publication_id: string; previous_website_hosts?: string[]; transport_compression?: { hosts?: string[] } | null; pages_dev_compression?: boolean; robots_blocked?: boolean; site: { domain?: string; domain_alias?: string }; settings: { render_version?: number; sitewide_noindex?: boolean; sitewide_nofollow?: boolean; ai_crawler_policy?: string; trailing_slash?: TrailingSlashPolicy; fonts?: { heading?: string; body?: string; mono?: string; delivery?: 'self_hosted' | 'google' } }; redirects?: Redirect[]; extensions?: ExtensionRuntimeSnapshot; theme_fonts?: FrozenThemeFonts; extension_markup?: FrozenExtensionMarkup }) {
+export async function postprocess(dist: string, publication: { bulk_redirects_enabled?: boolean; publication_id: string; previous_website_hosts?: string[]; transport_compression?: { hosts?: string[] } | null; pages_dev_compression?: boolean; robots_blocked?: boolean; site: { domain?: string; domain_alias?: string }; settings: { render_version?: number; stylesheet_delivery?: string; sitewide_noindex?: boolean; sitewide_nofollow?: boolean; ai_crawler_policy?: string; trailing_slash?: TrailingSlashPolicy; fonts?: { heading?: string; body?: string; mono?: string; delivery?: 'self_hosted' | 'google' } }; redirects?: Redirect[]; extensions?: ExtensionRuntimeSnapshot; theme_fonts?: FrozenThemeFonts; extension_markup?: FrozenExtensionMarkup }) {
   // App contract default markup was frozen with the publication: write it (and its files) before search indexing.
   if (publication.extension_markup) await writeExtensionMarkup(dist, publication.extension_markup);
   await bundleBlockAssets(dist);
   // Render version 37: shared platform CSS becomes content-hashed files, also for pages restored from the render cache.
-  await writeSharedStylesheets(dist, publication.settings.render_version);
+  // A site with stylesheet_delivery "inline" keeps it in each page instead.
+  await writeSharedStylesheets(dist, publication.settings.render_version, publication.settings.stylesheet_delivery);
   await buildSearchIndexIfUsed(dist);
   if (publication.extensions?.installations?.length) await vendorExtensionAssets(dist, publication.extensions);
   // Typeroll froze the font files with the publication; older snapshots and
@@ -81,8 +82,11 @@ export async function postprocess(dist: string, publication: { bulk_redirects_en
  * into its content-hashed file under /_astro/ and links it in its place
  * (shared-stylesheets.ts). One page at a time, so memory does not grow with
  * the site; each file is written once, minified from render version 40.
+ * With `delivery` "inline" (the site's stylesheet_delivery) the CSS stays in
+ * each page as a plain `<style>`, minified the same way, and no file is written.
  */
-export async function writeSharedStylesheets(dist: string, renderVersion?: number): Promise<{ pages: number; files: number }> {
+export async function writeSharedStylesheets(dist: string, renderVersion?: number, delivery?: string): Promise<{ pages: number; files: number }> {
+  const inline = inlinesSharedStylesheets(delivery);
   const written = new Set<string>();
   let pages = 0;
   const minified = new Map<string, string>();
@@ -104,7 +108,7 @@ export async function writeSharedStylesheets(dist: string, renderVersion?: numbe
       else if (entry.isFile() && entry.name.endsWith('.html')) {
         const html = await fs.readFile(file, 'utf8');
         if (!html.includes('data-tr-shared-css=')) continue;
-        const result = extractSharedStylesheets(html, sha256, minify);
+        const result = extractSharedStylesheets(html, sha256, minify, { inline });
         for (const sheet of result.stylesheets) {
           if (written.has(sheet.path)) continue;
           const target = path.join(dist, sheet.path.slice(1));

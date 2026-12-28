@@ -205,6 +205,8 @@ export const SITE_COPY_SETTINGS: { [K in keyof Required<SiteSettings>]: 'copy' |
   robots_txt: 'strip',
   ai_crawler_policy: 'copy',
   header_behavior: 'design',
+  // How pages are delivered, not how they look: a copy of the whole site keeps it.
+  stylesheet_delivery: 'copy',
   date_format: 'copy',
   time_zone: 'new',
   motion: 'design',

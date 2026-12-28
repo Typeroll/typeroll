@@ -346,6 +346,10 @@ export async function createSiteInvite(args: {
   assertCoreManagesMembership();
   assertManager(args.actor, 'invite');
   const { ref } = args;
+  // A key cannot invite to an Organization that has no member (lib/members.ts apiKeyMayInvite).
+  if (args.actor.kind === 'org_key' && !(await getStore().listDocs<Member>(paths.members(ref.orgId))).length) {
+    throw new SiteMemberError('This Organization has no member, so an API key cannot invite anyone to its Sites. The installation\'s operator adds an owner first.', 409, 'organization_without_members');
+  }
   const site = await readSite(ref);
   assertWritable(site);
   const input = parseSiteInviteInput(args.body);
