@@ -332,7 +332,7 @@ key or personal connection:
 4. `GET /api/v1/sites/{siteId}/media/films/jobs/{jobId}` answers `{ job }` with
    `state` (`queued`, `running`, `importing`, `done` or `failed`), `step`,
    `progress` (0 to 1) and, when `done`, `media` (`[{ media_id, kind, format,
-   width?, height? }]`, where `kind` is `video` or `poster`) and a `block` that
+width?, height? }]`, where `kind` is `video` or `poster`) and a `block` that
    plays the film; a `failed` job has `error`. Ask every few seconds.
    `GET …/media/films/jobs` lists the Site's recent film jobs.
 
