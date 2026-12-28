@@ -74,6 +74,12 @@ export interface ApiKeyLookupEntry {
    */
   mobile_app?: boolean;
   /**
+   * A device of the Typeroll app whose sign-in was approved but whose code is
+   * not exchanged yet: the key works until this time (the code's lifetime).
+   * Cleared when the app exchanges the code.
+   */
+  pending_until?: string | null;
+  /**
    * Organization and site keys created while an external access provider decides access: the site
    * capabilities (publish, dns, forms) the key holds, which are those its creator held then. Unset: the
    * key's permission decides them (lib/site-authority.ts), as for every key created before.
@@ -351,6 +357,8 @@ export async function verifyApiToken(token: string): Promise<VerifiedKey | null>
     // credentials or an unconfirmed email address end access at once.
     if (!await accountAllowsDelegatedAccess(lookup.personal_user_id, createdAt)) return null;
     if (lookup.expires_at && Date.now() >= Date.parse(lookup.expires_at)) return null;
+    // An approval of the Typeroll app whose code was never exchanged is no credential.
+    if (lookup.pending_until && !(Date.now() < Date.parse(lookup.pending_until))) return null;
     void recordPersonalUse(lookup.personal_user_id, parsed.prefix);
     return { orgId: '', siteId: null, prefix: parsed.prefix, personalUserId: lookup.personal_user_id,
       ...(Array.isArray(lookup.allowed_org_ids) ? { allowedOrgIds: lookup.allowed_org_ids } : {}),
@@ -531,22 +539,26 @@ export interface MobileDeviceRecord {
   platform?: 'ios' | 'android';
   /**
    * Set from the approval until the app exchanges its code. A pending device
-   * is not listed; one whose code expired unused is revoked at the person's
-   * next sign-in on a device.
+   * is not listed and its key stops at this time (the lookup entry carries
+   * the same time); its record is revoked at the person's next sign-in on a
+   * device.
    */
-  pending_until?: string;
-  /** The identity provider's session the approving browser was signed in with, for its back-channel logout. */
-  oidc_sid?: string;
+  pending_until?: string | null;
 }
+
+/** Which connection is the one sign-in of a device (`hash`): claimed atomically when the app exchanges its code. */
+const deviceSlotPath = (userId: string, hash: string) => `personal_connections/${encodeURIComponent(userId)}/devices/${hash}`;
+interface DeviceSlot { connection_id: string; claimed_at: string }
 
 /**
  * The connection of a device being signed in, created when the person
  * approves. It has no limits: the app has exactly the person's own access.
  */
-export async function createMobileDevice(userId: string, device: { hash: string; name: string; platform?: 'ios' | 'android' | null; oidcSid?: string | null }, pendingMs: number): Promise<NewKey> {
+export async function createMobileDevice(userId: string, device: { hash: string; name: string; platform?: 'ios' | 'android' | null }, pendingMs: number): Promise<NewKey> {
   const key = generateNewKey();
   const now = Date.now();
   const createdAt = new Date(now).toISOString();
+  const pendingUntil = new Date(now + pendingMs).toISOString();
   const store = getStore();
   // Approvals that were never completed leave nothing behind.
   for (const stale of await listPersonalConnections(userId)) {
@@ -556,12 +568,11 @@ export async function createMobileDevice(userId: string, device: { hash: string;
   await store.setDoc(`${personalConnectionsPath(userId)}/${key.prefix}`, {
     name: device.name.slice(0, 80), created_at: createdAt, kind: 'mobile_app', device_hash: device.hash,
     ...(device.platform ? { platform: device.platform } : {}),
-    ...(device.oidcSid ? { oidc_sid: device.oidcSid } : {}),
-    pending_until: new Date(now + pendingMs).toISOString(),
+    pending_until: pendingUntil,
   });
   await store.setDoc(paths.apiKeyLookupEntry(key.prefix), {
     org_id: '', site_id: null, personal_user_id: userId, mobile_app: true,
-    key_hash: hashSecret(parseKey(key.token)!.secret), oauth_created_at: createdAt,
+    key_hash: hashSecret(parseKey(key.token)!.secret), oauth_created_at: createdAt, pending_until: pendingUntil,
   });
   return key;
 }
@@ -579,33 +590,46 @@ export async function listMobileDevices(userId: string): Promise<PersonalConnect
  * The app exchanged its code: the device is signed in. Its earlier sign-in
  * from the same device ends, and beyond `limit` devices the ones used longest
  * ago are signed out. Returns the device, or null when it is not a pending
- * device of this person.
+ * device of this person or another sign-in of the same device took its place
+ * meanwhile; the caller then revokes the connection.
+ *
+ * Exactly one sign-in of a device survives, also when two codes for it are
+ * exchanged at the same moment: each exchange claims the device's slot with a
+ * conditional write and signs out the connection it took the slot from. The
+ * last claim is the device; an exchange that finds the slot taken from it
+ * before it finished answers null, never tokens that are already dead.
  */
 export async function activateMobileDevice(userId: string, prefix: string, limit: number): Promise<PersonalConnection | null> {
   const store = getStore();
   const path = `${personalConnectionsPath(userId)}/${prefix}`;
   const device = await store.getDoc<Omit<PersonalConnection, 'id'>>(path);
-  if (!device || device.kind !== 'mobile_app' || device.revoked_at || !device.device_hash) return null;
-  const { pending_until: _pending, ...active } = device;
-  void _pending;
-  await store.setDoc(path, { ...active, last_used_at: new Date().toISOString() });
-  const others = (await listMobileDevices(userId)).filter(entry => entry.id !== prefix);
-  const replaced = others.filter(entry => entry.device_hash === device.device_hash);
+  if (!device || device.kind !== 'mobile_app' || device.revoked_at || !device.device_hash || !device.pending_until) return null;
+  const slot = deviceSlotPath(userId, device.device_hash);
+  let previous: string | null | undefined;
+  for (let attempt = 0; attempt < 8 && previous === undefined; attempt++) {
+    const current = await store.getDoc<DeviceSlot>(slot);
+    if (await store.compareAndReplaceDoc(slot, current, { connection_id: prefix, claimed_at: new Date().toISOString() } satisfies DeviceSlot)) {
+      previous = current?.connection_id ?? null;
+    }
+  }
+  if (previous === undefined) return null;
+  if (previous && previous !== prefix) await revokePersonalConnection(userId, previous);
+  // Conditional, so a sign-out that came meanwhile is never undone.
+  const lastUsedAt = new Date().toISOString();
+  const lookup = await store.compareAndUpdateDoc<ApiKeyLookupEntry>(paths.apiKeyLookupEntry(prefix), entry => !entry.revoked_at && entry.personal_user_id === userId, { pending_until: null });
+  const active = lookup && await store.compareAndUpdateDoc<Omit<PersonalConnection, 'id'>>(path, entry => !entry.revoked_at, { pending_until: null, last_used_at: lastUsedAt });
+  if (!active) return null;
   // Most recently used first: what is beyond the limit is at the end.
-  const kept = others.filter(entry => entry.device_hash !== device.device_hash);
-  for (const entry of [...replaced, ...kept.slice(Math.max(0, limit - 1))]) await revokePersonalConnection(userId, entry.id);
+  const kept = (await listMobileDevices(userId)).filter(entry => entry.id !== prefix && entry.id !== previous && entry.device_hash !== device.device_hash);
+  for (const entry of kept.slice(Math.max(0, limit - 1))) await revokePersonalConnection(userId, entry.id);
+  // Another exchange for the same device claimed the slot meanwhile: that one is the device.
+  if ((await store.getDoc<DeviceSlot>(slot))?.connection_id !== prefix) return null;
   return { ...active, id: prefix };
 }
 
-/**
- * Sign the person's devices out: all of them, or with `oidcSid` those whose
- * sign-in was approved in that session of the identity provider (with
- * `unrecorded`, also those that recorded none). Returns how many ended.
- * Approvals not completed yet end too.
- */
-export async function revokeMobileDevices(userId: string, only?: { oidcSid: string; unrecorded?: boolean }): Promise<number> {
-  const devices = (await listPersonalConnections(userId))
-    .filter(entry => entry.kind === 'mobile_app' && !entry.revoked_at && (!only || entry.oidc_sid === only.oidcSid || (only.unrecorded === true && !entry.oidc_sid)));
+/** Sign out every device of the person, approvals not completed yet included. Returns how many ended. */
+export async function revokeMobileDevices(userId: string): Promise<number> {
+  const devices = (await listPersonalConnections(userId)).filter(entry => entry.kind === 'mobile_app' && !entry.revoked_at);
   for (const device of devices) await revokePersonalConnection(userId, device.id);
   return devices.length;
 }

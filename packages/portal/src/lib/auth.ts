@@ -207,19 +207,6 @@ export async function currentAccountSessionId(cookies: AstroCookies): Promise<st
   return cookieHeader ? (await accountSession(cookies, cookieHeader))?.session.id ?? null : null;
 }
 
-/**
- * The identity provider's session (`sid`) this browser's sign-in began in, or
- * null: no account session, a sign-in without the provider, or a provider that
- * names no session. Read from the session row; it is never part of a session answer.
- */
-export async function currentProviderSessionId(cookies: AstroCookies): Promise<string | null> {
-  const id = await currentAccountSessionId(cookies);
-  const auth = getPortalAuth();
-  if (!id || !auth) return null;
-  const row = await (await auth.$context).adapter.findOne<{ signInProvider?: unknown; oidcSid?: unknown }>({ model: 'session', where: [{ field: 'id', value: id }] });
-  return typeof row?.signInProvider === 'string' && row.signInProvider && typeof row.oidcSid === 'string' && row.oidcSid ? row.oidcSid : null;
-}
-
 export function clearSession(cookies: AstroCookies): void {
   for (const name of [DEV_COOKIE, ...sessionCookieNames(), ...rememberCookieNames()]) cookies.delete(name, { path: '/' });
   clearOrganization(cookies);

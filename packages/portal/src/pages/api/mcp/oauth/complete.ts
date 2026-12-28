@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { getSession, currentProviderSessionId } from '../../../../lib/auth';
+import { getSession } from '../../../../lib/auth';
 import { createPersonalConnection, createMobileDevice, revokePersonalConnection } from '../../../../lib/api-keys';
 import { issueAuthorizationCode, AUTHORIZATION_CODE_TTL_MS } from '../../../../lib/mcp-tokens';
 import { consentError, consentAudience, requestedScope } from '../../../../lib/mcp-consent';
@@ -65,9 +65,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     // Site yet: the app creates an Organization and accepts invitations.
     const device = requestedDevice(params);
     if (typeof device === 'string') return new Response(device, { status: 400 });
-    // The identity provider's session of this browser, so its sign-out there ends the device too.
-    const oidcSid = await currentProviderSessionId(cookies).catch(fallBack('mcp-oauth/complete/currentProviderSessionId', null));
-    const created = await createMobileDevice(session.userId, { hash: deviceHash(session.userId, device.id), name: device.name, platform: device.platform, oidcSid }, AUTHORIZATION_CODE_TTL_MS);
+    const created = await createMobileDevice(session.userId, { hash: deviceHash(session.userId, device.id), name: device.name, platform: device.platform }, AUTHORIZATION_CODE_TTL_MS);
     try {
       const { token } = await issueAuthorizationCode({ apiKey: created.token, audience: consentAudience(params, request),
         pkce: params.get('code_challenge')!, redirectUri: params.get('redirect_uri')!, clientId: MOBILE_CLIENT_ID, scope: 'mobile' });

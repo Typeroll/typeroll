@@ -7,7 +7,7 @@ import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { getStore } from '../../lib/datastore';
 import { rememberOrganization } from '../../lib/organization-session';
 import { issueAuthorizationCode, issueToken, parseClientId, signClientId, verifyToken } from '../../lib/mcp-tokens';
-import { createPersonalConnection, listMobileDevices, listPersonalConnections, revokePersonalConnection, verifyApiToken } from '../../lib/api-keys';
+import { activateMobileDevice, createMobileDevice, createPersonalConnection, listMobileDevices, listPersonalConnections, revokePersonalConnection, verifyApiToken } from '../../lib/api-keys';
 import { requireAnyApiKey, requireApiKey } from '../../lib/api-auth';
 import { apiCaller } from '../../lib/chat/callers';
 import { enforceCsrf } from '../../lib/csrf';
@@ -16,9 +16,8 @@ import { validRedirectUri } from '../../lib/mcp-consent';
 
 const session = vi.hoisted(() => ({
   value: { userId: 'person', email: 'person@example.test', orgId: 'org', authSource: 'account', signedInAtMs: Date.now() } as Record<string, unknown> | null,
-  sid: null as string | null,
 }));
-vi.mock('../../lib/auth', () => ({ getSession: async () => session.value && { ...session.value }, currentProviderSessionId: async () => session.sid }));
+vi.mock('../../lib/auth', () => ({ getSession: async () => session.value && { ...session.value } }));
 
 const { POST: complete } = await import('../../pages/api/mcp/oauth/complete');
 const { POST: tokenRoute } = await import('../../pages/api/mcp/oauth/token');
@@ -82,7 +81,6 @@ beforeEach(async () => {
   vi.stubEnv('PORTAL_PUBLIC_URL', origin);
   vi.stubEnv('MCP_OAUTH_SIGNING_KEY', 'synthetic-mobile-app-signing-key-32-characters!!');
   session.value = { userId: 'person', email: 'person@example.test', orgId: 'org', authSource: 'account', signedInAtMs: Date.now() };
-  session.sid = null;
   const store = getStore();
   await store.setDoc(paths.org('org'), { name: 'Example Organization', roles_enforced: true });
   await store.setDoc(`${paths.members('org')}/person`, { role: 'editor' });
@@ -184,7 +182,7 @@ describe('the code exchange', () => {
     expect(verifyToken(tokens.access_token, `${origin}/api/mcp`)).toBeNull();
     const [device] = await listMobileDevices('person');
     expect(device).toMatchObject({ id: tokens.device!.id, name: 'Pascal’s iPhone', kind: 'mobile_app', platform: 'ios', device_hash: deviceHash('person', DEVICE) });
-    expect(device).not.toHaveProperty('pending_until');
+    expect(device!.pending_until ?? null).toBeNull();
     expect(JSON.stringify(await getStore().listDocs('personal_connections/person/connections'))).not.toContain(DEVICE);
   });
 
@@ -216,6 +214,53 @@ describe('the code exchange', () => {
     const { token: forged } = await issueAuthorizationCode({ apiKey: plain, audience, pkce: challenge, redirectUri: MOBILE_REDIRECT_URI, clientId: MOBILE_CLIENT_ID, scope: 'mobile' });
     expect((await exchange(forged)).status).toBe(400);
     expect(await verifyApiToken(plain)).toBeNull();
+  });
+
+  it('signs in exactly one device when two codes for the same device are exchanged at the same moment', async () => {
+    for (let round = 0; round < 3; round++) {
+      const codes = [await approve(), await approve(), await approve()];
+      const responses = await Promise.all(codes.map(code => exchange(code)));
+      const answered = await Promise.all(responses.map(async response => ({ status: response.status, body: await response.json() as Partial<Tokens> & { error?: string } })));
+      const devices = await listMobileDevices('person');
+      expect(devices, `round ${round}`).toHaveLength(1);
+      // Whoever was answered 200 holds tokens that work, and they are the listed device's; the others were refused.
+      const working = [];
+      for (const answer of answered) {
+        if (answer.status !== 200) { expect(answer.body.error).toBe('invalid_grant'); continue; }
+        if (await reads(answer.body.access_token!)) working.push(answer.body);
+        else expect(answer.body.device!.id, 'a 200 whose tokens are dead').toBe('never');
+      }
+      expect(working.map(tokens => tokens.device!.id)).toEqual([devices[0]!.id]);
+      expect((await refresh(working[0]!.refresh_token!)).status).toBe(200);
+      expect((await listPersonalConnections('person')).filter(entry => entry.kind === 'mobile_app' && !entry.revoked_at)).toHaveLength(1);
+    }
+  });
+
+  it('a later sign-in of the same device still replaces the earlier one', async () => {
+    const first = await signIn();
+    const second = await signIn();
+    expect(await reads(first.access_token)).toBe(false);
+    expect(await reads(second.access_token)).toBe(true);
+    expect((await listMobileDevices('person')).map(device => device.id)).toEqual([second.device!.id]);
+    // A code cannot be activated twice, and a signed-out device cannot be activated again.
+    expect(await activateMobileDevice('person', second.device!.id, MAX_ACTIVE_DEVICES)).toBeNull();
+    expect(await activateMobileDevice('person', first.device!.id, MAX_ACTIVE_DEVICES)).toBeNull();
+    expect(await reads(second.access_token)).toBe(true);
+  });
+
+  it('an approval whose code was never exchanged is no credential once the code has expired', async () => {
+    const pending = await createMobileDevice('person', { hash: deviceHash('person', DEVICE), name: 'Phone' }, 600_000);
+    expect(await getStore().getDoc(paths.apiKeyLookupEntry(pending.prefix))).toMatchObject({ pending_until: expect.any(String) });
+    expect(await verifyApiToken(pending.token)).not.toBeNull();
+    vi.useFakeTimers({ now: Date.now() + 10 * 60_000 + 1000, toFake: ['Date'] });
+    expect(await verifyApiToken(pending.token)).toBeNull();
+    // Also inside a token someone managed to wrap it in, and it cannot be activated any more.
+    expect(await reads(issueToken({ apiKey: pending.token, audience, kind: 'access', clientId: MOBILE_CLIENT_ID, scope: 'mobile' }).token)).toBe(false);
+    vi.useRealTimers();
+    const active = await signIn();
+    expect(await getStore().getDoc(paths.apiKeyLookupEntry(active.device!.id))).toMatchObject({ pending_until: null });
+    vi.useFakeTimers({ now: Date.now() + 60 * 60_000, toFake: ['Date'] });
+    expect((await refresh(active.refresh_token)).status).toBe(200);
   });
 
   it('leaves no device behind for an approval that was never completed', async () => {
@@ -429,12 +474,6 @@ describe('devices', () => {
     expect(await reads(oldest.access_token)).toBe(false);
     expect(await reads(newest.access_token)).toBe(true);
     expect((await listPersonalConnections('person')).filter(entry => entry.kind === 'api_token' && !entry.revoked_at)).toHaveLength(20);
-  });
-
-  it('records the identity provider’s session of the approving browser', async () => {
-    session.sid = 'provider-session-1';
-    const tokens = await signIn();
-    expect((await listMobileDevices('person'))[0]).toMatchObject({ id: tokens.device!.id, oidc_sid: 'provider-session-1' });
   });
 
   it('accepts a plain one-line name only', () => {

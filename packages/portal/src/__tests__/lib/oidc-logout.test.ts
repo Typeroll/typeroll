@@ -83,9 +83,9 @@ async function receive(auth: PortalAuth, request: Request) {
   return receiveBackchannelLogout(request, { auth, oidc: OIDC, store: () => store, revokeDevices: revokeMobileDevices });
 }
 
-/** A device of the Typeroll app, signed in from a browser session of the provider session `sid` (none: no recorded one). */
-async function device(userId: string, name: string, sid?: string) {
-  const key = await createMobileDevice(userId, { hash: deviceHash(userId, `${name}-0123456789abcdef`), name, oidcSid: sid ?? null }, 600_000);
+/** A signed-in device of the Typeroll app. */
+async function device(userId: string, name: string) {
+  const key = await createMobileDevice(userId, { hash: deviceHash(userId, `${name}-0123456789abcdef`), name }, 600_000);
   await activateMobileDevice(userId, key.prefix, 20);
   return key.token;
 }
@@ -250,9 +250,9 @@ describe('back-channel logout', () => {
     const auth = portalAuth();
     const ada = (await sessionUser(await providerSignIn(auth, ADA, 'op-1')))!;
     const grace = (await sessionUser(await providerSignIn(auth, GRACE, 'op-2')))!;
-    const phone = await device(ada.id, 'phone', 'op-1');
+    const phone = await device(ada.id, 'phone');
     const tablet = await device(ada.id, 'tablet');
-    const theirs = await device(grace.id, 'phone', 'op-2');
+    const theirs = await device(grace.id, 'phone');
     const connection = await createPersonalConnection(ada.id, 'MCP: client');
     expect((await receive(auth, form(provider.logoutToken({ sub: ADA.sub })))).status).toBe(200);
     expect(await signedIn(phone)).toBe(false);
@@ -262,38 +262,32 @@ describe('back-channel logout', () => {
     expect(await signedIn(connection.token)).toBe(true);
   });
 
-  it('signs out the devices approved in the provider session a token names by sid, and keeps the others', async () => {
+  it('leaves devices alone for a token that names a provider session: one browser signing out', async () => {
     const auth = portalAuth();
     const browser = await providerSignIn(auth, ADA, 'op-here');
     const ada = (await sessionUser(browser))!;
-    await providerSignIn(auth, ADA, 'op-elsewhere');
-    const here = await device(ada.id, 'phone', 'op-here');
-    const elsewhere = await device(ada.id, 'tablet', 'op-elsewhere');
-    const unrecorded = await device(ada.id, 'old-phone');
-    // Another person's token with this sid ends nothing of Ada's.
-    expect((await receive(auth, form(provider.logoutToken({ sub: GRACE.sub, sid: 'op-here' })))).status).toBe(200);
-    expect(await signedIn(here)).toBe(true);
-    expect((await receive(auth, form(provider.logoutToken({ sid: 'op-here' })))).status).toBe(200);
+    const elsewhere = await providerSignIn(auth, ADA, 'op-elsewhere');
+    const phone = await device(ada.id, 'phone');
+    for (const claims of [{ sid: 'op-here' }, { sub: ADA.sub, sid: 'op-elsewhere' }, { sub: ADA.sub, sid: 'op-unknown' }]) {
+      expect((await receive(auth, form(provider.logoutToken(claims)))).status).toBe(200);
+      expect(await signedIn(phone), JSON.stringify(claims)).toBe(true);
+    }
+    // The browser sessions those tokens name did end.
     expect(await sessionUser(browser)).toBeNull();
-    expect(await signedIn(here)).toBe(false);
-    expect(await signedIn(elsewhere)).toBe(true);
-    expect(await signedIn(unrecorded)).toBe(true);
+    expect(await sessionUser(elsewhere)).toBeNull();
   });
 
-  it('signs out a device whose approving browser already signed out here, with the devices that recorded no provider session', async () => {
+  it('leaves a device alone when the browser that approved it already signed out here and the provider names its session', async () => {
     const auth = portalAuth();
-    const leaving = await providerSignIn(auth, ADA, 'op-leaving');
-    const ada = (await sessionUser(leaving))!;
-    await providerSignIn(auth, ADA, 'op-staying');
-    const left = await device(ada.id, 'phone', 'op-leaving');
-    const staying = await device(ada.id, 'tablet', 'op-staying');
-    const unrecorded = await device(ada.id, 'old-phone');
-    const ended = (await sessions()).find(session => session.oidcSid === 'op-leaving')!;
-    await store.deleteDoc(`auth_session/${ended.id}`);
-    expect((await receive(auth, form(provider.logoutToken({ sub: ADA.sub, sid: 'op-leaving' })))).status).toBe(200);
-    expect(await signedIn(left)).toBe(false);
-    expect(await signedIn(unrecorded)).toBe(false);
-    expect(await signedIn(staying)).toBe(true);
+    const browser = await providerSignIn(auth, ADA, 'op-1');
+    const phone = await device((await sessionUser(browser))!.id, 'phone');
+    for (const row of await sessions()) await store.deleteDoc(`auth_session/${row.id}`);
+    expect((await receive(auth, form(provider.logoutToken({ sid: 'op-1' })))).status).toBe(200);
+    expect((await receive(auth, form(provider.logoutToken({ sub: ADA.sub, sid: 'op-1' })))).status).toBe(200);
+    expect(await signedIn(phone)).toBe(true);
+    // Signed out everywhere at the provider: the device goes.
+    expect((await receive(auth, form(provider.logoutToken({ sub: ADA.sub })))).status).toBe(200);
+    expect(await signedIn(phone)).toBe(false);
   });
 
   it('ends sessions only: API keys and connections stay', async () => {
