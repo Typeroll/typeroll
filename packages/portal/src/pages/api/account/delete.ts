@@ -7,7 +7,8 @@
 // browser session: no API key, personal token, AI connection or device of the
 // Typeroll app can delete an account. The person types their address, and
 // confirms their password when their sign-in is more than ten minutes old
-// (lib/password-confirmation.ts). The last owner of an Organization is refused.
+// (lib/password-confirmation.ts). The last owner of an Organization is refused
+// before anything changes.
 // The answer is a redirect back to the page, which shows the result.
 
 import type { APIRoute } from 'astro';
@@ -41,7 +42,10 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     return asksForPassword(code) ? back(code!) : refused;
   }
   const removal = await removeAccount({ userId: session.userId, email: session.email, orgId: session.orgId }, 'core');
-  if (!removal.ok) return back(removal.code === 'last_owner' ? 'last_owner' : 'try_again');
+  if (!removal.ok) {
+    // What already happened is said on the page: nothing for a refusal, ended credentials otherwise.
+    return back(removal.code === 'last_owner' ? 'last_owner' : removal.code === 'incomplete' ? 'incomplete' : removal.code === 'try_again' && removal.changed ? 'try_again_signed_out' : 'try_again');
+  }
   clearSession(cookies);
   return back('deleted');
 };

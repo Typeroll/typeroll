@@ -68,10 +68,10 @@ type SiteDoc = Site & { id: string };
 
 /**
  * Why a kept answer was dropped. `session_ended`: the person signed out, or a session of theirs ended otherwise, which
- * does not change their access. `forget` (Core forgets the person) and `organization_created` (a sign-in created an
- * Organization of theirs) may change it. A marker without a reason (an older Core) counts as one that may.
+ * does not change their access. `forget` (Core forgets the person), `organization_created` (a sign-in created an
+ * Organization of theirs) and `access_changed` (the provider reported a change, ./access-events.ts) may change it. A marker without a reason (an older Core) counts as one that may.
  */
-export type AccessDropReason = 'session_ended' | 'forget' | 'organization_created';
+export type AccessDropReason = 'session_ended' | 'forget' | 'organization_created' | 'access_changed';
 
 /**
  * The kept answer every isolate reads, or the marker of a dropped one. Expiry is checked here; `delete_at` only cleans
@@ -114,7 +114,8 @@ let descriptionEpoch = 0;
 
 /** Tests: a new collection after each reset, so answers kept by an earlier test are not seen. */
 let testCollection = '';
-const sharedPath = (userId: string) => `${PORTAL_AUTH_PREFIX}_access_answers${testCollection}/${userId}`;
+const sharedCollection = () => `${PORTAL_AUTH_PREFIX}_access_answers${testCollection}`;
+const sharedPath = (userId: string) => `${sharedCollection()}/${userId}`;
 
 /** Tests: this isolate starts over, as a new isolate would; answers kept for every isolate stay. */
 export function _newIsolateForTests(): void {
@@ -165,6 +166,22 @@ export async function forgetCachedAccess(userId: string, reason: AccessDropReaso
     }),
     forgetNavigation(userId),
   ]);
+}
+
+/**
+ * The provider reported that access in an Organization changed for everyone (./access-events.ts): drop the kept
+ * answer of every person whose answer names it, and what this isolate keeps about its people. With `orgId` null
+ * (the provider's Organization could not be matched to one here) every kept answer is dropped: asking again is
+ * always right. Returns how many answers were dropped. A copy another isolate already holds may answer there
+ * until it expires (ACCESS_CACHE_MS), as after any drop.
+ */
+export async function forgetOrganizationAccess(orgId: string | null): Promise<number> {
+  for (const key of [...peopleCache.keys()]) if (orgId === null || key.startsWith(`[${JSON.stringify(orgId)},`)) peopleCache.delete(key);
+  const names = (value: unknown) => orgId === null || (isKnown(value) && value.organizations.some(organization => organization.id === orgId));
+  const people = new Set<string>([...cache].filter(([, kept]) => names(kept.value)).map(([userId]) => userId));
+  for (const doc of await getStore().listDocs<SharedAccess>(sharedCollection())) if (doc.value !== undefined && names(doc.value)) people.add(doc.id);
+  for (const userId of people) await forgetCachedAccess(userId, 'access_changed');
+  return people.size;
 }
 
 /**

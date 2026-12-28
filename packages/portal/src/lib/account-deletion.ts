@@ -4,14 +4,18 @@
 // account on the portal page ACCOUNT_DELETION_PATH (pages/account/delete.astro,
 // POST /api/account/delete). With provider-only sign-in the account is the
 // identity provider's: the person deletes it there, and the provider tells
-// Typeroll with a signed event (access-provider/account-events.ts).
+// Typeroll with a signed event (access-provider/access-events.ts).
 //
-// What a deletion removes, in this order, so that a failure part way never
-// leaves a removed person with access:
+// Before anything changes, every Organization of the person is checked: the
+// only owner of one is refused (lib/members.ts), and the account is then
+// exactly as it was. What a deletion removes, in this order, so that a failure
+// part way never leaves a removed person with access:
 //   1. every delegated credential stops (personal API tokens, AI connections,
 //      devices of the Typeroll app), by the account's `credentialsValidAfter`;
-//   2. the person's memberships: of Organizations (the last owner is refused
-//      before anything changes, lib/members.ts) and of single Sites;
+//   2. the person's memberships: of Organizations and of single Sites. Should
+//      the last other owner of one leave in this very moment, the deletion
+//      stops as `incomplete`: credentials have ended and some memberships may
+//      be gone, the account and that Organization stay, and the page says so;
 //   3. the records of their connections and devices, and the indexes that
 //      only point to their memberships;
 //   4. the account: its sessions, its logins and the user record. An external
@@ -22,6 +26,13 @@
 // What stays: the content the person made and the history of what they did
 // belong to the Organization, and Organization and Site API keys they created
 // keep working until someone revokes them (as when a member is removed).
+// History that names the person (audit entries, who created or changed
+// something) keeps their user id and, where it was recorded, their name or
+// address. Their conversations with the built-in assistant stay stored with
+// the Site version they belong to (lib/chat/conversations.ts): only the person
+// could read them, so nobody can afterwards, and they are erased with the
+// version or the Site. There is no index of a person's conversations to
+// delete them by.
 
 import { paths, type Member } from '@typeroll/shared';
 import { forgetProviderPerson } from './access-provider/sign-in';
@@ -40,8 +51,13 @@ export type AccountRemoval =
   | { ok: true }
   /** The person is the only owner of these Organizations; nothing was changed. */
   | { ok: false; code: 'last_owner'; organizations: OrganizationName[] }
-  /** The members changed meanwhile, or the access provider could not let go; try again. */
-  | { ok: false; code: 'try_again' }
+  /**
+   * Another owner left while the deletion ran: the person's credentials have ended and they may have left other
+   * Organizations, but they are now the only owner of these, and the account stays.
+   */
+  | { ok: false; code: 'incomplete'; organizations: OrganizationName[] }
+  /** The members changed meanwhile, or the access provider could not let go; try again. `changed`: credentials have ended already. */
+  | { ok: false; code: 'try_again'; changed?: boolean }
   | { ok: false; code: 'not_found' };
 
 const USER_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -98,8 +114,8 @@ export async function removeAccount(person: { userId: string; email?: string | n
       } catch (error) {
         // Another owner left meanwhile, or the members changed while saving.
         if (error instanceof MemberError) return error.code === 'last_owner'
-          ? { ok: false, code: 'last_owner', organizations: [{ id: organization.id, name: organization.name }] }
-          : { ok: false, code: 'try_again' };
+          ? { ok: false, code: 'incomplete', organizations: [{ id: organization.id, name: organization.name }] }
+          : { ok: false, code: 'try_again', changed: true };
         throw error;
       }
     }
@@ -120,6 +136,7 @@ export async function removeAccount(person: { userId: string; email?: string | n
     if (!connection.revoked_at) await revokePersonalConnection(userId, connection.id);
     await store.deleteDoc(`personal_connections/${encodeURIComponent(userId)}/connections/${connection.id}`);
   }
+  for (const slot of await store.listDocs(`personal_connections/${encodeURIComponent(userId)}/devices`)) await store.deleteDoc(`personal_connections/${encodeURIComponent(userId)}/devices/${slot.id}`);
   await store.deleteDoc(`personal_connections/${encodeURIComponent(userId)}`).catch(ignoreError('account-deletion/removeAccount/connections'));
   for (const entry of await store.listDocs(paths.userSiteMemberships(userId))) await store.deleteDoc(`${paths.userSiteMemberships(userId)}/${entry.id}`).catch(ignoreError('account-deletion/removeAccount/siteIndex'));
   await store.deleteDoc(paths.userSiteMembershipsRoot(userId)).catch(ignoreError('account-deletion/removeAccount/siteIndexRoot'));
@@ -130,9 +147,9 @@ export async function removeAccount(person: { userId: string; email?: string | n
     await (await auth.$context).internalAdapter.deleteUser(userId);
   } catch (error) {
     console.error(JSON.stringify({ event: 'account_deletion_incomplete', user_id: userId, error: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }));
-    return { ok: false, code: 'try_again' };
+    return { ok: false, code: 'try_again', changed: true };
   }
-  if (await store.getDoc(userPath)) return { ok: false, code: 'try_again' };
+  if (await store.getDoc(userPath)) return { ok: false, code: 'try_again', changed: true };
   console.log(JSON.stringify({ event: 'account_deleted', user_id: userId, by: memberships === 'core' ? 'person' : 'provider' }));
   return { ok: true };
 }
