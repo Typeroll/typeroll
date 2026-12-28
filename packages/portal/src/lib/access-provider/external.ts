@@ -23,6 +23,7 @@
 // a change (`fresh`, e.g. moving a Site to another access group) ask the
 // provider again whatever is kept, and keep the new answer.
 
+import { ACCOUNT_DELETED_AT_PROVIDER, providerNoLongerKnows } from './unlinked';
 import { fallBack, logSkipped } from '../runtime/error-log';
 import { joinOwn, RequestOwned } from '../runtime/request-owned';
 import { randomUUID } from 'node:crypto';
@@ -662,7 +663,11 @@ async function load(service: AccessProviderMethods, userId: string): Promise<Kno
   if (result?.ok !== true) {
     const code = result?.ok === false ? result.error?.code : 'invalid_response';
     console.error(JSON.stringify({ event: 'access_provider_refused', code: typeof code === 'string' ? code.slice(0, 80) : 'unknown' }));
-    if (code === 'sign_in_required') throw AccessProviderFailure.signInRequired();
+    // The provider no longer knows the person: their devices end, or their account when it says the account is gone (./unlinked.ts).
+    if (code === 'sign_in_required' || code === ACCOUNT_DELETED_AT_PROVIDER) {
+      await providerNoLongerKnows(userId, code === ACCOUNT_DELETED_AT_PROVIDER ? ACCOUNT_DELETED_AT_PROVIDER : 'sign_in_required');
+      throw AccessProviderFailure.signInRequired();
+    }
     throw AccessProviderFailure.unavailable();
   }
   return { organizations: await knownOrganizations(result.value) };

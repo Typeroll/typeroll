@@ -44,12 +44,14 @@ let mail: string[];
 let forget: AccessProviderMethods['forget'];
 let organizations: Array<Record<string, unknown>>;
 let accessCalls: string[];
+/** What the provider's `access` refuses with, per user id. */
+const refusals = new Map<string, string>();
 const service: AccessProviderMethods = {
   describe: async () => ({ ok: true, value: { api: ACCESS_PROVIDER_API, version: ACCESS_PROVIDER_VERSION, name: 'Example Accounts', manage_url: null } }),
   members: async () => ({ ok: true, value: { members: [] } }),
   forget: input => forget(input),
   signedIn: async () => ({ ok: true, value: { stored: true } }),
-  access: async person => { accessCalls.push(person.user_id); return { ok: true, value: { organizations } } as never; },
+  access: async person => { accessCalls.push(person.user_id); return (refusals.get(person.user_id) ? { ok: false, error: { code: refusals.get(person.user_id), status: 401, message: 'refused' } } : { ok: true, value: { organizations } }) as never; },
   organizationFor: async ({ provider_organization_id }) => ({ ok: true, value: { organization: provider_organization_id === 'provider-acme' ? { id: 'acme', default_group_id: 'team' } : null } }),
 };
 const ACCESS_CHANGED = 'urn:example:event:access-changed';
@@ -138,6 +140,7 @@ beforeEach(() => {
   forget = async () => ({ ok: true, value: { forgotten: true } });
   organizations = [];
   accessCalls = [];
+  refusals.clear();
   _setAccountMailSenderForTests(async message => { mail.push(message.text); });
   provider = fakeOidcProvider();
   vi.stubGlobal('fetch', provider.fetch);
@@ -534,5 +537,75 @@ describe('events from the identity provider', () => {
       .toEqual({ accessChanged: 'urn:example:event:tool-access-changed', accountDeleted: 'https://id.example.test/events/account-deleted' });
     for (const value of ['account-deleted', 'urn:', 'urn:a b', `urn:${'x'.repeat(200)}`, 'urn:x"y']) expect(() => accessEventNames({ ACCESS_PROVIDER_EVENT_ACCOUNT_DELETED: value }), value).toThrow();
     expect(() => accessEventNames({ ACCESS_PROVIDER_EVENT_ACCESS_CHANGED: 'urn:example:event:x', ACCESS_PROVIDER_EVENT_ACCOUNT_DELETED: 'urn:example:event:x' })).toThrow();
+  });
+});
+
+describe('when the provider no longer knows a person (on access, never on a schedule)', () => {
+  const acme = { id: 'acme', name: 'Acme', role: 'editor', groups: [{ id: 'team', name: 'Team', default: true, internal: true, capabilities: ['typeroll.site.read'] }] };
+  const ask = (userId: string) => accessDecisions().organizationRole(userId, 'acme');
+  const setUp = async () => {
+    const auth = configure('provider_only');
+    organizations = [acme];
+    await store.setDoc(paths.org('acme'), { name: 'Acme', slug: 'acme', plan: 'free' });
+    const ada = await providerSignIn(auth, ADA);
+    const grace = await providerSignIn(auth, GRACE);
+    return { auth, ada, grace, phone: await device(ada.userId), connection: (await createPersonalConnection(ada.userId, 'Assistant')).token, theirs: await device(grace.userId) };
+  };
+  /** Another server, and no answer kept for anyone: the next question reaches the provider. */
+  const fresh = async (...userIds: string[]) => { _newIsolateForTests(); for (const userId of userIds) await store.deleteDoc(_sharedAccessPathForTests(userId)); };
+
+  it('an ended link signs out the person’s devices and deletes nothing: they may sign in again', async () => {
+    const { auth, ada, grace, phone, connection, theirs } = await setUp();
+    await fresh(ada.userId);
+    refusals.set(ada.userId, 'sign_in_required');
+    await expect(ask(ada.userId)).rejects.toMatchObject({ code: 'access_sign_in_required' });
+    expect(await verifyApiToken(phone)).toBeNull();
+    // The account, its session and its other connections stay: the same answer is given to someone who only removed the link.
+    expect(await store.getDoc(`auth_user/${ada.userId}`)).not.toBeNull();
+    expect(await sessionUser(ada.browser)).toMatchObject({ email: ADA.email });
+    expect(await verifyApiToken(connection)).not.toBeNull();
+    expect(await verifyApiToken(theirs)).not.toBeNull();
+    expect(await sessionUser(grace.browser)).toMatchObject({ email: GRACE.email });
+    // Signing in again is the same account; the device stays signed out until the person signs it in again.
+    refusals.clear();
+    expect((await providerSignIn(auth, ADA)).userId).toBe(ada.userId);
+    expect(await verifyApiToken(phone)).toBeNull();
+  });
+
+  it('a provider that says the account is gone has it removed here, as its lost event would have', async () => {
+    const { ada, grace, phone, connection, theirs } = await setUp();
+    await fresh(ada.userId);
+    forget = async () => ({ ok: false, error: { code: 'provider_unavailable', status: 503, message: 'already gone' } });
+    refusals.set(ada.userId, 'account_deleted');
+    await expect(ask(ada.userId)).rejects.toMatchObject({ code: 'access_sign_in_required' });
+    expect(await store.getDoc(`auth_user/${ada.userId}`)).toBeNull();
+    expect(await sessionUser(ada.browser)).toBeNull();
+    expect(await verifyApiToken(phone)).toBeNull();
+    expect(await verifyApiToken(connection)).toBeNull();
+    expect((await users()).map(user => user.id)).toEqual([grace.userId]);
+    expect(await verifyApiToken(theirs)).not.toBeNull();
+  });
+
+  it('a provider that cannot answer, or answers anything else, changes nothing', async () => {
+    const { ada, phone } = await setUp();
+    for (const code of ['provider_unavailable', 'invalid_request', 'deleted', 'ACCOUNT_DELETED', 'not_found']) {
+      await fresh(ada.userId);
+      refusals.set(ada.userId, code);
+      await expect(ask(ada.userId), code).rejects.toMatchObject({ code: 'access_provider_unavailable' });
+      expect(await store.getDoc(`auth_user/${ada.userId}`), code).not.toBeNull();
+      expect(await verifyApiToken(phone), code).not.toBeNull();
+    }
+  });
+
+  it('does nothing without provider-only sign-in', async () => {
+    configure('standard');
+    const { providerNoLongerKnows } = await import('../../lib/access-provider/unlinked');
+    const auth = getPortalAuth()!;
+    const { userId } = await passwordSession(auth, 'pat@example.test');
+    const phone = await device(userId);
+    await providerNoLongerKnows(userId, 'account_deleted');
+    await providerNoLongerKnows(userId, 'sign_in_required');
+    expect(await store.getDoc(`auth_user/${userId}`)).not.toBeNull();
+    expect(await verifyApiToken(phone)).not.toBeNull();
   });
 });
