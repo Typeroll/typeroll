@@ -428,11 +428,11 @@ describe('operator alert', () => {
 describe('language', () => {
   it('answers a Dutch visitor in Dutch before the site is known, and offers Dutch defaults', async () => {
     const { requestLanguage } = await import('../../pages/api/forms/submit');
-    expect(['nl-NL,nl;q=0.9,en;q=0.8', 'nl-BE', 'sv-SE,sv;q=0.9', 'de-DE,de', '', null].map(requestLanguage)).toEqual(['nl', 'nl', 'sv', 'en', 'en', 'en']);
+    expect(['nl-NL,nl;q=0.9,en;q=0.8', 'nl-BE', 'sv-SE,sv;q=0.9', 'fi-FI,fi', '', null].map(requestLanguage)).toEqual(['nl', 'nl', 'sv', 'en', 'en', 'en']);
     const { visitorEmailDefaults } = await import('../../lib/forms/success-email');
     expect(visitorEmailDefaults('nl-BE').subject).toBe('Bedankt voor je bericht');
     expect(visitorEmailDefaults('sv').subject).toBe('Tack för ditt meddelande');
-    expect(visitorEmailDefaults('de').subject).toBe('Thanks for your message');
+    expect(visitorEmailDefaults('fi').subject).toBe('Thanks for your message');
   });
 });
 

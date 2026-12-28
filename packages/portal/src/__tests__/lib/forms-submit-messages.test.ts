@@ -1,6 +1,8 @@
 // Visitor-facing messages of the submit endpoint follow the site's language
-// (sv or en) once the token names the site, and the request's
-// Accept-Language before that. Machine codes never change.
+// (English, Swedish, Dutch, German, French or Spanish) once the token names
+// the site, and the request's Accept-Language before that. Machine codes
+// never change.
+import { MAIN_VERSION_ID, formMessage } from '@typeroll/shared';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { paths } from '@typeroll/shared';
@@ -114,8 +116,50 @@ describe('submit endpoint messages', () => {
     expect(page).toContain('Formuläret saknar uppgifter. Ladda om sidan och försök igen.');
   });
 
+  it('answers in German, French and Spanish on such a site, whatever render version it was published at', async () => {
+    for (const [language, tooFast, expired] of [
+      ['de-AT', 'Warten Sie einen Moment und versuchen Sie es erneut.', 'Die Sitzung ist abgelaufen. Laden Sie die Seite neu.'],
+      ['fr-CA', 'Patientez un instant et réessayez.', 'La session a expiré. Rechargez la page.'],
+      ['es-MX', 'Espere un momento e inténtelo de nuevo.', 'La sesión ha caducado. Vuelva a cargar la página.'],
+    ]) {
+      for (const renderVersion of [45, 46]) {
+        const { token, freshState } = await setup(language);
+        const { getStore } = await import('../../lib/datastore');
+        // These answers are not frozen in a publication: a page published at
+        // render version 45, whose own texts are English, gets them too.
+        await getStore().setDoc(paths.settings(ORG, SITE), { language, render_version: renderVersion });
+        await getStore().setDoc(paths.version(ORG, SITE, MAIN_VERSION_ID), { name: 'Main', kind: 'main', created_at: 'x', last_deployed_render_version: renderVersion });
+        const fast = await runtimePost({ _token: token, _state: freshState, _rv: String(renderVersion), message: 'x' });
+        expect(fast.status).toBe(429);
+        expect((await fast.json()).errors).toEqual([{ field: null, code: 'too_fast', message: tooFast }]);
+        const stale = await runtimePost({ _token: token, _state: 'forged', _rv: String(renderVersion), message: 'x' });
+        expect((await stale.json()).errors).toEqual([{ field: null, code: 'bad_state', message: expired }]);
+        // Validation messages and the page shown without JavaScript.
+        const invalid = await submit(new URLSearchParams({ _token: token, name: '' }), { 'accept-language': 'en-US' });
+        const page = await invalid.text();
+        expect(page).toContain(`<html lang="${language}">`);
+        expect(page).toContain(formMessage('page_error', language));
+        expect(page).not.toContain('Name is required');
+      }
+    }
+  });
+
+  it('answers a German, French or Spanish visitor in that language before the token names the site', async () => {
+    await setup('en');
+    for (const [header, message] of [
+      ['de-DE,de;q=0.9,en;q=0.8', 'Das Formular ist nicht mehr gültig. Laden Sie die Seite neu und versuchen Sie es erneut.'],
+      ['fr-CA,fr;q=0.9', 'Le formulaire n’est plus valide. Rechargez la page et réessayez.'],
+      ['es-MX', 'El formulario ya no es válido. Vuelva a cargar la página e inténtelo de nuevo.'],
+    ]) {
+      const refused = await submit(JSON.stringify({ token: 'orgone.mysite.lead.forged', data: {} }), { 'content-type': 'application/json', 'accept-language': header });
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toEqual({ error: message });
+    }
+  });
+
   it('reads the first Accept-Language choice only', async () => {
     const { requestLanguage } = await import('../../pages/api/forms/submit');
+    expect(['de', 'de-AT,de;q=0.9', 'fr-CA', 'es-MX,es;q=0.9,en;q=0.8', 'nl-BE', 'en-US,de;q=0.9', 'fi,de;q=0.9'].map(requestLanguage)).toEqual(['de', 'de', 'fr', 'es', 'nl', 'en', 'en']);
     expect(requestLanguage('sv-SE,sv;q=0.9')).toBe('sv');
     expect(requestLanguage('SV')).toBe('sv');
     expect(requestLanguage('en-GB,sv;q=0.8')).toBe('en');

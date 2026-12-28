@@ -1,7 +1,8 @@
 // The form editor's check that a success message does not promise an email
 // the form never sends (F062), and the texts of a new email to the visitor in
-// the site's language. Dependency-free so the editor can import it.
+// the site's language. Imports no server code, so the editor can import it.
 
+import { formLanguage } from '@typeroll/shared';
 import { hasSubmittedRecipient } from '../email/submitted-recipient';
 
 /** Words that promise an email: email, e-mail, mail, inbox, and Swedish e-post, epost, mejl, inkorg. */
@@ -28,13 +29,14 @@ export function successEmailWarning(form: { success_message?: string; success_re
   return 'The success message mentions an email, but this form sends no email to the visitor. Add an email to the visitor under Actions, or change the message.';
 }
 
-/** Subject and body of a new email to the visitor, in the site's language (Swedish, Dutch, or English for every other language). */
+/** Subject and body of a new email to the visitor, in the site's form language (English for a language without form texts). */
 export function visitorEmailDefaults(lang: string | undefined): { subject: string; body: string } {
-  // As formLanguage in @typeroll/shared, kept here so this file stays dependency-free.
-  const value = (lang ?? '').trim().toLowerCase();
-  switch (value.startsWith('sv') ? 'sv' : value.split(/[-_]/)[0] === 'nl' ? 'nl' : 'en') {
+  switch (formLanguage(lang)) {
     case 'sv': return { subject: 'Tack för ditt meddelande', body: '<p>Tack! Vi har tagit emot ditt meddelande och hör av oss.</p>' };
     case 'nl': return { subject: 'Bedankt voor je bericht', body: '<p>Bedankt! We hebben je bericht ontvangen en nemen contact met je op.</p>' };
+    case 'de': return { subject: 'Vielen Dank für Ihre Nachricht', body: '<p>Vielen Dank! Wir haben Ihre Nachricht erhalten und melden uns bei Ihnen.</p>' };
+    case 'fr': return { subject: 'Merci pour votre message', body: '<p>Merci\u00a0! Nous avons bien reçu votre message et nous vous répondrons.</p>' };
+    case 'es': return { subject: 'Gracias por su mensaje', body: '<p>¡Gracias! Hemos recibido su mensaje y nos pondremos en contacto con usted.</p>' };
     default: return { subject: 'Thanks for your message', body: '<p>Thanks — we received your message and will be in touch.</p>' };
   }
 }
