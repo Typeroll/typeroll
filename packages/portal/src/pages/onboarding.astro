@@ -125,7 +125,7 @@ const continueLabels = coreLabels(language, 'onboarding.continue');
       </div>
       <p class="muted text-sm" style="overflow-wrap: anywhere;" data-signed-in-as>{beforeEmail}<strong>{session.email}</strong>{afterEmail}</p>
       {(session.orgId || siteMember) && <a href="/app">{t('core.onboarding.back_to_dashboard')}</a>}
-      {accessPolicy?.mode === 'free' ? <p class="text-sm">{t('core.onboarding.free_plan')}</p> : accessPolicy && <p class="text-sm">{t('core.onboarding.trial', { days: accessPolicy.initial_days })}</p>}
+      {accessPolicy?.mode === 'free' ? <p class="text-sm">{t('core.onboarding.free_plan')}</p> : accessPolicy && <p class="text-sm">{t('core.onboarding.trial', { days: accessPolicy.initial_days ?? 0 })}</p>}
       <OnboardingForm client:load next={next} labels={formLabels} />
       {otherOrganizations.length > 0 && <OrganizationContinue client:load organizations={otherOrganizations} labels={continueLabels} />}
       <form method="POST" action="/api/auth/logout" style="border-top: 1px solid var(--color-border); padding-top: 1rem; display: flex; gap: 0.75rem; align-items: center; justify-content: space-between; flex-wrap: wrap;">
