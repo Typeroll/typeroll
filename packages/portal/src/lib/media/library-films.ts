@@ -143,6 +143,28 @@ export async function processLibraryFilm(caller: LibraryFilmCaller, uploadId: un
   return job;
 }
 
+/** Which film a library file came from, on the media record itself (`film`), so a client shows one film as one item. */
+export interface MediaFilm { id: string; role: 'poster' | 'rendition'; format: string; width?: number; height?: number }
+
+/**
+ * Mark the files of a finished job with their film. The app writes them as ordinary media items, so the
+ * mark is set when the job is read as done; it is written once, and a file that was deleted is left alone.
+ */
+export async function markFilmMedia(caller: Pick<LibraryFilmCaller, 'orgId' | 'siteId'>, job: LibraryFilmJob): Promise<void> {
+  if (job.state !== 'done' || !job.media?.length) return;
+  const store = getStore();
+  await Promise.all(job.media.map(async output => {
+    try {
+      const path = `${paths.media(caller.orgId, caller.siteId)}/${output.media_id}`;
+      const current = await store.getDoc<{ film?: MediaFilm }>(path);
+      if (!current || current.film?.id === job.id) return;
+      const film: MediaFilm = { id: job.id, role: output.kind === 'video' ? 'rendition' : 'poster', format: output.format,
+        ...(output.width ? { width: output.width } : {}), ...(output.height ? { height: output.height } : {}) };
+      await store.updateDoc(path, { film });
+    } catch (error) { logError('library-films/markFilmMedia', error); }
+  }));
+}
+
 /** One job of this Site. */
 export async function readLibraryFilmJob(caller: LibraryFilmCaller, jobId: unknown): Promise<LibraryFilmJob> {
   const missing = () => new LibraryFilmError('Film job not found.', 404, 'film_job_not_found');
@@ -152,6 +174,7 @@ export async function readLibraryFilmJob(caller: LibraryFilmCaller, jobId: unkno
   if (result.status === 404) throw missing();
   const job = libraryFilmJob(record(result.data)?.job);
   if (result.status >= 400 || !job) throw refused(result, 'film_job_unavailable', 'The film\'s status could not be read now. Try again.');
+  await markFilmMedia(caller, job);
   return job;
 }
 
@@ -161,7 +184,11 @@ export async function listLibraryFilmJobs(caller: LibraryFilmCaller): Promise<Li
   const result = await requestFilmApp(app, caller, { method: 'GET', path: app.jobs });
   const jobs = record(result.data)?.jobs;
   if (result.status >= 400 || !Array.isArray(jobs)) throw refused(result, 'film_job_unavailable', 'The films could not be listed now. Try again.');
-  return jobs.filter(job => record(job)?.recipe === app.recipe).map(libraryFilmJob).filter((job): job is LibraryFilmJob => job !== null);
+  const films = jobs.filter(job => record(job)?.recipe === app.recipe).map(libraryFilmJob).filter((job): job is LibraryFilmJob => job !== null);
+  // A list is read often: only recently finished jobs can still have unmarked files.
+  const recent = Date.now() - 24 * 60 * 60 * 1000;
+  await Promise.all(films.filter(job => Date.parse(job.updated_at ?? '') > recent).map(job => markFilmMedia(caller, job)));
+  return films;
 }
 
 export interface LibraryFilmAnswer { status: number; body: Record<string, unknown> }

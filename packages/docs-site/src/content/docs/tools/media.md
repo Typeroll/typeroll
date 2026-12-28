@@ -336,6 +336,14 @@ width?, height? }]`, where `kind` is `video` or `poster`) and a `block` that
    plays the film; a `failed` job has `error`. Ask every few seconds.
    `GET …/media/films/jobs` lists the Site's recent film jobs.
 
+One film becomes several library files: a poster and its renditions. Once the
+job has been read as `done`, each of those media records carries
+`film: { id, role, format, width?, height? }` in `GET …/media` and
+`GET …/media/{id}`: `id` is the job's id and `role` is `poster` or `rendition`.
+Group on `film.id` to show one film as one item; the file names are not a
+contract. Available from Core 0.3.183; files of films made earlier have no
+`film` field.
+
 `GET /api/v1/sites/{siteId}/media/films` answers
 `{ available, code?, max_bytes, content_types }` without starting anything, and
 each Site of `GET /api/v1/sites` says the same as `can.films`. Refusals carry a

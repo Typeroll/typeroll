@@ -3,6 +3,7 @@
 ## 0.3.183
 
 - **Fix: a www counterpart that another server still answers is no longer shown as verified.** The automatic www redirect was accepted as soon as one address answered 301. It now also checks `/robots.txt`, `/sitemap.xml` and an unknown path; when any of them is not redirected, `implicit_redirects` and `host_checks` carry the warning `www_redirect_partial` with the remedy (add the host as a redirect host, or opt out). Nothing is blocked and no DNS is changed.
+- **New: media records say which film they belong to.** The poster and renditions of a film sent to the Media library carry `film: { id, role: poster|rendition, format, width?, height? }` once its job has been read as done, so a client can show one film as one item (`GET /api/v1/sites/{siteId}/media`).
 - **Fix: the portal's own language selector comes back when the shared bar cannot offer the language**: when the bar's answer names no language, or its script has not loaded after five seconds. Before, a provider that declared the choice hid the selector even while its bar was missing.
 - The domain guide of a live Site lists `search_console_sitemap` (status `external`): submit the sitemap of the new address in Google Search Console and remove the sitemaps of earlier addresses.
 
