@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import type { ContentType, FieldDefinition } from '@typeroll/shared';
 import { taxonomiesUrl } from './taxonomy-ui';
 import { englishContent, useContentT, type ContentT } from './content-i18n';
+import { contentTypeLabel } from '../lib/content-type-words';
 
 type TypeOption = Pick<ContentType, 'id' | 'label_plural' | 'fields'>;
 interface TaxonomyName { id: string; label: string }
@@ -74,7 +75,7 @@ export function CategoryFieldPicker({ id, siteId, label, value, onChange, descri
     <input id={id} type="text" aria-label={label} aria-describedby={describedBy} value={value} onChange={event => onChange(event.target.value)} style={inputStyle} />
     <p className="field-help" style={noteStyle}>{t('content.fields.list_source.types_failed_field')}</p>
   </>;
-  const typeName = type?.label_plural || contentType || t('content.fields.list_source.the_content_type');
+  const typeName = (type ? contentTypeLabel(type.id, type.label_plural, 'plural', t) : '') || contentType || t('content.fields.list_source.the_content_type');
   return <>
     <select id={id} aria-label={label} aria-describedby={describedBy} aria-busy={types === null} value={value}
       onChange={event => onChange(event.target.value || undefined)} style={selectStyle}>
@@ -112,7 +113,7 @@ export function ContentTypesChecklist({ id, siteId, label, help, value, onChange
   const others = selected.filter(typeId => !options.some(type => type.id === typeId));
   const otherLabel = (typeId: string) => {
     const known = types?.find(type => type.id === typeId);
-    return known ? t(typeId === contentType ? 'content.fields.list_source.own_type' : 'content.fields.list_source.not_offered', { name: known.label_plural || typeId }) : t('content.fields.shared.missing', { id: typeId });
+    return known ? t(typeId === contentType ? 'content.fields.list_source.own_type' : 'content.fields.list_source.not_offered', { name: contentTypeLabel(known.id, known.label_plural, 'plural', t) || typeId }) : t('content.fields.shared.missing', { id: typeId });
   };
   return <fieldset id={id} style={{ ...groupStyle, border: 0, padding: 0, minWidth: 0 }} aria-busy={types === null}>
     <legend style={legendStyle}>{label}</legend>

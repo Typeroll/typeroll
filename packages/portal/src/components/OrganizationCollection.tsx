@@ -8,7 +8,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CollectionEntryKind } from '@typeroll/shared';
 import {
-  canInsertIntoPage, collectionApi, collectionKindLabel, collectionUnavailable, sourceFilters, stylesNote, entryFieldProblems, entryPatch, filterEntries, groupEntries, insertBody, isEditableEntry,
+  canInsertIntoPage, collectionApi, collectionKindLabel, collectionUnavailable, shownEntry, sourceFilters, stylesNote, entryFieldProblems, entryPatch, filterEntries, groupEntries, insertBody, isEditableEntry,
   knownCategories, libraryActionLabel, publisherOf, renamedStyles, saveBody, saveChoices, sourceLine, summaryLine,
   type CollectionEntryView, type CollectionInsertResult, type EntryFields, type InsertTarget, type SaveChoice, type SourceFilter,
 } from './collection-model';
@@ -76,10 +76,12 @@ function OrganizationCollection({ siteId, canEdit, available = true, siteNames =
     return () => { live = false; };
   }, [api]);
 
-  const shown = useMemo(() => filterEntries(entries, { query, source, kind }, t), [entries, query, source, kind, t]);
+  // Typeroll's built-ins are named in the person's language; everything else is its maker's words.
+  const named = useMemo(() => entries.map(entry => shownEntry(entry, t)), [entries, t]);
+  const shown = useMemo(() => filterEntries(named, { query, source, kind }, t), [named, query, source, kind, t]);
   const groups = useMemo(() => groupEntries(shown, t), [shown, t]);
   const kinds = useMemo(() => groupEntries(entries).map(group => group.kind), [entries]);
-  const categories = useMemo(() => knownCategories(entries), [entries]);
+  const categories = useMemo(() => knownCategories(named), [named]);
 
   if (load === 'loading') return <p className="muted" role="status">{t('content.collection.loading')}</p>;
   if (load === 'unavailable') return <div className="card stack"><h2 style={{ margin: 0 }}>{t('content.collection.unavailable.title')}</h2><p className="muted" style={{ margin: 0, maxWidth: 640 }}>{collectionUnavailable(t)}</p></div>;

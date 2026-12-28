@@ -12,6 +12,7 @@ import RecordHistory from './RecordHistory';
 import { formatWhen, recordRequest, recordsApi, recordWords, type RecordTypeView } from './site-records-model';
 import { clientTranslator, type Labels } from '../i18n/client';
 import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
+import { builtInText, idKey } from '../i18n/built-in';
 
 interface DocumentView { markdown: string; exists: boolean; headings: string[]; updated_at: string; updated_by: string }
 
@@ -53,6 +54,9 @@ export default function SiteRecordDocument({ siteId, view, labels }: SiteRecordD
   const parsed = splitMarkdownSections(document.markdown);
   const content = (heading: string) => parsed.sections.find(section => section.heading.toLowerCase() === heading.toLowerCase())?.content ?? '';
   const headings = definition.headings ?? document.headings;
+  // The notebook's fixed headings are shown in the person's language. The document keeps them in English: a
+  // section is found and saved by its stored heading, and agents read the same Markdown. A type of an app keeps its own.
+  const shown = (heading: string) => (definition.namespace === 'notebook' ? builtInText(english, t, `site.notebook.heading.${idKey(heading.toLowerCase())}`, heading) : heading);
 
   async function save(heading: string) {
     setBusy(true); setSaveError(null);
@@ -68,7 +72,7 @@ export default function SiteRecordDocument({ siteId, view, labels }: SiteRecordD
     }
     setDocument(result.body.document);
     setEditing(null);
-    setStatus(t('site.notebook.document.section_saved', { heading }));
+    setStatus(t('site.notebook.document.section_saved', { heading: shown(heading) }));
   }
 
   return (
@@ -87,15 +91,15 @@ export default function SiteRecordDocument({ siteId, view, labels }: SiteRecordD
         return (
           <section key={heading} className="records-document__section" aria-labelledby={sectionId} data-document-section={heading}>
             <div className="records-document__head">
-              <h3 id={sectionId}>{heading}</h3>
+              <h3 id={sectionId}>{shown(heading)}</h3>
               {view.writable && !isEditing && (
-                <button type="button" className="btn btn--secondary btn--sm" disabled={editing !== null} aria-label={t('site.notebook.document.edit_section', { heading })}
+                <button type="button" className="btn btn--secondary btn--sm" disabled={editing !== null} aria-label={t('site.notebook.document.edit_section', { heading: shown(heading) })}
                   onClick={() => { setEditing(heading); setDraft(text); setSaveError(null); setStatus(null); }}>{t('site.common.edit')}</button>
               )}
             </div>
             {isEditing ? (
               <form className="records-form" onSubmit={event => { event.preventDefault(); void save(heading); }}>
-                <label htmlFor={`${sectionId}-text`} className="records-visually-hidden">{heading}</label>
+                <label htmlFor={`${sectionId}-text`} className="records-visually-hidden">{shown(heading)}</label>
                 <textarea id={`${sectionId}-text`} className="records-document__editor" rows={10} value={draft} autoFocus
                   aria-describedby={`${sectionId}-hint${saveError ? ` ${sectionId}-error` : ''}`} aria-invalid={saveError ? true : undefined}
                   onChange={event => setDraft(event.target.value)} />

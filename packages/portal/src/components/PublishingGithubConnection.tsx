@@ -32,7 +32,21 @@ const CONTINUE: GithubDiagnosisAction = { kind: 'sign_in', label: 'Continue on G
 /** Sign in to connect an installation the person already has: GitHub's page for it never returns here unless something changes. */
 const CONTINUE_INSTALLED: GithubDiagnosisAction = { kind: 'sign_in', label: 'Continue with GitHub' };
 /** The labels this card gives its own actions, in the person's language. The English label stays the action's identity. */
-const ACTION_LABELS: Record<string, OrgKey> = { [CONNECT.label]: 'org.github.connect', [TRY_AGAIN.label]: 'org.common.try_again', [CONTINUE.label]: 'org.github.continue_on', [CONTINUE_INSTALLED.label]: 'org.github.continue_with' };
+const ACTION_LABELS: Record<string, OrgKey> = { [CONNECT.label]: 'org.github.connect', [TRY_AGAIN.label]: 'org.common.try_again', [CONTINUE.label]: 'org.github.continue_on', [CONTINUE_INSTALLED.label]: 'org.github.continue_with',
+  // What a diagnosis names its fix (lib/publishing/github-diagnosis.ts). The labels stay English in the answer, where they also tell actions apart.
+  'Choose another account': 'org.github.action.choose_another', 'How to fix this': 'org.github.action.how_to_fix', 'Approve on GitHub': 'org.github.action.approve',
+  'Sign in with single sign-on': 'org.github.action.single_sign_on', 'Select on GitHub': 'org.github.action.select', 'Resume on GitHub': 'org.github.action.resume',
+  Switch: 'org.github.action.switch' };
+/** Labels that name an account: the fixed words before the name, and the key that says them. The longest first. */
+const NAMED_ACTION_LABELS: ReadonlyArray<readonly [string, OrgKey]> = [['Sign in to GitHub to connect ', 'org.github.action.sign_in_to_connect'], ['Connect ', 'org.github.action.connect_account'], ['Use ', 'org.github.action.use_account']];
+/** An action's label in the person's language; a label the catalog has no words for is shown as served. */
+export function githubActionLabel(label: string, t: OrgTranslator): string {
+  const key = ACTION_LABELS[label];
+  if (key) return t(key);
+  // An account name has no spaces, so "Connect GitHub" or a sentence is never read as one.
+  const named = NAMED_ACTION_LABELS.find(([words]) => label.startsWith(words) && label.length > words.length && !label.slice(words.length).includes(' '));
+  return named ? t(named[1], { name: label.slice(named[0].length) }) : label;
+}
 /** The account of an installation this page already showed: the saved connection, or an account in this person's diagnosis. */
 function knownInstallationName(installationId: string, diagnosis: Pick<GithubConnectionDiagnosis, 'installations'>,
   saved: { github?: { installation_id?: string; owner: string; account_type?: 'Organization' | 'User' } | null }) {
@@ -113,7 +127,7 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
 }) {
   const { t, labels } = useOrgWords();
   const request = (path: string, body: unknown) => send(t('org.github.unreachable'), path, body);
-  const actionLabel = (next: GithubDiagnosisAction) => ACTION_LABELS[next.label] ? t(ACTION_LABELS[next.label]!) : next.label;
+  const actionLabel = (next: GithubDiagnosisAction) => githubActionLabel(next.label, t);
   const sessionExpiredReason: GithubBlocker = { ...SESSION_EXPIRED, message: t('org.github.session_expired') };
   const unmatchedReturnReason: GithubBlocker = { ...UNMATCHED_RETURN, message: t('org.github.sign_in_expired'), detail: t('org.github.sign_in_expired_detail') };
   const [busy, setBusy] = useState<'' | 'sign_in' | 'install' | 'recheck' | 'select' | 'dismiss' | 'switch'>('');
@@ -367,7 +381,7 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
     body = <>
       <p data-github-summary>{question.question}</p>
       <div className="github-connection__actions">
-        <button type="button" className="btn" disabled={working} onClick={() => void select(question.installationId, question.previous.id)}>{busy === 'select' ? t('org.github.switching') : question.label}</button>
+        <button type="button" className="btn" disabled={working} onClick={() => void select(question.installationId, question.previous.id)}>{busy === 'select' ? t('org.github.switching') : githubActionLabel(question.label, t)}</button>
         <button type="button" className="btn btn--secondary" disabled={working} onClick={() => void keepPrevious()}>{t('org.github.keep', { name: question.previous.name })}</button>
       </div>
     </>;

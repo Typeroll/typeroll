@@ -1,5 +1,5 @@
 import { useContext, useEffect, useId, useState, type ReactNode } from 'react';
-import type { BlockPart, BlockType, Breakpoint, FieldDefinition, ImageGuide, ResponsiveBreakpoints, SiteStyle } from '@typeroll/shared';
+import type { BlockPart, BlockType, Breakpoint, FieldDefinition, ImageGuide, InterfaceLanguage, ResponsiveBreakpoints, SiteStyle } from '@typeroll/shared';
 import {
   COLOR_TOKENS, TOKEN_SCALES, tokenScale, scaleValue, validColor, ownColorNames, BREAKPOINTS_ABOVE_MOBILE, blockPartRef, instanceStyleParts, partStylesNeedRenderVersion, PART_SCOPE_ROOTS_RENDER_VERSION, resolveBreakpointWidths, responsiveBreakpointsError, styleFitsPart, stylesForTarget,
 } from '@typeroll/shared';
@@ -386,7 +386,7 @@ function BlockWidthsInput({ value, siteWidths, onChange }: { value: unknown; sit
   const t = useContentT();
   const language = useContentLanguage();
   // English names a width by its id, as before; another language by the breakpoint's name without its default width.
-  const named = (key: Breakpoint): string => language === 'en' ? key : t(BREAKPOINT_LABEL_KEYS[key]).replace(/\s*\([^)]*\)$/, '');
+  const named = (key: Breakpoint): string => breakpointName(key, t, language);
   const initial = () => Object.fromEntries(BREAKPOINTS_ABOVE_MOBILE.map(key => [key, String(resolveBreakpointWidths(value ?? siteWidths)[key])]));
   const [draft, setDraft] = useState(initial);
   useEffect(() => setDraft(initial()), [JSON.stringify(value), JSON.stringify(siteWidths)]);
@@ -610,6 +610,11 @@ export const BREAKPOINT_LABEL_KEYS = {
   desktop: 'content.fields.breakpoint.desktop', wide: 'content.fields.breakpoint.wide',
 } as const satisfies Record<Breakpoint, ContentKey>;
 
+/** A breakpoint inside a sentence: its id in English, as before; in another language its name without the default width. */
+export function breakpointName(key: Breakpoint, t: ContentT, language: InterfaceLanguage): string {
+  return language === 'en' ? key : t(BREAKPOINT_LABEL_KEYS[key]).replace(/\s*\([^)]*\)$/, '');
+}
+
 // Words for option values a field definition does not label itself.
 const OPTION_WORDS: Record<string, string> = {
   xs: 'extra small', sm: 'small', md: 'medium', lg: 'large', xl: 'extra large', '2xl': '2× extra large', '3xl': '3× extra large',
@@ -699,6 +704,15 @@ const smallActionBtn: React.CSSProperties = {
   background: '#1f1f23', color: '#d4d4d8', border: '1px solid #3f3f46', borderRadius: 5,
 };
 
+/** The theme colours' names (shared COLOR_TOKENS) in the person's language. A colour the Site named itself is shown as written. */
+const COLOR_TOKEN_KEYS: Readonly<Record<string, ContentKey>> = {
+  primary: 'content.fields.color.primary', secondary: 'content.fields.color.secondary', accent: 'content.fields.color.accent', background: 'content.fields.color.background',
+  surface: 'content.fields.color.surface', surface_hover: 'content.fields.color.surface_hover', text: 'content.fields.color.text', text_light: 'content.fields.color.text_light',
+  on_primary: 'content.fields.color.on_primary', on_secondary: 'content.fields.color.on_secondary', on_accent: 'content.fields.color.on_accent',
+};
+/** A theme colour's name in the language of `t`; a token without words reads as written. */
+export const colorTokenName = (token: string, t: ContentT): string => Object.hasOwn(COLOR_TOKEN_KEYS, token) ? t(COLOR_TOKEN_KEYS[token]!) : token.replaceAll('_', ' ');
+
 function PaletteField({ id, label, value, onChange }: { id: string; label: string; value: string; onChange: (value: unknown) => void }) {
   const t = useContentT();
   const [custom, setCustom] = useState(false);
@@ -714,7 +728,7 @@ function PaletteField({ id, label, value, onChange }: { id: string; label: strin
       if (next !== '__custom') onChange(next || undefined);
     }}>
       <option value="">{t('content.fields.shared.default')}</option>
-      <optgroup label={t('content.fields.input.palette.site')}>{COLOR_TOKENS.map(token => <option key={token} value={token}>{token.replaceAll('_', ' ')}</option>)}</optgroup>
+      <optgroup label={t('content.fields.input.palette.site')}>{COLOR_TOKENS.map(token => <option key={token} value={token}>{colorTokenName(token, t)}</option>)}</optgroup>
       {own.length > 0 && <optgroup label={t('content.fields.input.palette.own')}>{own.map(name => <option key={name} value={name}>{name.replaceAll('_', ' ')}</option>)}</optgroup>}
       <option value="__custom">{t('content.fields.input.palette.custom')}</option>
     </select>

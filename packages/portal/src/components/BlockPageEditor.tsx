@@ -58,10 +58,11 @@ import ImageCropPanel from './ImageCropPanel';
 import './BlockPageEditor.css';
 import CustomCssEditor from './CustomCssEditor';
 import BlockCssWarnings from './BlockCssWarnings';
-import FieldInput, { EditedBlockDataContext, EditedBlockTypeContext, fieldAvailable, fieldGroup, fieldLabel, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext, textInput, textareaInput } from './FieldInput';
+import FieldInput, { breakpointName, EditedBlockDataContext, EditedBlockTypeContext, fieldAvailable, fieldGroup, fieldLabel, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext, textInput, textareaInput } from './FieldInput';
 import type { GlobalBlockSummary } from './editor-context';
 import TurnIntoBlockType, { type TurnIntoBlockTypeAction } from './TurnIntoBlockType';
 import { compositionFromSelection, detachComposedInstance, propCandidates } from '../lib/block-type-builder';
+import { contentTypeLabel } from '../lib/content-type-words';
 import { newBlockId, replaceBlockIn } from '../lib/block-tree-ops';
 import { loadInternalPages } from './internal-pages';
 import { CollectionLibrarySection, alsoInCollection, collectionTwins, useEditorCollection } from './CollectionLibrarySection';
@@ -1685,12 +1686,15 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       </div>}
 
       <nav className="block-editor__mobile-nav" aria-label={t('content.editor.panes.label')}>
+        {/* The tabs scroll sideways when the words are too long for the row; a tapped tab comes fully into view. */}
+        <div className="block-editor__mobile-tabs">
         {(['blocks', 'preview', 'fields'] as const).map((pane) => (
           <button type="button" key={pane} aria-pressed={mobilePane === pane}
-            aria-controls={`block-editor-${pane}`} onClick={() => setMobilePane(pane)}>
+            aria-controls={`block-editor-${pane}`} onClick={(event) => { setMobilePane(pane); event.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); }}>
             {t(pane === 'blocks' ? 'content.editor.panes.content' : pane === 'preview' ? 'content.common.preview' : selectedId ? 'content.editor.panes.edit_block' : 'content.editor.panes.details')}
           </button>
         ))}
+        </div>
         {/* Phones: the preview width as a compact choice in this row instead of a bar of its own. */}
         <select className="block-editor__nav-device" aria-label={t('content.editor.panes.preview_width')} value={activeBp} onChange={(event) => setActiveBp(event.target.value as Breakpoint)}>
           {DEVICES.map((device) => <option key={device.bp} value={device.bp}>{t(device.short)}</option>)}
@@ -1991,7 +1995,7 @@ export function blockMatchesSearch(bt: BlockType, query: string, t: ContentT = e
 
 /** What the screen reader hears while a block is dragged: block names and places, never internal ids. */
 export function blockDndAnnouncements(blocks: Block[], registry: ReadonlyMap<string, BlockType>, t: ContentT = englishContent): Announcements {
-  const named = (block: Block) => `“${blockLabel(block, registry.get(block.type))}”`;
+  const named = (block: Block) => t('content.editor.quoted', { name: blockLabel(block, registry.get(block.type)) });
   const dragged = (id: UniqueIdentifier): string => {
     const key = String(id);
     if (key.startsWith('lib:')) {
@@ -2481,7 +2485,7 @@ function BlockNodeInner({
           blocks={block.children ?? []}
           depth={depth + 1}
           ctx={ctx}
-          insertAt={{ parentId: block.id, label: t('content.editor.insert.inside', { name: `“${shortLabel}”` }) }}
+          insertAt={{ parentId: block.id, label: t('content.editor.insert.inside', { name: t('content.editor.quoted', { name: shortLabel }) }) }}
         />
       )}
       {open && isSlotContainer && (
@@ -2494,7 +2498,7 @@ function BlockNodeInner({
                 blocks={slot}
                 depth={depth + 1}
                 ctx={ctx}
-                insertAt={{ parentId: block.id, slotIndex: slotIdx, label: t('content.editor.insert.in_slot', { slot: bt?.slot_labels?.[slotIdx] ?? t('content.editor.slot_n', { n: slotIdx + 1 }), name: `“${shortLabel}”` }) }}
+                insertAt={{ parentId: block.id, slotIndex: slotIdx, label: t('content.editor.insert.in_slot', { slot: bt?.slot_labels?.[slotIdx] ?? t('content.editor.slot_n', { n: slotIdx + 1 }), name: t('content.editor.quoted', { name: shortLabel }) }) }}
               />
             </div>
           ))}
@@ -2635,7 +2639,7 @@ function htmlBlockQuestion(t: ContentT): ConfirmationQuestion {
 function ContentTypeLine({ siteId, contentType }: { siteId: string; contentType: Pick<ContentType, 'name' | 'label_singular'> }) {
   const t = useContentT();
   const [before, after = ''] = t('content.editor.meta.content_type', { type: '\u0001' }).split('\u0001');
-  return <p>{before}<a style={{ color: '#a5b4fc' }} href={`/app/sites/${siteId}/content-types/${contentType.name}`}>{contentType.label_singular}</a>{after}</p>;
+  return <p>{before}<a style={{ color: '#a5b4fc' }} href={`/app/sites/${siteId}/content-types/${contentType.name}`}>{contentTypeLabel(contentType.name, contentType.label_singular, 'singular', t)}</a>{after}</p>;
 }
 
 export function countAllBlocks(blocks: readonly Block[]): number {
@@ -3270,6 +3274,7 @@ function ClassAndAnchor({ block, onSave, onElement, showAnchor }: { block: Block
 // fields (e.g. grid columns).
 export function DeviceToggle({ activeBp, onChange, responsiveBreakpoints }: { activeBp: Breakpoint; onChange: (bp: Breakpoint) => void; responsiveBreakpoints?: ResponsiveBreakpoints | null }) {
   const t = useContentT();
+  const language = useContentLanguage();
   return (
     <div style={{ display: 'flex', gap: 4, border: '1px solid #2a2a30', borderRadius: 6, padding: 2 }}>
       {DEVICES.map((d) => {
@@ -3280,7 +3285,7 @@ export function DeviceToggle({ activeBp, onChange, responsiveBreakpoints }: { ac
             type="button"
             onClick={() => onChange(d.bp)}
             style={deviceBtn(activeBp === d.bp)}
-            title={t('content.editor.device.title', { label: t(d.label), bp: d.bp, width: resolveBreakpointWidths(responsiveBreakpoints)[d.bp] })}
+            title={t('content.editor.device.title', { label: t(d.label), bp: breakpointName(d.bp, t, language), width: resolveBreakpointWidths(responsiveBreakpoints)[d.bp] })}
           >
             <span style={{ display: 'inline-flex', transform: d.landscape ? 'rotate(90deg)' : undefined }}>
               <Icon size={14} />

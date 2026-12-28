@@ -227,7 +227,9 @@ export default function MigrationUrls({ siteId, initial, labels }: Props) {
         </table>
       </div>
 
-      <style>{styles}</style>
+      {/* As markup, not as a text child: React escapes text in a server-rendered <style> (`>` becomes
+          `&gt;`), the browser reads a style element raw, and the two then disagree at hydration. */}
+      <style dangerouslySetInnerHTML={{ __html: styles }} />
     </div>
   );
 }

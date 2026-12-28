@@ -12,6 +12,26 @@ import { richLabel } from './rich-label';
 
 type Translate = ClientTranslator<keyof typeof english>;
 
+const ENGLISH: Readonly<Record<string, string>> = english;
+/**
+ * A provider field's label in the person's language. The API describes the fields in English; the catalog has
+ * the built-in providers' labels by provider and field (`core.email_settings.field.<provider>.<field>`). A field
+ * the catalog does not know, or whose English changed, reads as the API wrote it.
+ */
+export function providerFieldLabel(t: Translate, provider: string | undefined, field: { key: string; label: string }): string {
+  const key = `core.email_settings.field.${provider}.${field.key}`;
+  return ENGLISH[key] === field.label ? t(key as keyof typeof english) : field.label;
+}
+/** The help under a provider field, the same way. A help with a list in it ("One of 25, 465.") keeps the list. */
+export function providerFieldHelp(t: Translate, provider: string | undefined, field: { key: string; help?: string }): string | undefined {
+  const key = `core.email_settings.field_help.${provider}.${field.key}`, source = ENGLISH[key];
+  if (!field.help || !source) return field.help;
+  if (source === field.help) return t(key as keyof typeof english);
+  const [before, after] = source.split('{ports}');
+  if (after === undefined || !field.help.startsWith(before!) || !field.help.endsWith(after) || field.help.length <= before!.length + after.length) return field.help;
+  return t(key as keyof typeof english, { ports: field.help.slice(before!.length, field.help.length - after.length) });
+}
+
 const MASK = '••••••••';
 
 type FieldType = 'text' | 'number' | 'boolean' | 'password';
@@ -257,7 +277,7 @@ export default function EmailSettings({ siteId, organization = false, labels }: 
       {prepared && <section className="card stack" aria-labelledby="prepared-email">
         <h2 id="prepared-email" style={{ fontSize: '1rem' }}>{t('core.email_settings.prepared.title')}</h2>
         <p>{richLabel(t(prepared.type === 'smtp' ? 'core.email_settings.prepared.body_smtp' : 'core.email_settings.prepared.body'), {
-          secrets: prepared.secrets.map((secret) => secret.label.toLowerCase()).reduce((first, last) => first ? t('core.email_settings.list_and', { first, last }) : last, ''),
+          secrets: prepared.secrets.map((secret) => providerFieldLabel(t, prepared.type, secret)).map((label) => (labels?.language === 'de' ? label : label.toLocaleLowerCase(labels?.language))).reduce((first, last) => first ? t('core.email_settings.list_and', { first, last }) : last, ''),
           host: String(prepared.config.host ?? ''),
         })} {connected ? t('core.email_settings.prepared.keeps_sending') : t('core.email_settings.prepared.nothing_sent')}</p>
         <div><button type="button" className="btn btn--secondary" disabled={saving} onClick={discardPrepared}>{t('core.email_settings.prepared.remove')}</button></div>
@@ -284,7 +304,7 @@ export default function EmailSettings({ siteId, organization = false, labels }: 
           <input value={replyTo} onChange={(e) => setReplyTo(e.target.value)} placeholder="support@acme.com" />
         </label>
 
-        {provider?.fields.map((f) => <Field key={f.key} field={f} value={values[f.key]} onChange={(v) => setField(f.key, v)} t={t} />)}
+        {provider?.fields.map((f) => <Field key={f.key} field={f} provider={provider.type} value={values[f.key]} onChange={(v) => setField(f.key, v)} t={t} />)}
 
         <div className="row"><button type="submit" className="btn btn-primary" disabled={saving || !cryptoOk}>{saving ? t('core.common.saving') : t('core.email_settings.save_connector')}</button></div>
       </div>}
@@ -316,19 +336,20 @@ export default function EmailSettings({ siteId, organization = false, labels }: 
   );
 }
 
-function Field({ field, value, onChange, t }: { field: ProviderField; value: string | number | boolean | undefined; onChange: (v: string | number | boolean) => void; t: Translate }) {
+function Field({ field, provider, value, onChange, t }: { field: ProviderField; provider: string; value: string | number | boolean | undefined; onChange: (v: string | number | boolean) => void; t: Translate }) {
   const saved = field.secret && value === MASK;
+  const label = providerFieldLabel(t, provider, field), help = providerFieldHelp(t, provider, field);
   if (field.type === 'boolean') {
     return (
       <label className="row text-sm" style={{ gap: '0.4rem', alignItems: 'center' }}>
         <input type="checkbox" checked={Boolean(value)} onChange={(e) => onChange(e.target.checked)} />
-        {field.label}
+        {label}
       </label>
     );
   }
   return (
     <label className="field">
-      <span>{field.secret && saved ? t('core.email_settings.saved_secret', { label: field.label }) : field.label}</span>
+      <span>{field.secret && saved ? t('core.email_settings.saved_secret', { label }) : label}</span>
       <input
         type={field.secret ? 'password' : field.type === 'number' ? 'number' : 'text'}
         value={value == null ? '' : String(value)}
@@ -337,7 +358,7 @@ function Field({ field, value, onChange, t }: { field: ProviderField; value: str
         onFocus={(e) => { if (field.secret && e.target.value === MASK) onChange(''); }}
         onChange={(e) => onChange(field.type === 'number' ? Number(e.target.value) : e.target.value)}
       />
-      {field.help && <span className="text-sm muted">{field.help}</span>}
+      {help && <span className="text-sm muted">{help}</span>}
     </label>
   );
 }

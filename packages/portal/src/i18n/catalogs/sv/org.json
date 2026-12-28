@@ -995,5 +995,15 @@
   "org.shared.github.existing.instruction": "Välj Only select repositories på GitHub och markera de kodförråd som Typeroll får använda, även de som dina sajter redan publiceras från.",
   "org.shared.github.all.label": "Alla kodförråd",
   "org.shared.github.all.summary": "Enklast. Typeroll når alla kodförråd i kontot.",
-  "org.shared.github.all.instruction": "Välj All repositories på GitHub."
+  "org.shared.github.all.instruction": "Välj All repositories på GitHub.",
+  "org.github.action.choose_another": "Välj ett annat konto",
+  "org.github.action.how_to_fix": "Så åtgärdar du det",
+  "org.github.action.approve": "Godkänn på GitHub",
+  "org.github.action.single_sign_on": "Logga in med enkel inloggning (SSO)",
+  "org.github.action.select": "Välj på GitHub",
+  "org.github.action.resume": "Aktivera igen på GitHub",
+  "org.github.action.switch": "Byt",
+  "org.github.action.use_account": "Använd {name}",
+  "org.github.action.connect_account": "Anslut {name}",
+  "org.github.action.sign_in_to_connect": "Logga in på GitHub för att ansluta {name}"
 }

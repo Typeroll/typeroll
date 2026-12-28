@@ -25,7 +25,7 @@ import { useSandboxFontHead, useSiteFontFiles } from './font-preview';
 import { loadFontPreview } from './FontPicker';
 import { fontSampleText, type SiteFontFile } from '@typeroll/shared';
 import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
-import { englishMediaWords, inSentence, type MediaTranslator } from '../lib/media/media-words';
+import { englishMediaWords, inSentence, type MediaKey, type MediaTranslator } from '../lib/media/media-words';
 import { useMediaWords, withNodes } from './use-media-words';
 import type { Labels } from '../i18n/client';
 
@@ -39,10 +39,10 @@ export interface BlockPartChoice {
 }
 
 /** Every block part of the site's block types, sorted by block label (parts keep their declared order). */
-export function blockPartChoices(registry: ReadonlyMap<string, BlockType>): BlockPartChoice[] {
+export function blockPartChoices(registry: ReadonlyMap<string, BlockType>, language?: string): BlockPartChoice[] {
   return [...blockPartIndex(registry)]
     .map(([ref, { type, part }]) => ({ ref, blockLabel: type.label || type.id, partLabel: part.label, target: part.target }))
-    .sort((a, b) => a.blockLabel.localeCompare(b.blockLabel));
+    .sort((a, b) => a.blockLabel.localeCompare(b.blockLabel, language));
 }
 
 /** The style's `parts` after checking or unchecking `ref`; undefined when none is left. */
@@ -383,7 +383,7 @@ function DarkSurfaceFields({ draft, colors, renderVersion, disabled, onChange, t
       </p>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '.75rem' }}>
         {SURFACE_FIELDS.map(key => (
-          <ColorField t={t} key={key} label={t(`media.styles.on_dark.${key}`)} value={draft.on_dark?.[key]} emptyLabel={derived ? t('media.styles.automatic_value', { value: derived[key] }) : t('media.fonts.automatic')} disabled={disabled}
+          <ColorField t={t} key={key} label={t(`media.styles.on_dark.${key}`)} value={draft.on_dark?.[key]} emptyLabel={derived ? t('media.styles.automatic_value', { value: colorValue(String(derived[key]), t) }) : t('media.fonts.automatic')} disabled={disabled}
             onChange={value => onChange(setSurfaceColor(draft.on_dark, key, value))} />
         ))}
       </div>
@@ -439,8 +439,8 @@ function PropsEditor({ props, inherited, disabled, onChange, fontContext, t }: {
     <div className="field">
       <label>{label}</label>
       <select aria-label={label} value={(props[key] as string) ?? ''} disabled={disabled} onChange={e => onChange(key, (e.target.value || undefined) as StyleProps[K])}>
-        <option value="">{inherited[key] ? t('media.styles.inherit_value', { value: String(inherited[key]) }) : t('media.fonts.default')}</option>
-        {options.map(o => <option key={o} value={o}>{o}</option>)}
+        <option value="">{inherited[key] ? t('media.styles.inherit_value', { value: optionName(String(inherited[key]), t) }) : t('media.fonts.default')}</option>
+        {options.map(o => <option key={o} value={o}>{optionName(o, t)}</option>)}
       </select>
     </div>
   );
@@ -503,7 +503,7 @@ function BorderFields({ value, inherited, disabled, onChange, t }: {
   onChange: (value: StyleBorder | undefined) => void;
 }) {
   const set = <K extends keyof StyleBorder>(key: K, next: StyleBorder[K] | undefined) => onChange(setBorderPart(value, key, next));
-  const inheritedText = (key: keyof StyleBorder) => inherited?.[key] ? t('media.styles.inherit_value', { value: String(inherited[key]) }) : t('media.fonts.default');
+  const inheritedText = (key: keyof StyleBorder) => inherited?.[key] ? t('media.styles.inherit_value', { value: optionName(String(inherited[key]), t) }) : t('media.fonts.default');
   return <>
     <div className="field">
       <label>{t('media.styles.prop.border_width')}</label>
@@ -513,7 +513,7 @@ function BorderFields({ value, inherited, disabled, onChange, t }: {
       <label>{t('media.styles.prop.border_line')}</label>
       <select aria-label={t('media.styles.prop.border_line')} value={value?.style ?? ''} disabled={disabled} onChange={e => set('style', (e.target.value || undefined) as StyleBorder['style'])}>
         <option value="">{inheritedText('style')}</option>
-        {(['solid', 'dashed', 'dotted', 'none'] as const).map(o => <option key={o} value={o}>{o}</option>)}
+        {(['solid', 'dashed', 'dotted', 'none'] as const).map(o => <option key={o} value={o}>{optionName(o, t)}</option>)}
       </select>
     </div>
     <ColorField t={t} label={t('media.styles.prop.border_colour')} value={value?.color} inherited={inherited?.color} disabled={disabled} onChange={v => set('color', v)} />
@@ -521,11 +521,34 @@ function BorderFields({ value, inherited, disabled, onChange, t }: {
       <label>{t('media.styles.prop.border_sides')}</label>
       <select aria-label={t('media.styles.prop.border_sides')} value={value?.sides ?? ''} disabled={disabled} onChange={e => set('sides', (e.target.value || undefined) as StyleBorder['sides'])}>
         <option value="">{inheritedText('sides')}</option>
-        {(['all', 'top', 'right', 'bottom', 'left', 'block', 'inline'] as const).map(o => <option key={o} value={o}>{o}</option>)}
+        {(['all', 'top', 'right', 'bottom', 'left', 'block', 'inline'] as const).map(o => <option key={o} value={o}>{optionName(o, t)}</option>)}
       </select>
     </div>
   </>;
 }
+
+/** The theme colours' names (shared COLOR_TOKENS) in the person's language; a token without words reads as written. */
+const COLOR_KEYS: Readonly<Record<string, MediaKey>> = {
+  primary: 'media.styles.color.primary', secondary: 'media.styles.color.secondary', accent: 'media.styles.color.accent', background: 'media.styles.color.background',
+  surface: 'media.styles.color.surface', surface_hover: 'media.styles.color.surface_hover', text: 'media.styles.color.text', text_light: 'media.styles.color.text_light',
+  on_primary: 'media.styles.color.on_primary', on_secondary: 'media.styles.color.on_secondary', on_accent: 'media.styles.color.on_accent',
+};
+export const colorName = (token: string, t: MediaTranslator): string => Object.hasOwn(COLOR_KEYS, token) ? t(COLOR_KEYS[token]!) : token.replace('_', ' ');
+/** A colour as a value inside a sentence ("Inherits (…)"): English keeps the token as written, as before; a hex colour reads as it is. */
+export const colorValue = (value: string, t: MediaTranslator): string => {
+  if (!Object.hasOwn(COLOR_KEYS, value)) return value;
+  const name = colorName(value, t);
+  return name === englishMediaWords(COLOR_KEYS[value]!) ? value : name;
+};
+
+/** The CSS keywords a style chooses between (case, alignment, underline, shadow) in the person's language; English shows the keyword. */
+const OPTION_KEYS: Readonly<Record<string, MediaKey>> = {
+  none: 'media.styles.option.none', uppercase: 'media.styles.option.uppercase', lowercase: 'media.styles.option.lowercase', capitalize: 'media.styles.option.capitalize',
+  left: 'media.styles.option.left', center: 'media.styles.option.center', right: 'media.styles.option.right', start: 'media.styles.option.start', end: 'media.styles.option.end',
+  justify: 'media.styles.option.justify', underline: 'media.styles.option.underline', solid: 'media.styles.option.solid', dashed: 'media.styles.option.dashed', dotted: 'media.styles.option.dotted', sm: 'media.styles.option.sm', md: 'media.styles.option.md', lg: 'media.styles.option.lg',
+  all: 'media.styles.option.all', top: 'media.styles.option.top', bottom: 'media.styles.option.bottom', block: 'media.styles.option.block', inline: 'media.styles.option.inline',
+};
+export const optionName = (value: string, t: MediaTranslator): string => Object.hasOwn(OPTION_KEYS, value) ? t(OPTION_KEYS[value]!) : value;
 
 function ColorField({ label, value, inherited, emptyLabel, disabled, onChange, t }: { t: MediaTranslator; label: string; value?: string; inherited?: string; emptyLabel?: string; disabled: boolean; onChange: (v: string | undefined) => void }) {
   const isToken = !value || (COLOR_TOKENS as readonly string[]).includes(value);
@@ -533,8 +556,8 @@ function ColorField({ label, value, inherited, emptyLabel, disabled, onChange, t
     <div className="field">
       <label>{label}</label>
       <select aria-label={label} value={isToken ? value ?? '' : 'custom'} disabled={disabled} onChange={e => onChange(e.target.value === 'custom' ? '#000000' : e.target.value || undefined)}>
-        <option value="">{emptyLabel ?? (inherited ? t('media.styles.inherit_value', { value: inherited }) : t('media.fonts.default'))}</option>
-        {COLOR_TOKENS.map(token => <option key={token} value={token}>{token.replace('_', ' ')}</option>)}
+        <option value="">{emptyLabel ?? (inherited ? t('media.styles.inherit_value', { value: colorValue(inherited, t) }) : t('media.fonts.default'))}</option>
+        {COLOR_TOKENS.map(token => <option key={token} value={token}>{colorName(token, t)}</option>)}
         <option value="custom">{t('media.styles.custom')}</option>
       </select>
       {!isToken && <input value={value} disabled={disabled} onChange={e => onChange(e.target.value)} aria-label={t('media.styles.value_of', { label })} style={{ marginTop: '.25rem', fontFamily: 'var(--font-mono)' }} />}

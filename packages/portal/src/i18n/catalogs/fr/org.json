@@ -995,5 +995,15 @@
   "org.shared.github.existing.instruction": "Sur GitHub, choisissez Only select repositories et sélectionnez les dépôts que Typeroll peut utiliser, y compris ceux à partir desquels vos sites sont déjà publiés.",
   "org.shared.github.all.label": "Tous les dépôts",
   "org.shared.github.all.summary": "Le plus simple. Typeroll peut accéder à tous les dépôts du compte.",
-  "org.shared.github.all.instruction": "Sur GitHub, choisissez All repositories."
+  "org.shared.github.all.instruction": "Sur GitHub, choisissez All repositories.",
+  "org.github.action.choose_another": "Choisir un autre compte",
+  "org.github.action.how_to_fix": "Comment résoudre ce problème",
+  "org.github.action.approve": "Approuver sur GitHub",
+  "org.github.action.single_sign_on": "Se connecter avec l’authentification unique",
+  "org.github.action.select": "Sélectionner sur GitHub",
+  "org.github.action.resume": "Réactiver sur GitHub",
+  "org.github.action.switch": "Changer",
+  "org.github.action.use_account": "Utiliser {name}",
+  "org.github.action.connect_account": "Connecter {name}",
+  "org.github.action.sign_in_to_connect": "Se connecter à GitHub pour connecter {name}"
 }

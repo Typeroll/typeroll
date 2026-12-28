@@ -5,7 +5,7 @@ import AppLayout from '../../../../layouts/AppLayout.astro';
 import { vstore } from '../../../../lib/version-store';
 import { loadSiteContext } from '../../../../lib/access';
 import { canPublishSite } from '../../../../lib/site-authority';
-import { siteTransferFrozen, BREAKPOINT_ORDER, CONTENT_WIDTH_DEFAULTS, CONTENT_WIDTH_LIMITS, TOKEN_SCALES, TYPOGRAPHY_DEFAULTS, defaultSiteSettings, usesCustomerPublishing, resolveBreakpointWidths, BREAKPOINTS_ABOVE_MOBILE, isArchivedSite, renderVersionStatus, resolveRenderVersion, RENDER_VERSIONS, siteTimeZone, COOKIE_FOOTER_LINK_RENDER_VERSION } from '@typeroll/shared';
+import { siteTransferFrozen, BREAKPOINT_ORDER, CONTENT_WIDTH_DEFAULTS, CONTENT_WIDTH_LIMITS, TOKEN_SCALES, TYPOGRAPHY_DEFAULTS, defaultSiteSettings, usesCustomerPublishing, resolveBreakpointWidths, BREAKPOINTS_ABOVE_MOBILE, isArchivedSite, renderVersionStatus, resolveRenderVersion, siteTimeZone, COOKIE_FOOTER_LINK_RENDER_VERSION } from '@typeroll/shared';
 import RenderVersionSettings from '../../../../components/RenderVersionSettings';
 import TypographyPreview from '../../../../components/TypographyPreview';
 import SiteFontSettings from '../../../../components/SiteFontSettings';
@@ -19,6 +19,7 @@ import { organizationMembership } from '../../../../lib/organization-session';
 import { lifecycleNotice } from '../../../../lib/site-lifecycle-form';
 import { siteLanguageChoices } from '../../../../lib/site-language-choices';
 import { COLOR_ROLES, DESIGN_CARDS, renderVersionNote } from '../../../../lib/design-settings-copy';
+import { renderVersionsIn } from '../../../../lib/render-version-notes';
 import SiteAccessGroup from '../../../../components/SiteAccessGroup';
 import { accessProviderDescription, externalAccessActive, linkedAccessProvider } from '../../../../lib/access-provider';
 import { canInvite, invitationRoles } from '../../../../lib/access-provider/invitations';
@@ -95,6 +96,9 @@ const siteImageFields = [
   { name: 'icon_192', label: t('site.settings.general.image.icon_192.label'), help: t('site.settings.general.image.icon_192.help') },
 ] as const;
 const note = (minimum: number) => renderVersionNote(renderVersion, minimum, t);
+// A step of a named scale is the name blocks and CSS use (`--leading-snug`), so it stays; the line-height steps
+// also get the word the block fields show for them, in a language other than English.
+const scaleStepWord = (scale: string, step: string) => (scale === 'leading' && language !== 'en' ? ` · ${tk(`content.fields.option.value_${step}`)}` : '');
 const designCardLabel = (id: string) => tk(`site.settings.design.${id.slice('design-'.length).replace(/-/g, '_')}.title`);
 // The words the page's script shows while saving (lib/site-settings-navigation.ts).
 const scriptWords = {
@@ -320,7 +324,7 @@ const settingsLabels = labelsFor(language, 'site.settings.', 'site.common.', 'si
     <div class="card stack" id="design-typography" data-settings-section="design" hidden={section !== 'design'}>
       <h2 style="font-size: 1.125rem;">{t('site.settings.design.typography.title')}</h2>
       <h3 style="font-size: 1rem; margin: 0;">{t('site.settings.design.typography.fonts')}</h3>
-      <SiteFontSettings client:load siteId={siteId} fonts={settings.fonts} language={settings.language} renderVersion={renderVersion} disabled={!ctx.design || archived} labels={settingsLabels} />
+      <SiteFontSettings client:load siteId={siteId} fonts={settings.fonts} language={settings.language || language} renderVersion={renderVersion} disabled={!ctx.design || archived} labels={settingsLabels} />
       <h3 style="font-size: 1rem; margin: 1rem 0 0;">{t('site.settings.design.typography.sizes')}</h3>
       <div class="field">
         <label for="setting-fonts-size_base">{t('site.settings.design.typography.size_base')}</label>
@@ -339,7 +343,7 @@ const settingsLabels = labelsFor(language, 'site.settings.', 'site.common.', 'si
         {Object.entries(TOKEN_SCALES).map(([scale, steps]) => <fieldset>
           <legend>{scale.replace('_', ' ')}</legend>
           {Object.entries(steps).map(([step, fallback]) => <div class="field">
-            <label>{step}</label><input name={`design_scales.${scale}.${step}`} value={scaleInput(settings.design_scales?.[scale as keyof typeof TOKEN_SCALES]?.[step])} placeholder={fallback} />
+            <label>{step}{scaleStepWord(scale, step)}</label><input name={`design_scales.${scale}.${step}`} value={scaleInput(settings.design_scales?.[scale as keyof typeof TOKEN_SCALES]?.[step])} placeholder={fallback} />
           </div>)}
         </fieldset>)}
       </details>
@@ -625,7 +629,7 @@ const settingsLabels = labelsFor(language, 'site.settings.', 'site.common.', 'si
   </form>
 
   <div id="design-rendering" data-settings-section="design" hidden={section !== 'design'} style="max-width: 720px; margin-top: 2rem;">
-    <RenderVersionSettings client:load siteId={siteId} version={render.version} latest={render.latest} versions={[...RENDER_VERSIONS]} canChange={canChangeRendering} labels={settingsLabels} />
+    <RenderVersionSettings client:load siteId={siteId} version={render.version} latest={render.latest} versions={renderVersionsIn(language)} canChange={canChangeRendering} labels={settingsLabels} />
   </div>
 
   <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 2rem;">

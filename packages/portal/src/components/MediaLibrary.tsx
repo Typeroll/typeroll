@@ -579,9 +579,10 @@ const styles = `
   color: var(--color-text);
 }
 .media__toolbar {
-  display: flex; align-items: center; gap: 0.75rem;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem;
   margin-bottom: 1rem;
 }
+.media__toolbar .muted { flex: 1 1 14rem; min-width: 0; }
 .media__uploads {
   display: flex; flex-direction: column; gap: 0.5rem;
   margin-bottom: 1rem;

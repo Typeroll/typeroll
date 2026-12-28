@@ -23,6 +23,7 @@
 
 import { fallBack, ignoreError } from './runtime/error-log';
 import crypto from 'node:crypto';
+import { isEmailAddress } from './email-address';
 import {
   SITE_MEMBER_AUDIT_RETENTION_DAYS, SITE_ROLES, SITE_TRANSFER_FROZEN_MESSAGE, isArchivedSite, isSiteRole, normalizeContentLimit, normalizeSiteCapabilities, paths, siteTransferFrozen,
   roleCanManageOrganization, siteMemberIndexKey,
@@ -53,7 +54,6 @@ const TOKEN_VERSION = 's1';
 const SEPARATOR = '::';
 const KEY_LABEL = 'typeroll/site-invite/v1';
 const INVITE_ID = /^[A-Za-z0-9_-]{16,64}$/;
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DAY = 86_400_000;
 
 export class SiteMemberError extends Error {
@@ -141,7 +141,7 @@ export async function assertContentTypesExist(ref: SiteRef, contentTypes: string
 export function parseSiteInviteInput(body: unknown): SiteInviteInput {
   const input = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';
-  if (!email || email.length > 320 || !EMAIL.test(email)) throw new SiteMemberError('email must be an email address', 400, 'invalid_email');
+  if (!isEmailAddress(email)) throw new SiteMemberError('email must be an email address', 400, 'invalid_email');
   const role = input.role ?? 'editor';
   if (!isSiteRole(role)) throw new SiteMemberError(`role must be one of ${SITE_ROLES.join(', ')}`, 400, 'invalid_role');
   const capabilities = normalizeSiteCapabilities(input.capabilities);

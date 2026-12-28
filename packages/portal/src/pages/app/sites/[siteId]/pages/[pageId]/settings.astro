@@ -11,6 +11,7 @@ import { pageActionTarget } from '../../../../../../lib/page-action-target';
 import { siteReturnPath } from '../../../../../../lib/site-return-path';
 import { vstore } from '../../../../../../lib/version-store';
 import { contentPage } from '../../../../../../lib/content-labels';
+import { contentTypeLabel } from '../../../../../../lib/content-type-words';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -19,12 +20,14 @@ const siteId = site.id;
 const listUrl = siteReturnPath(siteId, Astro.url.searchParams.get('return'), `/app/sites/${siteId}/pages`);
 if (permission === 'read') return Astro.redirect(listUrl);
 const versionDoc = await getStore().getDoc<SiteVersion>(paths.version(orgId, siteId, versionId));
-const page = (await listContentPages(orgId, siteId, versionId, { site, version: versionDoc ?? null })).find(entry => entry.id === Astro.params.pageId);
-if (!page) return Astro.redirect(listUrl);
+const found = (await listContentPages(orgId, siteId, versionId, { site, version: versionDoc ?? null })).find(entry => entry.id === Astro.params.pageId);
+if (!found) return Astro.redirect(listUrl);
 const locked = structureLocked((await vstore.settings(orgId, siteId, versionId))?.handover, design);
 // Back and forward must show the address as it is now.
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 const i18n = contentPage(Astro);
+// The built-in Page type reads in the person's language; a name the Site gave a type is shown as it is.
+const page = { ...found, content_type_label: contentTypeLabel(found.content_type, found.content_type_label, 'singular', i18n.t) };
 const name = page.title || i18n.t('content.editor.page.untitled');
 const heading = i18n.t('content.editor.page.settings_title', { name });
 ---

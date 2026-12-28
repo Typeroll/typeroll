@@ -43,7 +43,9 @@ const PERSON_ROUTES = ['/api/v1/', '/api/sites/', '/api/orgs/', '/api/account/',
 const PERSON_ROUTE_FILES = ['/api/me'];
 
 /** An answer's fields that hold one text for a person, and those that hold a list of them. */
-const MESSAGE_FIELDS = new Set(['error', 'message', 'warning', 'reason']);
+const MESSAGE_FIELDS = new Set(['error', 'message', 'warning', 'reason',
+  // What a check, a blocker or a guide says next to its message: the fix, the technical explanation, where things stand.
+  'action', 'detail', 'fix', 'next_step', 'current_phase', 'interruption', 'pages_validation', 'rollback']);
 const MESSAGE_LISTS = new Set(['errors', 'warnings', 'problems', 'blockers', 'issues', 'notes', 'reasons', 'messages']);
 
 /** Longer than any message of the catalog: such a text is content, and is not looked at. */
@@ -100,18 +102,23 @@ function single(language: InterfaceLanguage, text: string, depth: number): strin
 const SENTENCE_BREAK = /(?<=[.!?])\s+(?=[A-Z0-9"“(])/;
 
 /**
- * A text in `language`, or undefined when the catalog cannot say it: one message; else several sentences that are
- * each a message (all of them, or the text stays English); else a list joined with "; ", item by item.
+ * A text in `language`, or undefined when the catalog cannot say it: one message by its exact text; else several
+ * sentences that are each a message (all of them); else one message by a pattern; else a list joined with "; ",
+ * item by item.
  */
 function whole(language: InterfaceLanguage, text: string, depth = 0): string | undefined {
   if (!text || text.length > MAX_MESSAGE_LENGTH) return undefined;
-  const one = single(language, text, depth);
-  if (one !== undefined) return one;
+  const key = keyOfText(text);
+  if (key) return translate(PORTAL_CATALOGS, language, key);
+  // Sentences before a pattern for the whole text: a pattern that ends in a placeholder and a full stop also fits
+  // a text that goes on after its first sentence, and would then say the rest untranslated as that placeholder.
   const sentences = text.split(SENTENCE_BREAK);
   if (sentences.length > 1) {
     const said = sentences.map(sentence => single(language, sentence, depth));
     if (said.every(sentence => sentence !== undefined)) return said.join(' ');
   }
+  const one = fromPattern(language, text, depth);
+  if (one !== undefined) return one;
   if (text.includes('; ')) {
     const items = text.split('; ');
     const said = items.map(item => single(language, item, depth));
@@ -134,8 +141,11 @@ export function localizedApiError(language: InterfaceLanguage | null | undefined
   return code && `${CODE_PREFIX}${code}` in PORTAL_CATALOGS.en ? translate(PORTAL_CATALOGS, language, `${CODE_PREFIX}${code}`) : text;
 }
 
-/** How deep an answer is searched: `{ results: [{ page: { visibility } }] }` is the deepest the routes write. */
-const MAX_DEPTH = 4;
+/**
+ * How deep an answer is searched. The deepest the routes write is a GitHub diagnosis inside an answer:
+ * `{ github_diagnosis: { installations: [{ blockers: [{ message }] }] } }`, where a list's items count two levels.
+ */
+const MAX_DEPTH = 6;
 
 /** `value` with every text a person reads in `language`; the same object when there is none. */
 function localized(value: unknown, language: InterfaceLanguage, depth: number): unknown {
@@ -172,6 +182,18 @@ function localized(value: unknown, language: InterfaceLanguage, depth: number): 
 export function localizeApiBody<T>(body: T, language: InterfaceLanguage | null | undefined): T {
   if (!language || language === 'en' || !body || typeof body !== 'object') return body;
   return localized(body, language, 0) as T;
+}
+
+/**
+ * An answer whose `title` is a sentence the route wrote (a guide's heading), with it in the language of the request
+ * being answered. `title` is not read in every answer: a page's title is content.
+ */
+export function withLocalizedTitle<T>(body: T): T {
+  const language = apiLanguage();
+  const title = body && typeof body === 'object' ? (body as { title?: unknown }).title : undefined;
+  if (!language || typeof title !== 'string') return body;
+  const said = localizedMessage(language, title);
+  return said === title ? body : { ...body, title: said };
 }
 
 /** The language to answer `request` in: none for English, for a caller that names no language and for routes that answer visitors or machines. */

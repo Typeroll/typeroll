@@ -8,7 +8,7 @@
 
 import { useEffect, useState } from 'react';
 import {
-  canInsertIntoPage, collectionApi, collectionKindLabel, collectionPageHref, filterEntries, groupEntries, insertedLine, publisherOf,
+  canInsertIntoPage, collectionApi, collectionKindLabel, collectionPageHref, filterEntries, groupEntries, insertedLine, publisherOf, shownEntry,
   type CollectionEntryView, type CollectionInsertResult, type SaveKind,
 } from './collection-model';
 import { packageApiError, postWithScriptConsent } from './package-import-model';
@@ -129,7 +129,8 @@ export function CollectionLibrarySection({ siteId, entries, filter, onInsert, he
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
   if (!entries) return null;
-  const placeable = filterEntries(entries.filter(canInsertIntoPage), { query: filter, source: 'all' }, t);
+  // Typeroll's built-ins are named in the person's language; what is inserted is the entry itself, by its id.
+  const placeable = filterEntries(entries.filter(canInsertIntoPage).map(entry => shownEntry(entry, t)), { query: filter, source: 'all' }, t);
   if (!placeable.length && !message) return null;
 
   async function insert(entry: CollectionEntryView) {

@@ -158,7 +158,10 @@ describe('the collection in Swedish', () => {
     for (const text of ['placeholder="Sök i samlingen…"', 'Alla sorter', 'Spara från den här sajten…', 'Importera en .typeroll-fil…', 'aria-label="Källa"', 'Din organisation',
       'De kopplas aldrig till sajtens närmaste stilar.', 'Sparad från Café', 'Inbyggd i Typeroll', '✓ Verifierad', 'Skrivskyddad', 'Lägg till bland sajtens mallar', 'Infoga på en sida…', '>Redigera<', '>Radera<']) expect(html, text).toContain(text);
     for (const text of ['Search the collection', 'All kinds', 'Save from this site', 'Your organization', 'Saved from Café', 'Typeroll built-in', 'Read-only', 'Insert into a page', '>Edit<', '>Delete<']) expect(html, text).not.toContain(text);
-    for (const item of entries) expect(html, item.name).toContain(item.name);
+    // An organization's, a package's and an app's entries keep their own names; Typeroll's built-in ones are in the catalog.
+    for (const item of entries.filter(item => item.source.type !== 'builtin')) expect(html, item.name).toContain(item.name);
+    for (const text of ['Funktionssida', 'Artikel', 'Sidlayouter']) expect(html, text).toContain(text);
+    for (const text of ['Feature page', 'Page layouts']) expect(html, text).not.toContain(text);
     const english = renderToStaticMarkup(createElement(OrganizationCollection, { siteId: 'site-1', canEdit: true, siteNames: { 'site-1': 'Café' }, initial: { entries } }));
     for (const text of ['placeholder="Search the collection…"', 'All kinds', 'Saved from Café', 'Typeroll built-in', '✓ Verified', 'Read-only', 'never mapped to the site’s nearest styles']) expect(english, text).toContain(text);
   });

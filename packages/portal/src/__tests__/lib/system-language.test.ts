@@ -5,7 +5,7 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { APIRoute } from 'astro';
-import { INTERFACE_LANGUAGES, MAIN_VERSION_ID, paths, type Form, type Site, type SiteVersion } from '@typeroll/shared';
+import { INTERFACE_LANGUAGES, MAIN_VERSION_ID, defaultFormTexts, paths, type Form, type Site, type SiteVersion } from '@typeroll/shared';
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { PORTAL_CATALOGS } from '../../i18n';
 import { localizeApiBody, localizedApiError, localizedMessage } from '../../lib/api-language';
@@ -161,6 +161,22 @@ describe('a new form', () => {
     // What the editor gives a new field and a new notification follows the Site too.
     expect(newFormEditorDefaults('fr', 'Contact')).toEqual({ field_label: 'Nouveau champ', email_field_label: 'E-mail', notification_subject: 'Nouvel envoi — Contact',
       notification_body: '<p>Vous avez reçu un nouvel envoi.</p>' });
+  });
+
+  it('on a Swedish Site starts with Swedish texts, whatever language the person reads the portal in', async () => {
+    const token = await setup({ language: 'sv' });
+    for (const [id, headers] of [['kontakt', {}], ['offert', { cookie: `${LANGUAGE_COOKIE}=de` }]] as const) {
+      const created = await createForm(token, headers, { id, name: 'Kontakt', fields: [{ name: 'email', type: 'email', label: 'E-post', required: true }] });
+      expect(created.status).toBe(201);
+      const { getStore } = await import('../../lib/datastore');
+      const stored = await getStore().getDoc<Form>(`${paths.forms(ORG, SITE)}/${id}`);
+      expect(stored?.submit_text).toBe('Skicka');
+      expect(stored?.success_message).toBe(defaultFormTexts('sv').success_message);
+      expect(stored?.success_message).not.toMatch(/Thanks|received/);
+    }
+    const defaults = newFormEditorDefaults('sv', 'Kontakt');
+    expect(defaults).toEqual({ field_label: 'Nytt fält', email_field_label: 'E-post', notification_subject: 'Nytt svar – Kontakt', notification_body: `<p>${PORTAL_CATALOGS.sv['forms.defaults.notification_body']}</p>` });
+    expect(Object.values(defaults).join(' ')).not.toMatch(/Submit|New field|Email|submission/);
   });
 
   it('keeps the English it always had on a Site without a language, or with one the portal has no words for', () => {

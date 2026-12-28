@@ -99,7 +99,7 @@ const reportedByLivePages = form.target ? null : await livePagesReportFailures(o
       defaults={newFormEditorDefaults(siteLanguage, '{name}')}
       canWrite={permission !== 'read'}
       canManageActions={permission === 'admin'}
-      labels={labelsFor(language, 'forms.common.', 'forms.editor.', 'forms.field_type.', 'forms.submissions.')}
+      labels={labelsFor(language, 'forms.common.', 'forms.editor.', 'forms.action.', 'forms.field_type.', 'forms.submissions.')}
     />
   </div>
 </AppLayout>

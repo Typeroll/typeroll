@@ -7,7 +7,7 @@
 import type { CollectionEntryKind, CollectionEntrySource } from '@typeroll/shared';
 import type { Exportable } from './package-export-model';
 import type { ImportReport } from './package-import-model';
-import { englishContent, type ContentT } from './content-i18n';
+import { englishContent, type ContentKey, type ContentT } from './content-i18n';
 
 /** What GET /api/sites/{siteId}/collection returns for one entry. */
 export interface CollectionEntryView {
@@ -80,6 +80,61 @@ export function libraryActionLabel(kind: CollectionEntryKind, t: ContentT = engl
 
 /** Typeroll's built-ins and other read-only entries cannot be edited or deleted. */
 export const isEditableEntry = (entry: Pick<CollectionEntryView, 'read_only' | 'source'>) => !entry.read_only && entry.source.type !== 'builtin';
+
+// ── Typeroll's built-ins in the person's language ─────────────────────────
+
+/** The built-in entries' own words (shared builtinCollectionEntries), by entry id. */
+const BUILTIN_WORDS = {
+  'typeroll-feature-page': ['content.collection.builtin.feature_page.name', 'content.collection.builtin.feature_page.description'],
+  'typeroll-comparison-page': ['content.collection.builtin.comparison_page.name', 'content.collection.builtin.comparison_page.description'],
+  'typeroll-integration-page': ['content.collection.builtin.integration_page.name', 'content.collection.builtin.integration_page.description'],
+  'typeroll-pricing-page': ['content.collection.builtin.pricing_page.name', 'content.collection.builtin.pricing_page.description'],
+  'typeroll-use-case-page': ['content.collection.builtin.use_case_page.name', 'content.collection.builtin.use_case_page.description'],
+  'typeroll-template-article': ['content.collection.builtin.template_article.name', 'content.collection.builtin.template_article.description'],
+  'typeroll-template-blog': ['content.collection.builtin.template_blog.name', 'content.collection.builtin.template_blog.description'],
+  'typeroll-template-landing': ['content.collection.builtin.template_landing.name', 'content.collection.builtin.template_landing.description'],
+  'typeroll-template-team': ['content.collection.builtin.template_team.name', 'content.collection.builtin.template_team.description'],
+  'typeroll-template-events': ['content.collection.builtin.template_events.name', 'content.collection.builtin.template_events.description'],
+  'typeroll-template-products': ['content.collection.builtin.template_products.name', 'content.collection.builtin.template_products.description'],
+  'typeroll-template-checklist': ['content.collection.builtin.template_checklist.name', 'content.collection.builtin.template_checklist.description'],
+  'typeroll-template-profile': ['content.collection.builtin.template_profile.name', 'content.collection.builtin.template_profile.description'],
+  'typeroll-header': ['content.collection.builtin.header.name', 'content.collection.builtin.header.description'],
+  'typeroll-footer': ['content.collection.builtin.footer.name', 'content.collection.builtin.footer.description'],
+  // The block type starters are worded once, for the block type builder too.
+  'typeroll-block-icon-list': ['content.editor.starter.icon_list.label', 'content.editor.starter.icon_list.description'],
+  'typeroll-block-feature-cards': ['content.editor.starter.feature_cards.label', 'content.editor.starter.feature_cards.description'],
+  'typeroll-block-steps': ['content.editor.starter.steps.label', 'content.editor.starter.steps.description'],
+} as const satisfies Record<string, readonly [ContentKey, ContentKey]>;
+
+/** The built-ins' categories, by their English name. */
+const BUILTIN_CATEGORIES = {
+  'Page layouts': 'content.collection.builtin.category.page_layouts',
+  'Page templates': 'content.collection.builtin.category.page_templates',
+  'Headers and footers': 'content.collection.builtin.category.headers_footers',
+  'Block types': 'content.collection.builtin.category.block_types',
+} as const satisfies Record<string, ContentKey>;
+
+/**
+ * An entry as a screen shows it: Typeroll's built-ins get their name,
+ * description and category in the language of `t`, and only while they read
+ * as the platform wrote them. The Organization's own entries, an app's and a
+ * package's are their makers' words and come back as they are, the same
+ * object. Showing only: what is inserted into a Site is the entry itself, by
+ * its id, and is not changed by this.
+ */
+export function shownEntry<T extends Pick<CollectionEntryView, 'id' | 'name' | 'description' | 'category' | 'source'>>(entry: T, t: ContentT = englishContent): T {
+  if (entry.source.type !== 'builtin') return entry;
+  const words = Object.hasOwn(BUILTIN_WORDS, entry.id) ? BUILTIN_WORDS[entry.id as keyof typeof BUILTIN_WORDS] : undefined;
+  const category = entry.category && Object.hasOwn(BUILTIN_CATEGORIES, entry.category) ? BUILTIN_CATEGORIES[entry.category as keyof typeof BUILTIN_CATEGORIES] : undefined;
+  if (!words && !category) return entry;
+  // English is what the entry says already; a built-in whose text has changed since keeps its own.
+  const said = (key: ContentKey, own: string | undefined) => (own !== undefined && own === englishContent(key) ? t(key) : own);
+  return {
+    ...entry,
+    ...(words ? { name: said(words[0], entry.name) ?? entry.name, ...(entry.description === undefined ? {} : { description: said(words[1], entry.description) }) } : {}),
+    ...(category ? { category: t(category) } : {}),
+  };
+}
 
 // ── Sources ───────────────────────────────────────────────────────────────
 

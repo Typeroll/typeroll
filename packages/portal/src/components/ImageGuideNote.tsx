@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import { blockPointWins, type FocalPoint, type ImageGuide } from '@typeroll/shared';
-import { useContentT } from './content-i18n';
+import { useContentLanguage, useContentT } from './content-i18n';
+import { imageGuideWords } from './image-guide-words';
 
 const text: CSSProperties = { margin: 0, fontSize: '.8rem', lineHeight: 1.45, color: '#d4d4d8' };
 
@@ -22,8 +23,8 @@ export function guideCrops(guide: ImageGuide, focal?: FocalPoint | null): Array<
  */
 export default function ImageGuideNote({ guide, value, focal }: { guide: ImageGuide; value?: string; focal?: FocalPoint | null }) {
   const t = useContentT();
-  const best = guide.recommended ? guide.summary.find(line => line.startsWith('Best: ')) : undefined;
-  const rest = guide.summary.filter(line => line !== best);
+  // The guide's own summary is English; another language says the same lines from the guide's uses.
+  const { best, rest } = imageGuideWords(guide, t, useContentLanguage());
   // One block shows its picture in one way; a page field's picture can be shown in many places.
   const own = guide.uses.every(use => use.kind === 'block');
   const crops = value ? guideCrops(guide, focal).slice(0, 3) : [];

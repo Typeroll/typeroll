@@ -995,5 +995,15 @@
   "org.shared.github.existing.instruction": "Wählen Sie bei GitHub Only select repositories und wählen Sie die Repositorys aus, die Typeroll verwenden darf, auch die, aus denen Ihre Websites bereits veröffentlicht werden.",
   "org.shared.github.all.label": "Alle Repositorys",
   "org.shared.github.all.summary": "Am einfachsten. Typeroll erreicht jedes Repository im Konto.",
-  "org.shared.github.all.instruction": "Wählen Sie bei GitHub All repositories."
+  "org.shared.github.all.instruction": "Wählen Sie bei GitHub All repositories.",
+  "org.github.action.choose_another": "Anderes Konto wählen",
+  "org.github.action.how_to_fix": "So beheben Sie das",
+  "org.github.action.approve": "Auf GitHub genehmigen",
+  "org.github.action.single_sign_on": "Mit Single Sign-on anmelden",
+  "org.github.action.select": "Auf GitHub auswählen",
+  "org.github.action.resume": "Sperre auf GitHub aufheben",
+  "org.github.action.switch": "Wechseln",
+  "org.github.action.use_account": "{name} verwenden",
+  "org.github.action.connect_account": "{name} verbinden",
+  "org.github.action.sign_in_to_connect": "Bei GitHub anmelden, um {name} zu verbinden"
 }

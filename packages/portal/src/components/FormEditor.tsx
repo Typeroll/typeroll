@@ -10,7 +10,7 @@ import { tripleBraceFields, unescapedValuesWarning } from '../lib/email/unescape
 import { successEmailWarning, visitorEmailDefaults } from '../lib/forms/success-email';
 import { fieldTypeLabel } from '../lib/forms/field-type-labels';
 import FormSubmissions from './FormSubmissions';
-import { formsTranslator, rich, type FormsTranslator, type Labels } from './forms-i18n';
+import { actionText, formsTranslator, rich, type FormsTranslator, type Labels } from './forms-i18n';
 
 interface EmailActionConfig {
   to: string;
@@ -327,7 +327,7 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
                       <div className="row" style={{ gap: '0.75rem', alignItems: 'flex-start', flexWrap: 'wrap' }}>
                         <label className="field" style={{ flex: '1 1 180px' }}><span>{t('forms.editor.fields.label')}</span><input disabled={!canWrite} value={f.label} onChange={(e) => updateField(i, { label: e.target.value })} /></label>
                         <label className="field" style={{ flex: '1 1 160px' }}><span>{t('forms.editor.fields.name')}</span><input disabled={!canWrite} value={f.name} onChange={(e) => updateField(i, { name: e.target.value })} /></label>
-                        <label className="field" style={{ flex: '1 1 140px' }}><span>{t('forms.editor.fields.type')}</span>
+                        <label className="field" style={{ flex: '1 1 260px' }}><span>{t('forms.editor.fields.type')}</span>
                           <select disabled={!canWrite} value={f.type} onChange={(e) => updateField(i, { type: e.target.value })} style={{ minHeight: '2.5rem' }}>
                             {['text', 'email', 'tel', 'url', 'number', 'date', 'time', 'textarea', 'select', 'radio', 'checkbox', 'gdpr_consent', 'hidden'].map((type) => <option key={type} value={type}>{fieldTypeLabel(type, t)}</option>)}
                           </select>
@@ -391,7 +391,7 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
             <div key={i} className="card stack">
               <div className="row" style={{ alignItems: 'center' }}>
                 <strong style={{ marginRight: 'auto' }}>
-                  {caps?.actions.find((c) => c.type === a.type)?.label ?? a.type}
+                  {actionText(t, a.type, 'label', caps?.actions.find((c) => c.type === a.type)?.label) ?? a.type}
                 </strong>
                 {caps?.actions.find((c) => c.type === a.type)?.has_before && (
                   <span className="text-sm muted" title={t('forms.editor.actions.can_block_title')}>
@@ -403,7 +403,7 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
                 )}
               </div>
               {(caps?.actions.find((c) => c.type === a.type)?.config_fields ?? []).map((f) => (
-                <label className="field" key={f.key}><span>{f.label}</span>
+                <label className="field" key={f.key}><span>{actionText(t, a.type, `field.${f.key}`, f.label)}</span>
                   {f.type === 'json' ? (<JsonConfig value={a.config[f.key]} disabled={!canWrite} invalidText={t('forms.editor.actions.json_invalid')} onChange={value=>updateActionConfig(i,f.key,value)} />) : f.type === 'boolean' ? (
                     <input type="checkbox" disabled={!canWrite}
                       checked={Boolean(a.config[f.key])}
@@ -423,7 +423,7 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
                       value={String(a.config[f.key] ?? '')}
                       onChange={(e) => updateActionConfig(i, f.key, e.target.value)} />
                   )}
-                  {f.help && <span className="text-sm muted">{f.help}</span>}
+                  {f.help && <span className="text-sm muted">{actionText(t, a.type, `help.${f.key}`, f.help)}</span>}
                 </label>
               ))}
               {!caps && <p className="text-sm muted">{t('forms.editor.actions.loading')}</p>}
@@ -506,9 +506,9 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
               <details>
                 <summary className="text-sm muted">{t('forms.editor.email.advanced')}</summary>
                 <div className="stack" style={{ marginTop: '0.5rem' }}>
-                  <label className="field"><span>Cc</span><input value={String(a.config.cc ?? '')} disabled={!canWrite} onChange={(e) => updateAction(i, { cc: e.target.value })} /></label>
-                  <label className="field"><span>Bcc</span><input value={String(a.config.bcc ?? '')} disabled={!canWrite} onChange={(e) => updateAction(i, { bcc: e.target.value })} /></label>
-                  <label className="field"><span>Reply-To</span><input value={String(a.config.reply_to ?? '')} disabled={!canWrite} onChange={(e) => updateAction(i, { reply_to: e.target.value })} /></label>
+                  <label className="field"><span>{t('forms.editor.email.cc')}</span><input value={String(a.config.cc ?? '')} disabled={!canWrite} onChange={(e) => updateAction(i, { cc: e.target.value })} /></label>
+                  <label className="field"><span>{t('forms.editor.email.bcc')}</span><input value={String(a.config.bcc ?? '')} disabled={!canWrite} onChange={(e) => updateAction(i, { bcc: e.target.value })} /></label>
+                  <label className="field"><span>{t('forms.editor.email.reply_to')}</span><input value={String(a.config.reply_to ?? '')} disabled={!canWrite} onChange={(e) => updateAction(i, { reply_to: e.target.value })} /></label>
                   {a.config.format !== 'text' && (
                     <label className="row text-sm" style={{ gap: '0.4rem', alignItems: 'flex-start' }}>
                       <input type="checkbox" checked={a.config.allow_unescaped_values === true} disabled={!canWrite}
@@ -538,7 +538,7 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
                     <option value="">{t('forms.editor.actions.add_other')}</option>
                     {(caps?.actions ?? [])
                       .filter((c) => c.type !== 'email')
-                      .map((c) => <option key={c.type} value={c.type}>{c.label}</option>)}
+                      .map((c) => <option key={c.type} value={c.type}>{actionText(t, c.type, 'label', c.label)}</option>)}
                   </select>
                 </label>
               )}

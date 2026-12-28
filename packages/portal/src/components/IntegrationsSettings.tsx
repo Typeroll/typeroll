@@ -4,6 +4,7 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
 import { clientTranslator, type ClientTranslator, type Labels } from '../i18n/client';
+import { builtInText, idKey } from '../i18n/built-in';
 import { FORM_CONVERSION_KEYS } from '@typeroll/shared';
 import ConversionStatus from './ConversionStatus';
 import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
@@ -19,6 +20,10 @@ interface ConversionField { key: string; label: string; type: string; secret?: b
 const GROUPS = ['analytics', 'advertising', 'marketing', 'sales', 'support', 'content', 'other'];
 type T = ClientTranslator;
 /** A tool's group in words; a group the portal does not know keeps its own name. */
+/** A bundled tool's description, field label or field help in the person's language; an installed tool's as its file wrote it (i18n/built-in.ts). */
+const toolText = <Text extends string | undefined>(t: T, tool: Pick<Tool, 'id'>, part: string, text: Text) => builtInText(english, t, `site.integrations.tool.${idKey(tool.id)}.${part}`, text);
+/** A form-conversion setting's label or help, the same way. */
+const conversionText = <Text extends string | undefined>(t: T, key: string, part: 'label' | 'help', text: Text) => builtInText(english, t, `site.integrations.conversion.${key}.${part}`, text);
 const groupName = (t: T, group: string) => GROUPS.includes(group) ? t(`site.integrations.group.${group}`) : group;
 /** Where a tool is used ("on pages and in forms"); other languages join the places their own way. */
 const placesText = (t: T, labels: Labels | undefined, uses: Use[]) => {
@@ -64,7 +69,7 @@ export default function IntegrationsSettings({ siteId, labels }: { siteId: strin
 
   const shown = useMemo(() => {
     const text = query.trim().toLowerCase();
-    return tools.filter((tool) => !text || `${tool.name} ${groupName(t, tool.group)} ${tool.description ?? ''}`.toLowerCase().includes(text));
+    return tools.filter((tool) => !text || `${tool.name} ${groupName(t, tool.group)} ${toolText(t, tool, 'description', tool.description) ?? ''}`.toLowerCase().includes(text));
   }, [tools, query, t]);
 
   if (state === 'loading') return <p className="muted">{t('site.integrations.loading')}</p>;
@@ -131,7 +136,7 @@ function ToolCard({ t, labels, tool, siteId, off, open, canRemove, onToggle, onC
             {tool.configured && !off && !tool.on_site && !tool.in_forms && <span className="badge badge--off" style={{ fontSize: '.7rem' }}>{t('site.integrations.badge_not_complete')}</span>}
           </h3>
           <p className="muted text-sm" style={{ margin: '0.25rem 0 0' }}>
-            {tool.description ? `${tool.description} ` : ''}{t('site.integrations.used', { places: placesText(t, labels, tool.does) })}
+            {tool.description ? `${toolText(t, tool, 'description', tool.description)} ` : ''}{t('site.integrations.used', { places: placesText(t, labels, tool.does) })}
             {tool.source === 'organization' ? ` ${t('site.integrations.added_by_org')}` : ''}
           </p>
         </div>
@@ -141,11 +146,11 @@ function ToolCard({ t, labels, tool, siteId, off, open, canRemove, onToggle, onC
         <form className="stack" style={{ gap: '0.6rem', borderTop: '1px solid var(--border, #e5e7eb)', paddingTop: '0.75rem' }}
           onSubmit={(e) => { e.preventDefault(); void run(() => call(t, url, 'PUT', { values }), saved); }}>
           {tool.fields.map((field) => (
-            <label key={field.key} className="field"><span>{field.label}{tool.does.length > 1 ? ` (${field.used_for.map((use) => t(`site.integrations.use.${use}`).toLowerCase()).join(', ')})` : ''}</span>
+            <label key={field.key} className="field"><span>{toolText(t, tool, `field.${field.key}`, field.label)}{tool.does.length > 1 ? ` (${field.used_for.map((use) => t(`site.integrations.use.${use}`).toLowerCase()).join(', ')})` : ''}</span>
               <input type={field.secret ? 'password' : 'text'} autoComplete="off" disabled={busy}
                 placeholder={field.secret && field.set ? t('site.integrations.secret_saved_placeholder') : field.placeholder}
                 value={values[field.key] ?? field.value ?? ''} onChange={(e) => setValues((old) => ({ ...old, [field.key]: e.target.value }))} />
-              {field.help && <span className="text-sm muted">{field.help}</span>}
+              {field.help && <span className="text-sm muted">{toolText(t, tool, `help.${field.key}`, field.help)}</span>}
             </label>
           ))}
           {tool.docs && <p className="text-sm" style={{ margin: 0 }}><a href={tool.docs} target="_blank" rel="noreferrer">{t('site.integrations.where_find')}</a></p>}
@@ -220,12 +225,12 @@ function Conversions({ siteId, enabled, t, labels }: { siteId: string; enabled: 
           const current = values[field.key] ?? (field.secret ? '' : stored);
           const set = (value: unknown) => setValues((old) => ({ ...old, [field.key]: value }));
           return (
-            <label key={field.key} className="field"><span>{field.label}</span>
+            <label key={field.key} className="field"><span>{conversionText(t, field.key, 'label', field.label)}</span>
               {field.type === 'boolean' ? <input type="checkbox" checked={current === true} onChange={(e) => set(e.target.checked)} />
                 : field.type === 'select' ? <select value={String(current || field.default || '')} onChange={(e) => set(e.target.value)}>{(field.options ?? []).map((option) => <option key={option} value={option}>{option}</option>)}</select>
                 : <input type={field.secret ? 'password' : 'text'} autoComplete="off" value={String(current ?? '')} onChange={(e) => set(e.target.value)}
                     placeholder={field.secret && (stored as { set?: boolean } | undefined)?.set ? t('site.integrations.secret_saved_placeholder') : field.placeholder} />}
-              {field.help && <span className="text-sm muted">{field.help}</span>}
+              {field.help && <span className="text-sm muted">{conversionText(t, field.key, 'help', field.help)}</span>}
             </label>
           );
         })}

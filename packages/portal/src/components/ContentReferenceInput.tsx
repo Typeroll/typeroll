@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useContentT } from './content-i18n';
+import { contentTypeLabel } from '../lib/content-type-words';
 
 interface Option { id: string; title: string }
 const inputStyle = { width: '100%', minWidth: 0, maxWidth: '100%', padding: '0.55rem', font: 'inherit' } as const;
@@ -23,7 +24,7 @@ export default function ContentReferenceInput({ id, siteId, value, onChange, mul
         const response = await fetch(url, { signal: controller.signal });
         if (!response.ok) throw new Error(t('content.fields.reference.load_failed'));
         const data = await response.json();
-        setOptions(types ? (data.content_types ?? []).map((type: { id: string; label_plural: string }) => ({ id: type.id, title: type.label_plural })) : data.pages ?? []);
+        setOptions(types ? (data.content_types ?? []).map((type: { id: string; label_plural: string }) => ({ id: type.id, title: contentTypeLabel(type.id, type.label_plural, 'plural', t) })) : data.pages ?? []);
       } catch (error) { if (!controller.signal.aborted) setError(error instanceof Error ? error.message : t('content.fields.reference.load_failed_short')); }
       finally { if (!controller.signal.aborted) setLoading(false); }
     }, 200);

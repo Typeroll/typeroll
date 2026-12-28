@@ -4,6 +4,7 @@ import MigrationUrls from '../../../../components/MigrationUrls.tsx';
 import { getStore } from '../../../../lib/datastore';
 import { analyzeCoverage } from '../../../../lib/wp/url-inventory';
 import { runMigrationPreflight } from '../../../../lib/migration-preflight';
+import { preflightCheckIn } from '../../../../lib/migration-preflight-words';
 import { loadSiteContext } from '../../../../lib/access';
 import { labelsFor, translator } from '../../../../i18n';
 import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../lib/interface-language';
@@ -25,7 +26,7 @@ const initial = await analyzeCoverage(store, orgId, siteId, ctx.versionId);
 // below — a site can be at 100% coverage and still be serving every image
 // from the host it's migrating away from.
 const preflight = await runMigrationPreflight(orgId, siteId, ctx.versionId);
-const problems = [...preflight.blockers, ...preflight.warnings];
+const problems = [...preflight.blockers, ...preflight.warnings].map((check) => ({ ...check, ...preflightCheckIn(check, language) }));
 ---
 <AppLayout title={`${t('site.migration.title')} — ${site.name}`} siteId={siteId}>
   <div class="app-header">

@@ -765,20 +765,25 @@ export default function PublishMenu({
         .pmenu__trigger {
           display: inline-flex; align-items: center; gap: 6px;
           padding: 0.35rem 0.7rem; font-size: 0.85rem; font-weight: 600;
-          border-radius: 6px; cursor: pointer;
+          border-radius: 6px; cursor: pointer; white-space: nowrap;
           background: #18181b; color: #fafafa; border: 1px solid #3f3f46;
         }
         .pmenu__trigger--attention { background: #4f46e5; border-color: #4f46e5; color: #fff; }
         .pmenu__dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; }
         .pmenu__panel {
           position: absolute; right: 0; top: calc(100% + 6px); z-index: 200;
-          width: 320px; padding: 0.25rem 0;
+          /* As wide as the publish buttons need in the interface language, never
+             narrower than 320px. Only the button row sets the width: the body
+             and the texts of the footer are excluded (contain) and wrap inside it. */
+          width: max-content; min-width: min(320px, calc(100vw - 24px)); max-width: min(26rem, calc(100vw - 24px)); padding: 0.25rem 0;
           background: #1f1f23; color: #e4e4e7;
           border: 1px solid #34343a; border-radius: 10px;
           box-shadow: 0 12px 32px rgba(0,0,0,0.4);
           text-align: left;
         }
         .pmenu__deploy-footer { border-top: 1px solid #34343a; }
+        /* The direct children of the footer except the button row (no child combinator: this text is server-rendered). */
+        .pmenu__mobile-header, .pmenu__body, .pmenu__deploy-footer :not(.pmenu__actions):not(.pmenu__deploy-footer * *) { contain: inline-size; }
         .pmenu__section { padding: 0.7rem 0.9rem; }
         .pmenu__section + .pmenu__section { border-top: 1px solid #2a2a30; }
         .pmenu__label {
@@ -788,8 +793,10 @@ export default function PublishMenu({
         .pmenu__row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
         .pmenu__state { display: inline-flex; align-items: center; gap: 7px; font-size: 0.875rem; }
         .pmenu__muted { color: #a1a1aa; font-size: 0.875rem; }
-        .pmenu__actions { display: flex; gap: 6px; margin-top: 0.55rem; align-items: center; }
+        /* Action rows wrap as whole buttons; a label breaks only when it is wider than the panel itself. */
+        .pmenu__actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 0.55rem; align-items: center; }
         .pmenu__btn {
+          max-width: 100%; text-align: center;
           padding: 0.32rem 0.7rem; font-size: 0.875rem; font-weight: 600;
           border-radius: 6px; cursor: pointer; border: 1px solid transparent;
         }
@@ -843,13 +850,13 @@ export default function PublishMenu({
         }
         @media (max-width: 1000px) {
           .pmenu__trigger { min-height: 44px; white-space: nowrap; }
-          .pmenu__panel { position: fixed; top: max(12px, env(safe-area-inset-top)); right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); width: min(360px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); display: flex; flex-direction: column; overflow: hidden; }
+          .pmenu__panel { position: fixed; top: max(12px, env(safe-area-inset-top)); right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); min-width: min(360px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); display: flex; flex-direction: column; overflow: hidden; }
           .pmenu__body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
           .pmenu__deploy-footer { flex-shrink: 0; background: #1f1f23; border-radius: 0 0 10px 10px; }
           /* A long setup notice scrolls on its own, so it cannot squeeze the body away on short (landscape) screens. */
           .pmenu__setup, .pmenu__error { max-height: 30dvh; overflow-y: auto; overscroll-behavior: contain; }
-          .pmenu__deploy-footer .pmenu__actions { flex-wrap: nowrap; margin-top: 0; }
-          .pmenu__deploy-footer .pmenu__btn { flex: 1; }
+          .pmenu__deploy-footer .pmenu__actions { margin-top: 0; }
+          .pmenu__deploy-footer .pmenu__btn { flex: 1 1 auto; }
           .pmenu__mobile-header { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; position: sticky; top: 0; padding: 4px 12px; background: #1f1f23; border-bottom: 1px solid #34343a; z-index: 1; }
           .pmenu__mobile-header button { min-height: 44px; padding: 6px 12px; color: #fafafa; background: #26262b; border: 1px solid #34343a; border-radius: 6px; cursor: pointer; }
           .pmenu__actions, .pmenu__row, .pmenu__state { flex-wrap: wrap; }
@@ -859,7 +866,7 @@ export default function PublishMenu({
         /* Phones (P036): the sheet takes the full height of the screen, edge to
            edge in portrait and as a side sheet in landscape. */
         @media (max-width: 599px), (max-width: 1000px) and (max-height: 500px) {
-          .pmenu__panel { top: 0; right: 0; bottom: 0; max-height: none; border-width: 0 0 0 1px; border-radius: 0; padding: 0 0 env(safe-area-inset-bottom); }
+          .pmenu__panel { top: 0; right: 0; bottom: 0; min-width: 0; max-width: none; max-height: none; border-width: 0 0 0 1px; border-radius: 0; padding: 0 0 env(safe-area-inset-bottom); }
           .pmenu__mobile-header { padding-top: max(4px, env(safe-area-inset-top)); }
           .pmenu__deploy-footer { border-radius: 0; }
         }

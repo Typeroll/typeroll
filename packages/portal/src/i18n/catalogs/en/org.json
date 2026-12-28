@@ -995,5 +995,15 @@
   "org.shared.github.existing.instruction": "On GitHub, choose Only select repositories and select the repositories Typeroll may use, including any your sites already publish from.",
   "org.shared.github.all.label": "All repositories",
   "org.shared.github.all.summary": "Simplest. Typeroll can reach every repository in the account.",
-  "org.shared.github.all.instruction": "On GitHub, choose All repositories."
+  "org.shared.github.all.instruction": "On GitHub, choose All repositories.",
+  "org.github.action.choose_another": "Choose another account",
+  "org.github.action.how_to_fix": "How to fix this",
+  "org.github.action.approve": "Approve on GitHub",
+  "org.github.action.single_sign_on": "Sign in with single sign-on",
+  "org.github.action.select": "Select on GitHub",
+  "org.github.action.resume": "Resume on GitHub",
+  "org.github.action.switch": "Switch",
+  "org.github.action.use_account": "Use {name}",
+  "org.github.action.connect_account": "Connect {name}",
+  "org.github.action.sign_in_to_connect": "Sign in to GitHub to connect {name}"
 }

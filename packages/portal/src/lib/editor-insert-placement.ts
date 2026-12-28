@@ -50,7 +50,11 @@ function findById(blocks: readonly Block[], id: string): Block | null {
   return null;
 }
 
-const quoted = (label: string) => `“${label.length > 40 ? `${label.slice(0, 39)}…` : label}”`;
+/** A block's name in quotation marks, the language's own; long names are cut. */
+const quoted = (label: string, t?: ContentT) => {
+  const name = label.length > 40 ? `${label.slice(0, 39)}…` : label;
+  return t ? t('content.editor.quoted', { name }) : `“${name}”`;
+};
 
 /** A slot container's slots, by label. */
 export function slotNames(block: Block, type: BlockType | undefined, t?: ContentT): string[] {
@@ -99,7 +103,7 @@ export function placementOptions(
   const location = selected ? locateBlock(blocks, selected.id) : null;
   if (selected && location) {
     const type = registry.get(selected.type);
-    const name = quoted(labelOf(selected));
+    const name = quoted(labelOf(selected), t);
     if (type?.container === 'slots' || selected.slots) {
       slotNames(selected, type, t).forEach((slot, index) => options.push({ key: `slot:${index}`, label: t ? t('content.editor.insert.in_slot', { slot, name }) : `In ${slot} of ${name}`, target: { parent_id: selected.id, slot_index: index } }));
     } else if (takesChildren(selected, type)) {
@@ -111,7 +115,7 @@ export function placementOptions(
     });
   }
   const frame = !selected && settings.frame ? singleFrame(blocks, registry) : null;
-  if (frame) options.push({ key: 'frame', label: t ? t('content.editor.insert.inside', { name: quoted(labelOf(frame)) }) : `Inside ${quoted(labelOf(frame))}`, target: { parent_id: frame.id } });
+  if (frame) options.push({ key: 'frame', label: t ? t('content.editor.insert.inside', { name: quoted(labelOf(frame), t) }) : `Inside ${quoted(labelOf(frame))}`, target: { parent_id: frame.id } });
   options.push({ key: 'end', label: settings.endLabel ?? (t ? t('content.editor.insert.end') : 'At the end of the page'), target: { parent_id: null } });
   return options;
 }

@@ -30,8 +30,13 @@ const english = subset('en');
 const sv = mediaWordsFor(labelsFor('sv', 'media.'));
 const svLabels = labelsFor('sv', 'media.');
 
-/** English texts a Swedish reader must not meet: every one Swedish words differently, without placeholders. */
-const ENGLISH = Object.entries(english).filter(([key, text]) => !text.includes('{') && text.length > 3 && PORTAL_CATALOGS.sv[key] !== text).map(([key, text]) => ({ key, text }));
+/**
+ * English texts a Swedish reader must not meet: every one Swedish words differently, without placeholders.
+ * The names of colours and CSS keywords are left out: they are single lower-case words ("text", "accent",
+ * "block") that Swedish sentences use too. Their own test is below.
+ */
+const VALUE_NAMES = /^media\.styles\.(?:color|option)\./;
+const ENGLISH = Object.entries(english).filter(([key, text]) => !VALUE_NAMES.test(key) && !text.includes('{') && text.length > 3 && PORTAL_CATALOGS.sv[key] !== text).map(([key, text]) => ({ key, text }));
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function englishIn(html: string): string[] {
   const text = html.replace(/<style[\s\S]*?<\/style>/g, '').replace(/(?:href|src|class|srcDoc|srcdoc|style|value|name|id|for)="[^"]*"/g, '');

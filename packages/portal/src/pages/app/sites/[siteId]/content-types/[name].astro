@@ -5,6 +5,7 @@ import { loadSiteContext } from '../../../../../lib/access';
 import { listContentTypes } from '../../../../../lib/content-type-service';
 import { vstore } from '../../../../../lib/version-store';
 import { contentPage } from '../../../../../lib/content-labels';
+import { contentTypeLabel } from '../../../../../lib/content-type-words';
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
 const { site, versionId, owner_org_id: orgId } = ctx;
@@ -13,8 +14,9 @@ if (Astro.params.name !== 'new' && !contentType) return Astro.redirect(`/app/sit
 const templates = await vstore.pageTemplates(orgId, site.id, versionId);
 const i18n = contentPage(Astro);
 const t = i18n.t;
+const typeName = contentType ? contentTypeLabel(contentType.id, contentType.label_plural, 'plural', t) : t('content.content_types.new');
 ---
-<AppLayout title={`${contentType?.label_plural ?? t('content.content_types.new')} — ${site.name}`} siteId={site.id}>
-  <div class="app-header"><div><a href={`/app/sites/${site.id}/content-types`}>← {t('content.content_types.title')}</a><h1>{contentType?.label_plural ?? t('content.content_types.new')}</h1></div></div>
+<AppLayout title={`${typeName} — ${site.name}`} siteId={site.id}>
+  <div class="app-header"><div><a href={`/app/sites/${site.id}/content-types`}>← {t('content.content_types.title')}</a><h1>{typeName}</h1></div></div>
   <div style="max-width:48rem"><ContentTypeEditor client:load siteId={site.id} contentType={contentType} templates={templates} labels={i18n.labels('content_types', 'fields', 'taxonomies')} /></div>
 </AppLayout>

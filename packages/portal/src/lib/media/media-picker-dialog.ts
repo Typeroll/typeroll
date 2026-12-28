@@ -398,7 +398,7 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     }
 
     const problemBox = el('p', 'tr-mp__problem'); problemBox.setAttribute('role', 'alert');
-    problemBox.hidden = !problem; problemBox.textContent = problem ?? '';
+    problemBox.hidden = !problem; problemBox.textContent = knownText(problem) ?? '';
     const progressBox = el('div', 'tr-mp__progress'); progressBox.hidden = true;
     const progress = el('progress'); progress.max = 100;
     const progressText = el('span'); progressText.setAttribute('role', 'status');

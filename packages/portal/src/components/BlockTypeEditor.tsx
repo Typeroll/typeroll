@@ -27,7 +27,13 @@ import {
 import type { BlockTypeUsage } from '../lib/block-type-usage';
 import type { BlockTypeImpact, ImpactUsage } from '../lib/block-type-migration';
 import { confirmInPage } from '../lib/confirm-dialog';
-import { useContentT, type ContentKey } from './content-i18n';
+import { englishContent, useContentT, type ContentKey } from './content-i18n';
+import { knownMessages } from '../i18n/message-patterns';
+
+/** What the block type validator (shared block-type-definition.ts) says in English, by the catalog text that translates it. */
+const sayProblem = knownMessages({
+  'content.block_types.problem.icon_in_link': englishContent('content.block_types.problem.icon_in_link'),
+} as const);
 import { dangerQuestion, rich } from './template-rich-text';
 
 type Tab = 'fields' | 'blocks' | 'markup' | 'css' | 'preview' | 'usage' | 'json';
@@ -83,7 +89,9 @@ export default function BlockTypeEditor({ siteId, saved, initial, registry, rend
   const [draft, setDraft] = useState<Partial<BlockType>>(() => structuredClone(saved ?? initial));
   const mode = blockTypeMode(draft);
   const [tab, setTab] = useState<Tab>(isNew ? (mode === 'composed' ? 'blocks' : 'markup') : 'fields');
-  const [problems, setProblems] = useState<BlockTypeProblem[]>([]);
+  const [reported, setProblems] = useState<BlockTypeProblem[]>([]);
+  // The validator's answers come translated from the API; a text it has no words for yet is said here when the catalog has it.
+  const problems = useMemo(() => reported.map(problem => ({ ...problem, message: sayProblem(problem.message, t) })), [reported, t]);
   const [status, setStatus] = useState<{ kind: 'idle' | 'saving' | 'saved' | 'error'; message?: string }>(notice ? { kind: 'saved', message: notice } : { kind: 'idle' });
   const [impact, setImpact] = useState<Impact | null>(null);
   const [renames, setRenames] = useState<Record<string, string>>({});

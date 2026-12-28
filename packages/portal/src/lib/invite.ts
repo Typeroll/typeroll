@@ -19,6 +19,7 @@ import crypto from 'node:crypto';
 import { signatureMatches } from './forms-secrets';
 import { ASSIGNABLE_ROLES, paths, type MemberRole, type Organization } from '@typeroll/shared';
 import { getStore } from './datastore';
+import { isEmailAddress, MAX_EMAIL_ADDRESS_LENGTH } from './email-address';
 import { assertCoreManagesMembership } from './access-provider/managed';
 
 const SEPARATOR = '::';
@@ -162,7 +163,7 @@ export function parseInviteOptions(body: unknown): { ttlDays: number; maxUses: n
   }
   let email: string | null = null;
   if (input.email !== undefined && input.email !== null && input.email !== '') {
-    if (typeof input.email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim()) || input.email.length > 320) {
+    if (typeof input.email !== 'string' || input.email.length > MAX_EMAIL_ADDRESS_LENGTH || !isEmailAddress(input.email.trim())) {
       throw new InviteRequestError('email must be an email address');
     }
     email = input.email.trim().toLowerCase();

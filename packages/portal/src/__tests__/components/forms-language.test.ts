@@ -7,7 +7,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { INTERFACE_LANGUAGES, INTERFACE_TERMS, catalogIssues, type InterfaceLanguage } from '@typeroll/shared';
+import { CONNECTOR_CATALOG, INTERFACE_LANGUAGES, INTERFACE_TERMS, catalogIssues, type InterfaceLanguage } from '@typeroll/shared';
 import FormsManager from '../../components/FormsManager';
 import FormEditor from '../../components/FormEditor';
 import FormSubmissions, { SPAM_REASON_LABELS } from '../../components/FormSubmissions';
@@ -16,7 +16,10 @@ import FormSpamProtection, { spamUpgradeNote, type SpamProtectionState } from '.
 import WorkflowDetail from '../../components/WorkflowDetail';
 import StartWorkflow from '../../components/StartWorkflow';
 import { submissionsExportSummary } from '../../components/form-submissions-export-model';
-import { formsTranslator } from '../../components/forms-i18n';
+import { actionText, formsTranslator } from '../../components/forms-i18n';
+import { actionRegistry } from '../../lib/forms/actions';
+import { CONNECTOR_ACTION_PREFIX } from '../../lib/connectors/registry';
+import { connectorConfigFields } from '../../lib/connectors/form-action';
 import { PORTAL_CATALOGS, labelsFor, translator } from '../../i18n';
 import { FIELD_TYPE_LABELS, fieldTypeLabel } from '../../lib/forms/field-type-labels';
 import { successEmailWarning } from '../../lib/forms/success-email';
@@ -167,7 +170,7 @@ describe('the form editor', () => {
   });
 
   it('gets its words from the page, the submissions inbox included', () => {
-    expect(read('../../pages/app/sites/[siteId]/forms/[formId].astro')).toContain("labels={labelsFor(language, 'forms.common.', 'forms.editor.', 'forms.field_type.', 'forms.submissions.')}");
+    expect(read('../../pages/app/sites/[siteId]/forms/[formId].astro')).toContain("labels={labelsFor(language, 'forms.common.', 'forms.editor.', 'forms.action.', 'forms.field_type.', 'forms.submissions.')}");
     expect(read('../../components/FormEditor.tsx')).toContain('canReviewSpam={canManageActions} labels={labels} />');
     expect(text(renderToStaticMarkup(createElement(FormSubmissions, { siteId: 'cafe', formId: 'contact', canWrite: true, showWebhookStatus: true, canReviewSpam: true, labels: sv }))))
       .toMatch(/Inkorg\s+Skräppost\s+Läser in…/);
@@ -241,3 +244,40 @@ describe('workflows', () => {
     expect(t('forms.workflows.type.site_planning.label')).toBe('Planera en ny sajt');
   });
 });
+
+describe('the actions a form can run', () => {
+  it('are named in the person’s language: every built-in action, its settings and their help', async () => {
+    const registry = await actionRegistry();
+    // The core action, and each tool of the built-in catalog that adds people from a form (Mailchimp).
+    const tools = CONNECTOR_CATALOG.filter(connector => connector.form_action).map(connector => ({
+      type: `${CONNECTOR_ACTION_PREFIX}${connector.id}`, label: connector.form_action!.label, config_fields: connectorConfigFields(connector) }));
+    const builtIn = [registry.get('webhook')!, ...tools];
+    expect(tools.length).toBeGreaterThan(0);
+    for (const language of INTERFACE_LANGUAGES.filter(code => code !== 'en')) {
+      const t = formsTranslator(labelsFor(language, 'forms.'));
+      for (const action of builtIn) {
+        expect(actionText(t, action.type, 'label', action.label), `${language} ${action.type}`).not.toBe(action.label);
+        for (const field of action.config_fields ?? []) {
+          const label = actionText(t, action.type, `field.${field.key}`, field.label);
+          // A name that is the same word in the language (Tags) is still the catalog's.
+          expect(PORTAL_CATALOGS.en[`forms.action.${action.type.replace(/[^A-Za-z0-9_]+/g, '_')}.field.${field.key}` as never], `${action.type} ${field.key}`).toBe(field.label);
+          expect(label).toBeTruthy();
+          // A path through the tool's own menus (Mailchimp → Audience → …) is the same in every language.
+          if (field.help && !field.help.includes('→')) expect(actionText(t, action.type, `help.${field.key}`, field.help), `${language} ${action.type} ${field.key} help`).not.toBe(field.help);
+        }
+      }
+    }
+    const swedish = formsTranslator(sv);
+    expect(actionText(swedish, 'webhook', 'label', 'Send a webhook')).toBe(PORTAL_CATALOGS.sv['forms.action.webhook.label']);
+    expect(PORTAL_CATALOGS.sv['forms.editor.email.reply_to']).toBe('Svarsadress');
+  });
+
+  it('keep the words of an app or a changed definition as served, and English without labels', () => {
+    const swedish = formsTranslator(sv);
+    expect(actionText(swedish, 'app/crm', 'label', 'Send to CRM')).toBe('Send to CRM');
+    expect(actionText(swedish, 'webhook', 'label', 'Send a signed webhook')).toBe('Send a signed webhook');
+    expect(actionText(swedish, 'webhook', 'help.url', undefined)).toBeUndefined();
+    expect(actionText(formsTranslator(null), 'webhook', 'label', 'Send a webhook')).toBe('Send a webhook');
+  });
+});
+

@@ -6,6 +6,7 @@ import { createElement, Fragment, type ReactNode } from 'react';
 import type { InterfaceLanguage } from '@typeroll/shared';
 import english from '../i18n/catalogs/en/forms.json' with { type: 'json' };
 import { clientTranslator, type ClientTranslator, type Labels } from '../i18n/client';
+import { builtInText, idKey } from '../i18n/built-in';
 
 export type { Labels };
 export type FormsTranslator = ClientTranslator<string>;
@@ -18,6 +19,15 @@ export function formsTranslator(labels?: Labels | null): FormsTranslator {
 /** Whether the area has a text under this key (a workflow or field type an app added has none). */
 export function hasFormsText(key: string): boolean {
   return Object.hasOwn(english, key);
+}
+
+/**
+ * A built-in form action's text in the person's language: its label (`forms.action.<type>.label`), a config
+ * field's label or its help (`.field.<key>`, `.help.<key>`). The server describes actions in English; an action
+ * the catalog does not know (an app's, an installed tool's) reads as the server wrote it (i18n/built-in.ts).
+ */
+export function actionText<Text extends string | undefined>(t: FormsTranslator, type: string, part: 'label' | `field.${string}` | `help.${string}`, text: Text): Text | string {
+  return builtInText(english, t, `forms.action.${idKey(type)}.${part}`, text);
 }
 
 /** The locale dates are written in: the person's language, and the browser's own for English, as before. */

@@ -995,5 +995,15 @@
   "org.shared.github.existing.instruction": "Kies op GitHub Only select repositories en selecteer de repository’s die Typeroll mag gebruiken, ook die waaruit je sites al worden gepubliceerd.",
   "org.shared.github.all.label": "Alle repository’s",
   "org.shared.github.all.summary": "Het eenvoudigst. Typeroll kan bij elke repository in het account.",
-  "org.shared.github.all.instruction": "Kies op GitHub All repositories."
+  "org.shared.github.all.instruction": "Kies op GitHub All repositories.",
+  "org.github.action.choose_another": "Ander account kiezen",
+  "org.github.action.how_to_fix": "Zo los je dit op",
+  "org.github.action.approve": "Goedkeuren op GitHub",
+  "org.github.action.single_sign_on": "Inloggen met single sign-on",
+  "org.github.action.select": "Selecteren op GitHub",
+  "org.github.action.resume": "Opschorting opheffen op GitHub",
+  "org.github.action.switch": "Wisselen",
+  "org.github.action.use_account": "{name} gebruiken",
+  "org.github.action.connect_account": "{name} koppelen",
+  "org.github.action.sign_in_to_connect": "Log in bij GitHub om {name} te koppelen"
 }

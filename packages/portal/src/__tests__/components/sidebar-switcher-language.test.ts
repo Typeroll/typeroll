@@ -78,4 +78,16 @@ describe('the sidebar switchers', () => {
     expect(renderToStaticMarkup(createElement(OrganizationSwitcher, { organizations: [], currentOrgId: 'acme', label: 'Organisation' })))
       .toContain('<span class="organization-switcher__label">Organisation</span>');
   });
+
+  it('are told apart from the menu groups below them: no group is headed with the word of a switcher', () => {
+    const groups = ['nav.group.content', 'nav.group.design', 'nav.group.website', 'nav.group.account'] as const;
+    const switchers = ['switcher.organization', 'switcher.workspace', 'switcher.site', 'switcher.version'] as const;
+    for (const language of INTERFACE_LANGUAGES) {
+      const t = translator(language);
+      const levels = switchers.map(key => t(key).toLowerCase());
+      for (const group of groups) expect(levels, `${language} ${group}`).not.toContain(t(group).toLowerCase());
+    }
+    expect(translator('sv')('nav.group.website')).toBe('Administration');
+    expect(translator('en')('nav.group.website')).toBe('Website');
+  });
 });

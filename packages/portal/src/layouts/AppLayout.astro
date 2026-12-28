@@ -30,6 +30,7 @@ import { siteDesignAccess } from '../lib/member-role';
 import { INTERFACE_LANGUAGES, INTERFACE_LANGUAGE_NAMES } from '@typeroll/shared';
 import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../lib/interface-language';
 import { labelsFor, translator } from '../i18n';
+import { pageTitleIn } from '../lib/page-title';
 
 interface Props {
   title?: string;
@@ -53,13 +54,15 @@ interface Props {
     accessGroup?: CurrentAccessGroup | null;
   };
 }
-const { title = 'Typeroll', siteId, accessSiteId, bare = false, preloaded } = Astro.props;
+const { title: givenTitle = 'Typeroll', siteId, accessSiteId, bare = false, preloaded } = Astro.props;
 
 const session = await getSession(Astro.cookies);
 if (!session) return Astro.redirect('/login');
 // The person's own interface language; a Site's language is for its visitors.
 const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
 const t = translator(language);
+// "Page — Site" with the dash of the reader's language (lib/page-title.ts).
+const title = pageTitleIn(language, givenTitle);
 // The words of the sidebar's menus and of the notice after a save, for their client components.
 const switcherLabels = labelsFor(language, 'core.switcher.', 'core.common.', 'nav.');
 const savedLabels = labelsFor(language, 'core.saved.', 'core.publish.', 'core.common.', 'system.visibility.');

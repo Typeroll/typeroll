@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
 import { clientTranslator, type Labels } from '../i18n/client';
+import { builtInText, idKey } from '../i18n/built-in';
 
 const MASK = '••••••••';
 
@@ -62,6 +63,8 @@ function valuesFromState(fields: AppField[], s: AppState): Record<string, string
 
 export default function AppsSettings({ siteId, labels }: { siteId: string; labels?: Labels }) {
   const t = clientTranslator(english, labels);
+  // A built-in module's name, description and setting texts in the person's language (i18n/built-in.ts).
+  const appText = <Text extends string | undefined>(id: string, part: string, text: Text) => builtInText(english, t, `site.apps.app.${idKey(id)}.${part}`, text);
   const [apps, setApps] = useState<AppEntry[]>([]);
   const [values, setValues] = useState<Record<string, Record<string, string>>>({});
   const [busy, setBusy] = useState<string | null>(null);
@@ -152,12 +155,12 @@ export default function AppsSettings({ siteId, labels }: { siteId: string; label
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem' }}>
               <div>
                 <h2 style={{ fontSize: '1.05rem', margin: 0 }}>
-                  {app.name}{' '}
+                  {appText(app.id, 'name', app.name)}{' '}
                   <span className={`badge ${enabled ? 'badge--on' : 'badge--off'}`} style={{ fontSize: '.7rem' }}>
                     {enabled ? t('site.apps.on') : t('site.apps.off')}
                   </span>
                 </h2>
-                <p className="muted text-sm" style={{ margin: '0.25rem 0 0', maxWidth: 620 }}>{app.description}</p>
+                <p className="muted text-sm" style={{ margin: '0.25rem 0 0', maxWidth: 620 }}>{appText(app.id, 'description', app.description)}</p>
               </div>
               <button
                 type="button"
@@ -173,7 +176,7 @@ export default function AppsSettings({ siteId, labels }: { siteId: string; label
               <div className="stack" style={{ gap: '0.6rem', borderTop: '1px solid var(--border, #e5e7eb)', paddingTop: '0.75rem' }}>
                 {app.fields.map((f) => (
                   <label key={f.key} className="stack" style={{ gap: 2 }}>
-                    <span className="text-sm" style={{ fontWeight: 600 }}>{f.label}</span>
+                    <span className="text-sm" style={{ fontWeight: 600 }}>{appText(app.id, `field.${f.key}`, f.label)}</span>
                     {f.type === 'json' ? (
                       <textarea
                         rows={14}
@@ -212,7 +215,7 @@ export default function AppsSettings({ siteId, labels }: { siteId: string; label
                         }
                       />
                     )}
-                    {f.help && <span className="muted text-sm">{f.help}</span>}
+                    {f.help && <span className="muted text-sm">{appText(app.id, `help.${f.key}`, f.help)}</span>}
                   </label>
                 ))}
                 <div>

@@ -27,6 +27,21 @@ async function request(path: string, body: unknown, t: CoreT = ENGLISH) {
   if (!response.ok) throw new CloudflareRequestError(data.error || t('core.cloudflare.unreachable'), data.code, data.details);
   return data;
 }
+/** What a diagnosis names its fix (lib/publishing/cloudflare-diagnosis.ts). The labels stay English in the answer, where they also tell actions apart. */
+const ACTION_LABELS = {
+  'Connect Cloudflare': 'core.cloudflare.connect', 'Connect Cloudflare again': 'core.cloudflare.connect_again', 'Check again': 'core.cloudflare.check_again',
+  'Try again': 'core.common.try_again', 'Reconnect Cloudflare': 'core.cloudflare.action.reconnect', 'How shared Cloudflare accounts work': 'core.cloudflare.action.how_shared_accounts_work',
+  'What the publisher must change': 'core.cloudflare.action.publisher_must_change', 'Start Cloudflare sign-in again': 'core.cloudflare.action.start_sign_in_again',
+} as const satisfies Record<string, Parameters<CoreT>[0]>;
+/** An action's label in the person's language; one that names an account keeps the name, and an unknown label is shown as served. */
+export function cloudflareActionLabel(label: string, t: CoreT): string {
+  const key = (ACTION_LABELS as Record<string, Parameters<CoreT>[0] | undefined>)[label];
+  if (key) return t(key);
+  if (label.startsWith('Open members of ') && label.length > 16) return t('core.cloudflare.action.open_members', { name: accountWords(label.slice(16), t) });
+  if (label.startsWith('Connect ') && label.endsWith(' again') && label.length > 14) return t('core.cloudflare.action.connect_account_again', { name: accountWords(label.slice(8, -6), t) });
+  return label;
+}
+const accountWords = (name: string, t: CoreT) => (name === 'this Cloudflare account' ? t('core.cloudflare.action.this_account') : name);
 type Choice = { id: string; name: string; shared_with?: string[] };
 
 /** The first sentence of a reason: the card states one sentence; the full text is under Details. */
@@ -42,7 +57,7 @@ function Details({ blockers, t }: { blockers: Array<{ blocker: CloudflareBlocker
     <ul>{blockers.map(({ blocker, account }, index) => <li key={`${index}-${blocker.code}`} data-cloudflare-reason={blocker.code}>
       <code>{blocker.code}</code>{account ? ` · ${account}` : ''}
       <p>{blocker.message}</p>
-      {blocker.action && blocker.action.url && blocker.action.kind === 'link' && <a href={blocker.action.url} target="_blank" rel="noopener noreferrer">{blocker.action.label}</a>}
+      {blocker.action && blocker.action.url && blocker.action.kind === 'link' && <a href={blocker.action.url} target="_blank" rel="noopener noreferrer">{cloudflareActionLabel(blocker.action.label, t)}</a>}
       <a href={`https://typeroll.com/docs/guides/cloudflare-troubleshooting/#${blocker.code}`} target="_blank" rel="noopener noreferrer">{t('core.cloudflare.troubleshooting')}</a>
     </li>)}</ul>
   </details>;
@@ -191,11 +206,11 @@ export default function PublishingCloudflareConnection({ groupId, connection, di
     const className = primary ? 'btn' : 'btn btn--secondary';
     if ((action.kind === 'link' || action.kind === 'contact_publisher') && action.url) {
       return <a className={className} href={action.url} target="_blank" rel="noopener noreferrer">
-        {action.label} <ExternalLink size={16} aria-hidden="true" /><span className="cloudflare-connection__visually-hidden"> {t('core.cloudflare.new_tab')}</span></a>;
+        {cloudflareActionLabel(action.label, t)} <ExternalLink size={16} aria-hidden="true" /><span className="cloudflare-connection__visually-hidden"> {t('core.cloudflare.new_tab')}</span></a>;
     }
     const pending = (action.kind === 'retry' && busy === 'recheck') || (action.kind === 'sign_in' && busy === 'sign_in');
     return <button type="button" className={className} disabled={working || !available} onClick={() => void (action.kind === 'retry' ? recheck() : signIn())}>
-      {pending ? (action.kind === 'retry' ? t('core.cloudflare.checking') : t('core.cloudflare.opening')) : action.label}</button>;
+      {pending ? (action.kind === 'retry' ? t('core.cloudflare.checking') : t('core.cloudflare.opening')) : cloudflareActionLabel(action.label, t)}</button>;
   }
 
   const details = [...(unmatched ? [{ blocker: { code: 'state_expired', who: 'you', message: t('core.cloudflare.unmatched_return') } as CloudflareBlocker, account: null }] : []),

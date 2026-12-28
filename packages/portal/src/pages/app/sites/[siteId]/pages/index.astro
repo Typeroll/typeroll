@@ -6,6 +6,8 @@ import DeploymentNotice from '../../../../../components/DeploymentNotice.tsx';
 import PageListActions from '../../../../../components/PageActions.tsx';
 import { pageActionTarget } from '../../../../../lib/page-action-target';
 import { visibilityRowWords } from '../../../../../lib/content-visibility-words';
+import { localizedVisibility } from '../../../../../lib/visibility-language';
+import { contentTypeLabel } from '../../../../../lib/content-type-words';
 import { contentPage } from '../../../../../lib/content-labels';
 import { withReturn } from '../../../../../lib/site-return-path';
 import AppLayout from '../../../../../layouts/AppLayout.astro';
@@ -29,7 +31,9 @@ const scheduleTime = (iso: string) => new Intl.DateTimeFormat(i18n.language === 
 
 
 const versionDoc = await getStore().getDoc<SiteVersion>(paths.version(orgId, siteId, versionId));
-const allPages = await listContentPages(orgId, siteId, versionId, { site, version: versionDoc ?? null });
+// The built-in Page type reads in the person's language; a name the Site gave a type is shown as it is.
+const allPages = (await listContentPages(orgId, siteId, versionId, { site, version: versionDoc ?? null }))
+  .map(page => ({ ...page, content_type_label: contentTypeLabel(page.content_type, page.content_type_label, 'singular', t) }));
 const contentTypes = (await vstore.contentTypes(orgId, siteId, versionId)).filter(type => type.id !== 'page');
 const selectedType = Astro.url.searchParams.get('content_type') ?? '';
 const query = (Astro.url.searchParams.get('q') ?? '').trim();
@@ -100,7 +104,7 @@ const settingsHref = (pageId: string) => {
               </a>
             </td>
             <td class="muted" data-label={t('content.pages.content_type')}>{page.content_type_label}</td>
-            <td data-label={t('content.pages.col_visibility')}>{(() => { const row = visibilityRowWords(page.visibility, page.status, t, scheduleTime); return <div class="page-row__visibility" data-visibility={page.visibility?.state ?? 'unknown'} title={page.visibility?.message}><span class="page-row__dot" data-tone={row.tone} aria-hidden="true"></span><span>{row.label}{row.note && <span class="muted text-sm page-row__note">{row.note}</span>}</span></div>; })()}</td>
+            <td data-label={t('content.pages.col_visibility')}>{(() => { const row = visibilityRowWords(page.visibility, page.status, t, scheduleTime); return <div class="page-row__visibility" data-visibility={page.visibility?.state ?? 'unknown'} title={page.visibility ? localizedVisibility(page.visibility, i18n.language).message : undefined}><span class="page-row__dot" data-tone={row.tone} aria-hidden="true"></span><span>{row.label}{row.note && <span class="muted text-sm page-row__note">{row.note}</span>}</span></div>; })()}</td>
             <td class="muted" data-label={t('content.pages.col_order')}>{page.sort_order ?? '—'}</td>
             <td class="muted text-sm" data-updated data-label={t('content.pages.col_updated')}>
               {page.updated_at ? new Date(page.updated_at).toLocaleDateString(i18n.language === 'en' ? undefined : i18n.language) : '—'}

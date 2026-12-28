@@ -18,5 +18,5 @@ const canEdit = ctx.design && !isArchivedSite(site);
 const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
 ---
 <AppLayout title={translator(language)('media.fonts.page_title', { site: site.name })} siteId={site.id}>
-  <FontLibrary client:load siteId={site.id} canEdit={canEdit} language={settings.language} labels={labelsFor(language, 'media.')} />
+  <FontLibrary client:load siteId={site.id} canEdit={canEdit} language={settings.language || language} labels={labelsFor(language, 'media.')} />
 </AppLayout>

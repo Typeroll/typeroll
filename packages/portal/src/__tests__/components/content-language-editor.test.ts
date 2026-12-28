@@ -78,7 +78,8 @@ describe('the editor panels in Swedish', () => {
     expect(tree).toContain('Den här sidan är tom.');
     expect(tree).toContain('Dra hit ett block från <strong>Lägg till</strong>');
     const devices = inSwedish(createElement(DeviceToggle, { activeBp: 'mobile', onChange: noop }));
-    expect(devices).toContain('title="Mobil – mobile börjar vid');
+    expect(devices).toContain('title="Mobil – brytpunkten ”Mobil” börjar vid');
+    expect(devices).toContain('title="Surfplatta – brytpunkten ”Bärbar dator” börjar vid');
     expect(renderToStaticMarkup(createElement(DeviceToggle, { activeBp: 'mobile', onChange: noop }))).toContain('title="Phone — mobile starts at');
   });
 
@@ -108,10 +109,13 @@ describe('the editor helpers', () => {
   it('say where a block goes and what a drag does', () => {
     const label = (block: Block) => registry.get(block.type)?.label ?? block.type;
     expect(placementOptions(blocks, 'intro', registry, label).map(option => option.label)).toEqual([`After “${label(blocks[0]!)}”`, 'At the end of the page']);
-    expect(placementOptions(blocks, 'intro', registry, label, null, { t: sv }).map(option => option.label)).toEqual([`Efter “${label(blocks[0]!)}”`, 'Sist på sidan']);
+    expect(placementOptions(blocks, 'intro', registry, label, null, { t: sv }).map(option => option.label)).toEqual([`Efter ”${label(blocks[0]!)}”`, 'Sist på sidan']);
+    // Each language quotes a name its own way.
+    const quoted = (language: (typeof INTERFACE_LANGUAGES)[number]) => contentTranslator(labelsFor(language, 'content.'))('content.editor.quoted', { name: 'x' });
+    expect(INTERFACE_LANGUAGES.map(quoted)).toEqual(INTERFACE_LANGUAGES.map(language => ({ en: '“x”', sv: '”x”', es: '«x»', de: '„x“', fr: '« x »', nl: '‘x’' })[language]));
     expect(placementOptions(blocks, 'intro', registry, label, null, { t: englishContent })).toEqual(placementOptions(blocks, 'intro', registry, label));
     const say = blockDndAnnouncements(blocks, registry, sv);
-    expect(say.onDragStart({ active: { id: 'intro' } } as never)).toBe('“Welcome” har lyfts.');
+    expect(say.onDragStart({ active: { id: 'intro' } } as never)).toBe('”Welcome” har lyfts.');
     expect(blockDndAnnouncements(blocks, registry).onDragStart({ active: { id: 'intro' } } as never)).toBe('Picked up “Welcome”.');
   });
 

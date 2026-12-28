@@ -5,6 +5,7 @@ import { listContentTypes } from '../../../../../lib/content-type-service';
 import { vstore } from '../../../../../lib/version-store';
 import { contentTranslator } from '../../../../../components/content-i18n';
 import { contentPage } from '../../../../../lib/content-labels';
+import { contentTypeLabel } from '../../../../../lib/content-type-words';
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
 const { site, versionId, owner_org_id: orgId } = ctx;
@@ -16,6 +17,6 @@ const t = contentTranslator(contentPage(Astro).labels('content_types'));
 <AppLayout title={`${t('content.content_types.title')} — ${site.name}`} siteId={site.id}>
   <div class="app-header"><div><a href={`/app/sites/${site.id}/pages`}>← {t('content.content_types.pages')}</a><h1>{t('content.content_types.title')}</h1><p class="muted">{t('content.content_types.intro')}</p></div><a class="btn" href={`/app/sites/${site.id}/content-types/new`}>{t('content.content_types.new')}</a></div>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:1rem">
-    {types.map(type => <a class="card" href={`/app/sites/${site.id}/content-types/${type.id}`}><h2>{type.label_plural}</h2><p>{t('content.content_types.list.pages', { count: pages.filter(page => (page.content_type ?? 'page') === type.id).length })} · {t('content.content_types.list.fields', { count: type.fields.length })}</p><p class="muted">{type.route_template || t('content.content_types.list.no_url')}</p></a>)}
+    {types.map(type => <a class="card" href={`/app/sites/${site.id}/content-types/${type.id}`}><h2>{contentTypeLabel(type.id, type.label_plural, 'plural', t)}</h2><p>{t('content.content_types.list.pages', { count: pages.filter(page => (page.content_type ?? 'page') === type.id).length })} · {t('content.content_types.list.fields', { count: type.fields.length })}</p><p class="muted">{type.route_template || t('content.content_types.list.no_url')}</p></a>)}
   </div>
 </AppLayout>

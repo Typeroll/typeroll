@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ContentType, Page } from '@typeroll/shared';
 import FieldInput from './FieldInput';
 import { useContentT } from './content-i18n';
+import { contentTypeLabel } from '../lib/content-type-words';
 
 export default function PageContentTypePicker({ siteId, page, disabled = false }: { siteId: string; page: Page; disabled?: boolean }) {
   const t = useContentT();
@@ -41,7 +42,7 @@ export default function PageContentTypePicker({ siteId, page, disabled = false }
       setNextFields(Object.fromEntries((next?.fields ?? []).flatMap(field => field.name in (page.fields ?? {})
         ? [[field.name, page.fields![field.name]]] : field.default !== undefined ? [[field.name, field.default]] : [])));
     }}>
-      {types.map(type => <option key={type.id} value={type.id}>{type.label_singular}</option>)}
+      {types.map(type => <option key={type.id} value={type.id}>{contentTypeLabel(type.id, type.label_singular, 'singular', t)}</option>)}
     </select>
     {disabled && <p className="muted text-sm">{t('content.editor.type_picker.save_first')}</p>}
     {changing && target && <>
