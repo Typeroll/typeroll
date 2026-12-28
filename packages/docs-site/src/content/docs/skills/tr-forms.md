@@ -273,6 +273,7 @@ across pages. Other hidden fields always send their `default`.
   smallest allowlist the external register needs.
 - Built-in visitor messages (button defaults, validation and error messages,
   the no-JS confirmation page) follow the site's language: Swedish for `sv`, Dutch for `nl` (published
-  forms from render version 45) and English otherwise. Do not add `error_messages` only to translate them.
+  forms from render version 45), German, French and Spanish for `de`, `fr` and `es` (from render version 46)
+  and English otherwise. Do not add `error_messages` only to translate them.
 - `submit_token` is stable until the platform rotates its form-signing secret;
   a rebuild refreshes it after rotation.
