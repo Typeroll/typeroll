@@ -283,8 +283,11 @@ describe('the bar', () => {
     expect(layout).toContain('data-language-event={`${sharedNavigation.element}-language`}');
     expect(layout).toContain('data-account-language={sharedNavigation.language}');
     expect(layout).toContain('navigationMarkup(sharedNavigation, language)');
-    expect(layout).toContain('const ownLanguageSelector = !sharedNavigation?.languageChoice;');
-    expect(layout).toContain('{ownLanguageSelector && <label class="app-sidebar__language">');
+    // Hidden only while the bar's answer names the language, and shown again when the bar's script fails.
+    expect(layout).toContain('const barOffersLanguage = !!sharedNavigation?.languageChoice && !!sharedNavigation.language;');
+    expect(layout).toContain('<label class="app-sidebar__language" hidden={barOffersLanguage} data-language-fallback=');
+    expect(layout).toContain('.app-sidebar__language[hidden] { display: none; }');
+    expect(layout).toContain('customElements.whenDefined(element)');
     // One selector in the markup, and no inline script: the listener is part of the bundled page script.
     expect(layout.match(/data-interface-language/g)).toHaveLength(2);
     expect(layout).toContain("import { LANGUAGE_HOLD_COOKIE, accountLanguageStep } from '../lib/account-language-step';");

@@ -232,7 +232,9 @@ const siteNavigation: SidebarGroup[] = siteId ? [
 
 const sharedNavigation = navigation ? await navigation : null;
 // A bar that offers the language choice itself replaces the portal's own selector: one choice per screen.
-const ownLanguageSelector = !sharedNavigation?.languageChoice;
+// The shared bar offers the language only when its answer names the person's language. Even then the
+// portal's own selector stays in the page, hidden: it comes back when the bar's script does not load.
+const barOffersLanguage = !!sharedNavigation?.languageChoice && !!sharedNavigation.language;
 
 const initials = (session.displayName ?? session.email ?? 'U')
   .split(/[\s@.]+/)
@@ -421,13 +423,13 @@ const initials = (session.displayName ?? session.email ?? 'U')
             </div>
           </a>
           {/* The person's own language for the portal, next to their account. */}
-          {ownLanguageSelector && <label class="app-sidebar__language">
+          <label class="app-sidebar__language" hidden={barOffersLanguage} data-language-fallback={barOffersLanguage ? sharedNavigation!.element : undefined}>
             <span class="app-sidebar__link-icon" aria-hidden><Icon name="Languages" /></span>
             <span class="app-sidebar__language-label">{t('language.label')}</span>
             <select data-interface-language aria-label={t('language.label')}>
               {INTERFACE_LANGUAGES.map((code) => <option value={code} selected={code === language} lang={code}>{INTERFACE_LANGUAGE_NAMES[code]}</option>)}
             </select>
-          </label>}
+          </label>
           <form method="POST" action="/api/auth/logout" class="app-sidebar__signout-form">
             <button type="submit" class="app-sidebar__link app-sidebar__link--button">
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="LogOut" /></span>
@@ -987,6 +989,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
         color: var(--sb-text, inherit);
         font-size: 14px;
       }
+      .app-sidebar__language[hidden] { display: none; }
       .app-sidebar__language-label { flex: 1; min-width: 0; }
       .app-sidebar__language select {
         max-width: 55%;
@@ -1384,6 +1387,20 @@ const initials = (session.displayName ?? session.email ?? 'U')
             select.disabled = false;
           }
         });
+      })();
+    </script>
+    <script>
+      // The bar offers the language, so the portal's own selector is hidden. When the bar's script has not
+      // defined its element after a few seconds (blocked, missing or failed), the selector is shown again:
+      // the person must never be left without a way to change language.
+      (() => {
+        const own = document.querySelector<HTMLElement>('[data-language-fallback]');
+        const element = own?.dataset.languageFallback;
+        if (!own || !element) return;
+        const show = () => { own.hidden = false; };
+        if (!('customElements' in window)) return show();
+        const timer = window.setTimeout(show, 5000);
+        void customElements.whenDefined(element).then(() => window.clearTimeout(timer), show);
       })();
     </script>
     <script>
