@@ -45,7 +45,8 @@
       "förhandsgranskning"
     ],
     "term.snippet": [
-      "textsnutt"
+      "kodsnutt",
+      "kodsnuttar"
     ],
     "term.hosting_group": [
       "Hosting Group",

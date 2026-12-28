@@ -112,7 +112,7 @@
   "site.settings.general.language_tag": "Språktagg",
   "site.settings.general.language_tag_help": "En BCP 47-tagg som <code>en-GB</code> eller <code>de-CH</code>, som används i stället för valet ovan. Ett språk utan inbyggda texter får engelska; skriv en egen cookiebannertext under Integrationer.",
   "site.settings.general.time_zone": "Tidszon",
-  "site.settings.general.time_zone_help": "Där verksamheten finns. Tidszonen avgör vilken dag och timme det är där, för ”i dag”, ”öppet nu” och daterade kodsnuttar; öppettider visas precis som de skrivits.",
+  "site.settings.general.time_zone_help": "Där verksamheten finns. Tidszonen avgör vilken dag och timme det är där, för ”i dag”, ”öppet nu” och daterade textsnuttar; öppettider visas precis som de skrivits.",
   "site.settings.design.colors.title": "Färger",
   "site.settings.design.color.primary": "Primär",
   "site.settings.design.color.secondary": "Sekundär",
