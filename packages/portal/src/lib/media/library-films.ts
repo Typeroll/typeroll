@@ -115,11 +115,14 @@ export async function openLibraryFilm(caller: LibraryFilmCaller, input: unknown)
   return { upload_id, part_size, parts, part_url, complete_url };
 }
 
-/** Start processing a completed upload. The original is not kept: the library gets the prepared files only. */
+/**
+ * Start processing a completed upload. The library gets the prepared files. Whether the original is kept is the
+ * app's own setting for the Site (kept by default, in the Organization's own storage), so nothing is said here.
+ */
 export async function processLibraryFilm(caller: LibraryFilmCaller, uploadId: unknown): Promise<LibraryFilmJob> {
   if (typeof uploadId !== 'string' || !ID.test(uploadId)) throw new LibraryFilmError('Name the upload to process.', 400, 'film_upload_invalid');
   const app = await requireFilmApp(caller);
-  const result = await requestFilmApp(app, caller, { method: 'POST', path: app.jobs, body: { recipe: app.recipe, inputs: [{ upload_id: uploadId }], keep_originals: false } });
+  const result = await requestFilmApp(app, caller, { method: 'POST', path: app.jobs, body: { recipe: app.recipe, inputs: [{ upload_id: uploadId }] } });
   const job = libraryFilmJob(record(result.data)?.job);
   if (result.status >= 400 || !job) throw refused(result, 'film_processing_refused', 'The film could not be processed now. Try again.');
   return job;

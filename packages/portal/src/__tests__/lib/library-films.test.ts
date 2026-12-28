@@ -105,12 +105,12 @@ describe('openLibraryFilm', () => {
 });
 
 describe('processLibraryFilm', () => {
-  it('starts the app\'s video recipe on the upload, without keeping the original', async () => {
+  it('starts the app\'s video recipe on the upload and leaves keeping the original to the app\'s setting', async () => {
     mocks.request.mockResolvedValue({ status: 202, data: { job: appJob() } });
     expect(await processLibraryFilm(admin, UPLOAD)).toEqual({
       id: JOB, state: 'queued', progress: 0, upload_ids: [UPLOAD], created_at: '2026-06-01T12:00:00.000Z', updated_at: '2026-06-01T12:00:00.000Z',
     });
-    const body = { recipe: 'optimize_video', inputs: [{ upload_id: UPLOAD }], keep_originals: false };
+    const body = { recipe: 'optimize_video', inputs: [{ upload_id: UPLOAD }] };
     const [url, request] = mocks.request.mock.calls[0]!;
     expect(String(url)).toBe('https://apps.example.org/v1/admin/advanced-design/jobs');
     expect(request).toMatchObject({ page_id: 'settings', method: 'POST', path: '/admin/advanced-design/jobs', bodyJson: JSON.stringify(body) });

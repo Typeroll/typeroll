@@ -309,8 +309,10 @@ sending the file.
 On a Site with the Advanced Design app, a Site administrator can send a film
 of up to 4 GB (MP4, MOV or WebM) to the library. The app prepares it: the
 library gets a re-encoded MP4 and WebM and a poster image as ordinary media
-items. The original file is not kept in the library, and the prepared files
-are new encodings, not the file that was sent.
+items. The prepared files are new encodings, not the file that was sent. The
+original is not a library item: it is kept in the Organization's own storage
+when the Organization has one, unless an administrator turned that off in the
+app's settings under **Extensions**; without own storage it is not kept.
 
 In the portal's Media library such a Site takes a film over 25 MB, or a MOV,
 like any other file: it uploads with progress, shows **Processing film…** and
