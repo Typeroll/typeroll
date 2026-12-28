@@ -1,5 +1,5 @@
 import { parseClientId, type OAuthScope } from './mcp-tokens';
-import { MOBILE_CLIENT_ID, mobileAudience, mobileConsentError, usesMobileScheme } from './mobile-app';
+import { MOBILE_CLIENT_ID, mobileAudience, mobileConsentError, usesMobileAppLinkPath, usesMobileScheme } from './mobile-app';
 
 function publicBase(request: Request): string {
   return (process.env.PORTAL_PUBLIC_URL || new URL(request.url).origin).replace(/\/+$/, '');
@@ -42,6 +42,8 @@ export function validRedirectUri(value: string): boolean {
     if (uri.username || uri.password || uri.hash) return false;
     // Reserved for the Typeroll app, which is not a registered client.
     if (usesMobileScheme(uri.protocol)) return false;
+    // So is its https callback path (an app link), wherever a client says it is.
+    if (usesMobileAppLinkPath(value)) return false;
     if (uri.protocol === 'https:') return true;
     if (uri.protocol === 'http:') return ['localhost', '127.0.0.1', '[::1]'].includes(uri.hostname);
     // Native applications must use a reverse-domain private scheme.

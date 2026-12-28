@@ -11,7 +11,7 @@ import { activateMobileDevice, createMobileDevice, createPersonalConnection, lis
 import { requireAnyApiKey, requireApiKey } from '../../lib/api-auth';
 import { apiCaller } from '../../lib/chat/callers';
 import { enforceCsrf } from '../../lib/csrf';
-import { MAX_ACTIVE_DEVICES, MOBILE_CLIENT_ID, MOBILE_REDIRECT_URI, STREAM_CREDENTIAL_CHECK_MS, deviceHash, deviceName, endStreamAt, mobileAppDiscovery } from '../../lib/mobile-app';
+import { MAX_ACTIVE_DEVICES, MOBILE_CLIENT_ID, MOBILE_REDIRECT_URI, STREAM_CREDENTIAL_CHECK_MS, deviceHash, deviceName, endStreamAt, mobileAppDiscovery, mobileAppLinks, mobileRedirectUris } from '../../lib/mobile-app';
 import { validRedirectUri } from '../../lib/mcp-consent';
 
 const session = vi.hoisted(() => ({
@@ -27,6 +27,9 @@ const { POST: registerClient } = await import('../../pages/api/mcp/oauth/registe
 const { GET: metadata } = await import('../../pages/.well-known/oauth-authorization-server');
 const { POST: hostedMcp } = await import('../../pages/api/mcp/index');
 const { GET: version } = await import('../../pages/api/version');
+const { GET: appleAssociation } = await import('../../pages/.well-known/apple-app-site-association');
+const { GET: assetLinks } = await import('../../pages/.well-known/assetlinks.json');
+const { GET: appLinkPage } = await import('../../pages/mobile-app/oauth');
 const { GET: organizations } = await import('../../pages/api/v1/organizations');
 const { GET: mediaContent } = await import('../../pages/api/sites/[siteId]/media/[mediaId]/content');
 const { POST: revokeInPortal } = await import('../../pages/api/account/ai-connections');
@@ -553,7 +556,7 @@ describe('discovery in GET /api/version', () => {
   it('names the client, the addresses and the device parameters, and nothing secret', async () => {
     const body = await read();
     expect(body).toEqual({
-      client_id: 'typeroll-mobile', redirect_uri: 'typerollmobile://oauth', scope: 'mobile', resource: audience,
+      client_id: 'typeroll-mobile', redirect_uri: 'typerollmobile://oauth', redirect_uris: ['typerollmobile://oauth'], scope: 'mobile', resource: audience,
       authorization_endpoint: `${origin}/api/mcp/oauth/authorize`, token_endpoint: `${origin}/api/mcp/oauth/token`, revocation_endpoint: `${origin}/api/mcp/oauth/revoke`,
       code_challenge_method: 'S256', device_id_parameter: 'device_id', device_name_parameter: 'device_name', device_platform_parameter: 'device_platform',
       device_platforms: ['ios', 'android'], account_deletion_url: `${origin}/account/delete`,
@@ -640,5 +643,135 @@ describe('an event stream opened with an access token', () => {
     expect(endStreamAt(untouched, undefined)).toBe(untouched);
     const finite = endStreamAt(new Response('event: change\ndata: {}\n\n'), Date.now() + 60_000);
     expect(await finite.text()).toContain('event: change');
+  });
+});
+
+describe('the https callback (app link)', () => {
+  const APP_LINK = `${origin}/mobile-app/oauth`;
+  const IOS = 'ABCDE12345.com.example.app';
+  const FINGERPRINT = Array.from({ length: 32 }, (_, index) => index.toString(16).padStart(2, '0').toUpperCase()).join(':');
+  const configure = (extra: Record<string, string> = {}) => {
+    vi.stubEnv('MOBILE_APP_IOS_APP_IDS', IOS);
+    vi.stubEnv('MOBILE_APP_ANDROID_PACKAGE', 'com.example.app');
+    vi.stubEnv('MOBILE_APP_ANDROID_CERT_FINGERPRINTS', FINGERPRINT.toLowerCase());
+    for (const [name, value] of Object.entries(extra)) vi.stubEnv(name, value);
+  };
+  const discovered = async () => (await (await (version as (context: never) => Promise<Response>)({ request: new Request(`${origin}/api/version`) } as never)).json() as { mobile_app: { redirect_uri: string; redirect_uris: string[] } | null }).mobile_app;
+  const get = (route: unknown) => (route as (context: never) => Response)({ request: new Request(origin) } as never);
+  const consentVia = (redirect: string) => consent({ redirect_uri: redirect });
+
+  it('is off until the app’s identities are configured: only the custom scheme, no association files, no page', async () => {
+    expect(await discovered()).toMatchObject({ redirect_uri: MOBILE_REDIRECT_URI, redirect_uris: [MOBILE_REDIRECT_URI] });
+    expect((await ask({ redirect_uri: APP_LINK })).status).toBe(400);
+    expect((await consentVia(APP_LINK)).status).toBe(400);
+    for (const route of [appleAssociation, assetLinks, appLinkPage]) expect(get(route).status).toBe(404);
+  });
+
+  it('is advertised first and accepted beside the custom scheme, exactly, with the code bound to the one used', async () => {
+    configure();
+    expect(await discovered()).toMatchObject({ redirect_uri: APP_LINK, redirect_uris: [APP_LINK, MOBILE_REDIRECT_URI] });
+    for (const refused of [`${APP_LINK}/`, `${APP_LINK}?x=1`, `${APP_LINK}#x`, `${origin}/mobile-app/other`, 'https://evil.example/mobile-app/oauth', `http://portal.test/mobile-app/oauth`, `${origin}/MOBILE-APP/oauth`, `https://portal.test:8443/mobile-app/oauth`]) {
+      expect((await ask({ redirect_uri: refused })).status, refused).toBe(400);
+    }
+    // The approval checks the same (a person approves ten times in ten minutes, so only two are tried here).
+    for (const refused of [`${APP_LINK}/`, 'https://evil.example/mobile-app/oauth']) expect((await consentVia(refused)).status, refused).toBe(400);
+    expect((await ask({ redirect_uri: APP_LINK })).status).toBe(302);
+    const approved = await consentVia(APP_LINK);
+    expect(approved.status).toBe(302);
+    const location = new URL(approved.headers.get('location')!);
+    expect(`${location.origin}${location.pathname}`).toBe(APP_LINK);
+    expect(approved.headers.get('referrer-policy')).toBe('no-referrer');
+    const code = location.searchParams.get('code')!;
+    // The code was issued for the https callback: an exchange that names the custom scheme is refused.
+    expect((await exchange(code)).status).toBe(400);
+    const tokens = await exchange(code, { redirect_uri: APP_LINK });
+    expect(tokens.status).toBe(200);
+    expect(await reads(((await tokens.json()) as Tokens).access_token)).toBe(true);
+    // And a code issued for the custom scheme is not exchanged as the https callback.
+    expect((await exchange(await approve({ device_id: 'scheme-build-0123456789' }), { redirect_uri: APP_LINK })).status).toBe(400);
+    // An older build keeps using the custom scheme.
+    expect((await signIn({ device_id: 'older-build-0123456789' })).access_token).toBeTruthy();
+  });
+
+  it('can be the only callback: with MOBILE_APP_REQUIRE_APP_LINK the custom scheme is refused', async () => {
+    configure({ MOBILE_APP_REQUIRE_APP_LINK: 'on' });
+    expect(await discovered()).toMatchObject({ redirect_uri: APP_LINK, redirect_uris: [APP_LINK] });
+    expect((await ask()).status).toBe(400);
+    expect((await consent()).status).toBe(400);
+    expect((await consentVia(APP_LINK)).status).toBe(302);
+  });
+
+  it('serves the association files from the configured identities, for that path only', async () => {
+    configure();
+    const apple = get(appleAssociation);
+    expect(apple.status).toBe(200);
+    expect(apple.headers.get('content-type')).toBe('application/json');
+    expect(apple.headers.get('location')).toBeNull();
+    expect(await apple.json()).toEqual({ applinks: { details: [{ appIDs: [IOS], components: [{ '/': '/mobile-app/oauth', comment: 'Typeroll app sign-in' }] }] } });
+    const android = get(assetLinks);
+    expect(android.status).toBe(200);
+    expect(android.headers.get('content-type')).toBe('application/json');
+    expect(await android.json()).toEqual([{ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: 'com.example.app', sha256_cert_fingerprints: [FINGERPRINT] } }]);
+    // One platform alone serves only its own file.
+    vi.stubEnv('MOBILE_APP_ANDROID_PACKAGE', '');
+    vi.stubEnv('MOBILE_APP_ANDROID_CERT_FINGERPRINTS', '');
+    expect(get(assetLinks).status).toBe(404);
+    expect(get(appleAssociation).status).toBe(200);
+    expect(mobileRedirectUris(new Request(origin))).toEqual([APP_LINK, MOBILE_REDIRECT_URI]);
+  });
+
+  it('shows a page that gives the code to nobody when a browser opens the callback', async () => {
+    configure();
+    const page = (appLinkPage as (context: never) => Response)({ request: new Request(`${APP_LINK}?code=secret-code&state=s`), url: new URL(`${APP_LINK}?code=secret-code&state=s`) } as never);
+    expect(page.status).toBe(200);
+    expect(page.headers.get('cache-control')).toBe('no-store');
+    expect(page.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(page.headers.get('content-security-policy')).toContain("default-src 'none'");
+    expect(page.headers.get('location')).toBeNull();
+    const html = await page.text();
+    expect(html).toContain('Open the Typeroll app');
+    for (const leak of ['secret-code', 'typerollmobile', '<script', '<a ', 'src=', 'href=', 'http']) expect(html, leak).not.toContain(leak);
+  });
+
+  it('keeps the path from every other client', async () => {
+    const register = (body: unknown) => (registerClient as (context: never) => Promise<Response>)({ request: new Request(`${origin}/api/mcp/oauth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) } as never);
+    for (const uri of [APP_LINK, `${APP_LINK}/`, `${APP_LINK}/x`, `${origin}/Mobile-App/OAuth`, `${origin}//mobile-app/oauth`, `${origin}/mobile-app/%6fauth`, 'https://other.example/mobile-app/oauth', 'http://localhost:3000/mobile-app/oauth']) {
+      const refused = await register({ redirect_uris: [uri] });
+      expect(refused.status, uri).toBe(400);
+      expect(validRedirectUri(uri), uri).toBe(false);
+    }
+    expect((await register({ redirect_uris: ['https://client.test/mobile-app-other/oauth'] })).status).toBe(201);
+    // A client id that was signed with the path anyway is not accepted at approval.
+    const forged = signClientId([APP_LINK]);
+    const refused = await consent({ client_id: forged, redirect_uri: APP_LINK, scope: 'mcp' });
+    expect(refused.status).toBe(400);
+  });
+
+  it('reads the identities strictly, and signs no app in when they are wrong', async () => {
+    const good = { MOBILE_APP_IOS_APP_IDS: `${IOS}, ZYXWV98765.org.example.other`, MOBILE_APP_ANDROID_PACKAGE: 'com.example.app', MOBILE_APP_ANDROID_CERT_FINGERPRINTS: FINGERPRINT };
+    expect(mobileAppLinks({})).toBeNull();
+    expect(mobileAppLinks(good)).toEqual({ iosAppIds: [IOS, 'ZYXWV98765.org.example.other'], android: { packageName: 'com.example.app', fingerprints: [FINGERPRINT] }, required: false });
+    expect(mobileAppLinks({ ...good, MOBILE_APP_REQUIRE_APP_LINK: 'on' })!.required).toBe(true);
+    for (const bad of [
+      { MOBILE_APP_IOS_APP_IDS: 'com.example.app' }, { MOBILE_APP_IOS_APP_IDS: 'abcde12345.com.example.app' }, { MOBILE_APP_IOS_APP_IDS: 'ABCDE12345.*' },
+      { MOBILE_APP_IOS_APP_IDS: 'ABCDE12345.com.example.app"}' }, { MOBILE_APP_IOS_APP_IDS: 'ABCDE1234.com.example.app' },
+      { MOBILE_APP_ANDROID_PACKAGE: 'com.example.app' }, { MOBILE_APP_ANDROID_CERT_FINGERPRINTS: FINGERPRINT },
+      { MOBILE_APP_ANDROID_PACKAGE: 'example', MOBILE_APP_ANDROID_CERT_FINGERPRINTS: FINGERPRINT },
+      { MOBILE_APP_ANDROID_PACKAGE: 'com.example.app', MOBILE_APP_ANDROID_CERT_FINGERPRINTS: FINGERPRINT.slice(3) },
+      { MOBILE_APP_ANDROID_PACKAGE: 'com.example.app', MOBILE_APP_ANDROID_CERT_FINGERPRINTS: FINGERPRINT.replaceAll(':', '') },
+      { MOBILE_APP_REQUIRE_APP_LINK: 'on' }, { ...good, MOBILE_APP_REQUIRE_APP_LINK: 'yes' },
+    ]) expect(() => mobileAppLinks(bad), JSON.stringify(bad)).toThrow(/MOBILE_APP_/);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubEnv('MOBILE_APP_IOS_APP_IDS', 'not-an-app-id');
+    expect(await discovered()).toBeNull();
+    expect((await ask()).status).toBe(400);
+    expect(get(appleAssociation).status).toBe(404);
+    expect(get(appLinkPage).status).toBe(404);
+    expect(logged).toHaveBeenCalled();
+    logged.mockRestore();
+    // No https callback on a portal that is not https.
+    vi.stubEnv('MOBILE_APP_IOS_APP_IDS', IOS);
+    vi.stubEnv('PORTAL_PUBLIC_URL', 'http://localhost:4321');
+    expect(mobileRedirectUris(new Request('http://localhost:4321'))).toEqual([MOBILE_REDIRECT_URI]);
   });
 });

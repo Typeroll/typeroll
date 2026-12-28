@@ -26,16 +26,91 @@ import { verifyApiToken, type VerifiedKey } from './api-keys';
 
 export const MOBILE_CLIENT_ID = 'typeroll-mobile';
 /**
- * The app's one callback address; everything else derives from it. A custom scheme can be claimed by another
- * app on the same phone, which is why the approval page warns and PKCE is required. An https app link
- * (Universal Link, Android App Link) as a second address would need: this to become a list that
- * mobileConsentError and mobileAppDiscovery read, the association files served by the portal
- * (/.well-known/apple-app-site-association and /.well-known/assetlinks.json, naming the app's signing
- * identities, per deployment), and that path kept away from every other client's registration.
+ * The app's custom-scheme callback, accepted by every installation unless it requires the app link (below).
+ * Another app on the same phone can claim a custom scheme, which is why the approval page warns and PKCE is
+ * required.
  */
 export const MOBILE_REDIRECT_URI = 'typerollmobile://oauth';
 /** The callback scheme no other client may register. */
 export const MOBILE_REDIRECT_SCHEME = new URL(MOBILE_REDIRECT_URI).protocol;
+/**
+ * The path of the app's https callback on the portal's own origin (a Universal Link on iOS, an App Link on
+ * Android), which only the app whose identity the installation configured can receive. No other client may
+ * register it. Not under /app, which is the signed-in portal.
+ */
+export const MOBILE_APP_LINK_PATH = '/mobile-app/oauth';
+
+// The app's identities, which make the https callback active:
+//   MOBILE_APP_IOS_APP_IDS               one or more `TEAMID.bundle.id`, separated by commas or spaces
+//   MOBILE_APP_ANDROID_PACKAGE           the Android package name
+//   MOBILE_APP_ANDROID_CERT_FINGERPRINTS one or more SHA-256 signing certificate fingerprints (AA:BB:…, 32 bytes)
+//   MOBILE_APP_REQUIRE_APP_LINK=on       accept only the https callback (off by default)
+const IOS_APP_ID = /^[A-Z0-9]{10}\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
+const ANDROID_PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/;
+const CERT_FINGERPRINT = /^[0-9A-F]{2}(?::[0-9A-F]{2}){31}$/;
+const MAX_IDENTITIES = 10;
+
+export interface MobileAppLinks {
+  iosAppIds: string[];
+  android: { packageName: string; fingerprints: string[] } | null;
+  /** Only the https callback is accepted. */
+  required: boolean;
+}
+
+const listed = (value: string | undefined) => [...new Set((value ?? '').split(/[\s,]+/).filter(Boolean))];
+
+/**
+ * The configured app identities: null when none is set, and an error for a value that is not exactly an
+ * identity, so that a typing mistake never publishes an association with someone else's app.
+ */
+export function mobileAppLinks(env: Record<string, string | undefined> = process.env): MobileAppLinks | null {
+  const iosAppIds = listed(env.MOBILE_APP_IOS_APP_IDS);
+  const packageName = env.MOBILE_APP_ANDROID_PACKAGE?.trim() ?? '';
+  const fingerprints = listed(env.MOBILE_APP_ANDROID_CERT_FINGERPRINTS).map(value => value.toUpperCase());
+  const required = requireAppLink(env.MOBILE_APP_REQUIRE_APP_LINK);
+  if (iosAppIds.length > MAX_IDENTITIES || iosAppIds.some(id => !IOS_APP_ID.test(id))) throw new Error('MOBILE_APP_IOS_APP_IDS must be app ids such as ABCDE12345.com.example.app, separated by commas or spaces');
+  if (packageName && !ANDROID_PACKAGE.test(packageName)) throw new Error('MOBILE_APP_ANDROID_PACKAGE must be an Android package name such as com.example.app');
+  if (fingerprints.length > MAX_IDENTITIES || fingerprints.some(value => !CERT_FINGERPRINT.test(value))) throw new Error('MOBILE_APP_ANDROID_CERT_FINGERPRINTS must be SHA-256 fingerprints: 32 two-digit hexadecimal bytes separated by colons');
+  if (!!packageName !== fingerprints.length > 0) throw new Error('MOBILE_APP_ANDROID_PACKAGE and MOBILE_APP_ANDROID_CERT_FINGERPRINTS are set together');
+  if (!iosAppIds.length && !packageName) {
+    if (required) throw new Error('MOBILE_APP_REQUIRE_APP_LINK needs MOBILE_APP_IOS_APP_IDS or the Android package and fingerprints');
+    return null;
+  }
+  return { iosAppIds, android: packageName ? { packageName, fingerprints } : null, required };
+}
+
+function requireAppLink(value: string | undefined): boolean {
+  const text = value?.trim().toLowerCase() ?? '';
+  if (['', 'off', 'false', '0'].includes(text)) return false;
+  if (['on', 'true', '1'].includes(text)) return true;
+  throw new Error('MOBILE_APP_REQUIRE_APP_LINK must be on or off');
+}
+
+/**
+ * The callback addresses the app may use here, the preferred one first; empty when the settings are wrong,
+ * which is logged and signs no app in rather than accepting an address the operator did not mean. The https
+ * callback exists only on an https portal.
+ */
+export function mobileRedirectUris(request: Request, env: Record<string, string | undefined> = process.env): string[] {
+  let links: MobileAppLinks | null;
+  try { links = mobileAppLinks(env); } catch (error) {
+    console.error(JSON.stringify({ event: 'mobile_app_links_misconfigured', error: error instanceof Error ? error.message : 'unknown' }));
+    return [];
+  }
+  const base = publicBase(request, env);
+  const appLink = links && base.startsWith('https://') ? `${base}${MOBILE_APP_LINK_PATH}` : null;
+  if (links?.required) return appLink ? [appLink] : [];
+  return appLink ? [appLink, MOBILE_REDIRECT_URI] : [MOBILE_REDIRECT_URI];
+}
+
+/** Whether another client's callback address is the app's https callback path, on any host. */
+export function usesMobileAppLinkPath(value: string): boolean {
+  try {
+    const path = decodeURIComponent(new URL(value).pathname).toLowerCase().replace(/\/+/g, '/').replace(/\/$/, '');
+    return path === MOBILE_APP_LINK_PATH || path.startsWith(`${MOBILE_APP_LINK_PATH}/`);
+  } catch { return true; }
+}
+
 export const MOBILE_SCOPE = 'mobile';
 export const MOBILE_CLIENT_NAME = 'Typeroll app';
 export const DEVICE_ID_PARAM = 'device_id';
@@ -51,8 +126,8 @@ export const MAX_DEVICE_NAME = 64;
  */
 export const MAX_ACTIVE_DEVICES = 20;
 
-function publicBase(request: Request): string {
-  return (process.env.PORTAL_PUBLIC_URL || new URL(request.url).origin).replace(/\/+$/, '');
+function publicBase(request: Request, env: Record<string, string | undefined> = process.env): string {
+  return (env.PORTAL_PUBLIC_URL || new URL(request.url).origin).replace(/\/+$/, '');
 }
 
 /** The audience of `mobile` tokens: this portal's REST API. */
@@ -89,9 +164,13 @@ export function mobileAppDiscovery(request: Request, mode: 'standard' | 'provide
   if ((env.MCP_OAUTH_SIGNING_KEY?.length ?? 0) < 32 || mode === 'unavailable') return null;
   const base = publicBase(request);
   const deletion = accountDeletionUrl(request, mode, env);
+  const redirectUris = mobileRedirectUris(request, { ...env, PORTAL_PUBLIC_URL: base });
+  if (!redirectUris.length) return null;
   return {
     client_id: MOBILE_CLIENT_ID,
-    redirect_uri: MOBILE_REDIRECT_URI,
+    // The callback to use: the https app link where the installation has one. `redirect_uris` has every accepted one.
+    redirect_uri: redirectUris[0]!,
+    redirect_uris: redirectUris,
     scope: MOBILE_SCOPE,
     resource: mobileAudience(request),
     authorization_endpoint: `${base}/api/mcp/oauth/authorize`,
@@ -150,7 +229,7 @@ export function requestedDevice(params: URLSearchParams): MobileDeviceRequest | 
  * resource.
  */
 export function mobileConsentError(params: URLSearchParams, request: Request): string | null {
-  if (params.get('redirect_uri') !== MOBILE_REDIRECT_URI) return 'Invalid callback address. Start sign-in again from the Typeroll app.';
+  if (!mobileRedirectUris(request).includes(params.get('redirect_uri') ?? '')) return 'Invalid callback address. Start sign-in again from the Typeroll app.';
   if (params.get('scope') !== MOBILE_SCOPE) return 'Unsupported access scope.';
   if (params.get('code_challenge_method') !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(params.get('code_challenge') || '')) return 'Sign-in requires S256 PKCE. Start sign-in again from the Typeroll app.';
   if (params.has('resource') && params.get('resource') !== mobileAudience(request)) return 'This request targets a different Typeroll server.';
