@@ -128,7 +128,7 @@ describe('the pages', () => {
     expect(source('pages/app/sites/[siteId]/settings.astro')).toContain('<div id="access-group" data-settings-section="access"');
     expect(people).toContain('{roles && invite && <AccessInvitations client:load');
     const managed = source('components/ManagedPeople.astro');
-    expect(managed).toContain('Change roles or remove people in {name}');
-    expect(managed).toContain('Manage members in ${name}');
+    expect(managed).toContain("t('core.managed_people.change_roles_link', { provider: name })");
+    expect(managed).toContain("t('core.managed_people.manage_members', { provider: name })");
   });
 });

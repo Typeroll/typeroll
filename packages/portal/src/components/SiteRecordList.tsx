@@ -9,8 +9,9 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import RecordHistory from './RecordHistory';
 import SiteRecordForm from './SiteRecordForm';
+import { useRecordWords } from './record-words';
 import {
-  detailFields, displayValue, enumLabel, formatWhen, kindCopy, listFilters, listQuery, recordRequest, recordSummary, recordsApi,
+  detailFields, displayValue, enumLabel, formatWhen, kindCopy, listFilters, listQuery, recordRequest, recordSummary, recordsApi, typeLabel, typeLabelInSentence,
   type PageOption, type RecordItem, type RecordTypeView,
 } from './site-records-model';
 
@@ -63,8 +64,9 @@ type Panel = { id: string; kind: 'details' | 'edit' | 'supersede' | 'history' | 
 
 export default function SiteRecordList({ siteId, view, pageId, pages, fixedFilters, initialFilters, pageSize = 20, actions = [], addInitial, addLabel, title, emptyText, headingLevel = 3, compact = false, pageHref, order = 'oldest' }: SiteRecordListProps) {
   const { definition } = view;
+  const { t, locale } = useRecordWords();
   const listId = useId();
-  const filters = listFilters(definition).filter(filter => !fixedFilters || !(filter.field in fixedFilters));
+  const filters = listFilters(definition, t).filter(filter => !fixedFilters || !(filter.field in fixedFilters));
   const [chosen, setChosen] = useState<Record<string, string>>(initialFilters ?? {});
   const [includeSuperseded, setIncludeSuperseded] = useState(false);
   const [records, setRecords] = useState<RecordItem[]>([]);
@@ -84,10 +86,10 @@ export default function SiteRecordList({ siteId, view, pageId, pages, fixedFilte
     const ticket = ++request.current;
     setLoading(true);
     const query = listQuery({ filters: { ...chosen, ...fixedFilters }, pageId: pageId ?? null, includeSuperseded, cursor: next, limit: pageSize, order });
-    const result = await recordRequest<{ records: RecordItem[]; next_cursor: string | null }>(`${recordsApi(siteId, definition)}${query}`);
+    const result = await recordRequest<{ records: RecordItem[]; next_cursor: string | null }>(`${recordsApi(siteId, definition)}${query}`, {}, t);
     if (ticket !== request.current) return;
     setLoading(false);
-    if (!result.ok) { setError(result.body.error ?? 'The list could not be loaded.'); return; }
+    if (!result.ok) { setError(result.body.error ?? t('content.shared.records.load_failed')); return; }
     setError(null);
     setRecords(current => next ? [...current, ...result.body.records] : result.body.records);
     setCursor(result.body.next_cursor);
@@ -107,7 +109,7 @@ export default function SiteRecordList({ siteId, view, pageId, pages, fixedFilte
     setPanel({ id: record.id, kind: 'details' });
     if (details[record.id] && details[record.id] !== 'loading') return;
     setDetails(current => ({ ...current, [record.id]: 'loading' }));
-    const result = await recordRequest<{ record: RecordItem }>(recordsApi(siteId, definition, record.id));
+    const result = await recordRequest<{ record: RecordItem }>(recordsApi(siteId, definition, record.id), {}, t);
     setDetails(current => ({ ...current, [record.id]: result.ok ? result.body.record : record }));
   }
 
@@ -115,7 +117,7 @@ export default function SiteRecordList({ siteId, view, pageId, pages, fixedFilte
   async function openEdit(record: RecordItem, kind: 'edit' | 'supersede') {
     setStatus(null);
     if (!(definition.sensitive ?? []).length) { setPanel({ id: record.id, kind }); return; }
-    const result = await recordRequest<{ record: RecordItem }>(recordsApi(siteId, definition, record.id));
+    const result = await recordRequest<{ record: RecordItem }>(recordsApi(siteId, definition, record.id), {}, t);
     if (result.ok) setDetails(current => ({ ...current, [record.id]: result.body.record }));
     setPanel({ id: record.id, kind });
   }
@@ -125,78 +127,78 @@ export default function SiteRecordList({ siteId, view, pageId, pages, fixedFilte
     return read && read !== 'loading' ? read : record;
   };
 
-  const copy = kindCopy(definition);
+  const copy = kindCopy(definition, t);
   return (
     <section className={`records-list${compact ? ' records-list--compact' : ''}`} aria-labelledby={`${listId}-title`} data-record-list={definition.type}>
       <div className="records-list__head">
         <Heading id={`${listId}-title`} className={compact ? 'records-list__title records-list__title--compact' : 'records-visually-hidden'}>{title ?? copy.title}</Heading>
-        {view.writable && !adding && <button type="button" className="btn btn--sm" onClick={() => { setAdding(true); setStatus(null); }} data-record-add>{addLabel ?? `Add ${definition.label.toLowerCase()}`}</button>}
+        {view.writable && !adding && <button type="button" className="btn btn--sm" onClick={() => { setAdding(true); setStatus(null); }} data-record-add>{addLabel ?? t('content.shared.records.add_type', { type: typeLabelInSentence(definition, t) })}</button>}
       </div>
       {adding && (
         <div className="records-panel">
           <SiteRecordForm siteId={siteId} view={view} mode="add" pageId={pageId} pages={pages} initial={{ ...addInitial }}
             onCancel={() => setAdding(false)}
-            onSaved={record => { setAdding(false); setStatus(`${definition.label} added.`); if (matchesFixed(record)) setRecords(current => withAdded(current, record)); }} />
+            onSaved={record => { setAdding(false); setStatus(t('content.shared.records.type_added', { type: typeLabel(definition, t) })); if (matchesFixed(record)) setRecords(current => withAdded(current, record)); }} />
         </div>
       )}
       {(filters.length > 0 || definition.supersede) && !compact && (
-        <div className="records-filters" role="group" aria-label="Filter">
+        <div className="records-filters" role="group" aria-label={t('content.shared.records.filter')}>
           {filters.map(filter => (
             <div className="records-field records-filters__field" key={filter.field}>
               <label htmlFor={`${listId}-filter-${filter.field}`}>{filter.label}</label>
               {filter.options
                 ? <select id={`${listId}-filter-${filter.field}`} value={chosen[filter.field] ?? ''} onChange={event => setChosen(current => ({ ...current, [filter.field]: event.target.value }))}>
-                  <option value="">All</option>
-                  {filter.options.map(option => <option key={option} value={option}>{enumLabel(option)}</option>)}
+                  <option value="">{t('content.shared.records.all')}</option>
+                  {filter.options.map(option => <option key={option} value={option}>{enumLabel(option, t)}</option>)}
                 </select>
                 : <FilterText id={`${listId}-filter-${filter.field}`} value={chosen[filter.field] ?? ''} onApply={value => setChosen(current => ({ ...current, [filter.field]: value }))} />}
             </div>
           ))}
           {definition.supersede && (
             <label className="records-filters__check">
-              <input type="checkbox" checked={includeSuperseded} onChange={event => setIncludeSuperseded(event.target.checked)} /> Show superseded
+              <input type="checkbox" checked={includeSuperseded} onChange={event => setIncludeSuperseded(event.target.checked)} /> {t('content.shared.records.show_superseded')}
             </label>
           )}
         </div>
       )}
       {status && <p className="records-status" role="status">{status}</p>}
-      {error && <p className="records-error" role="alert">{error} <button type="button" className="btn btn--ghost btn--sm" onClick={() => void load(null)}>Try again</button></p>}
+      {error && <p className="records-error" role="alert">{error} <button type="button" className="btn btn--ghost btn--sm" onClick={() => void load(null)}>{t('content.shared.records.try_again')}</button></p>}
       {!error && !loading && records.length === 0 && <p className="records-empty">{emptyText ?? copy.empty}</p>}
       <ul className="records-items" aria-busy={loading || undefined}>
         {records.map(record => {
-          const summary = recordSummary(definition, record);
+          const summary = recordSummary(definition, record, locale, t);
           const open = panel?.id === record.id ? panel.kind : null;
           const full = fullRecord(record);
           return (
             <li key={record.id} className={`records-item${summary.superseded ? ' records-item--superseded' : ''}`} data-record-id={record.id}>
               <div className="records-item__main">
-                <p className="records-item__title">{summary.title || <span className="records-muted">Untitled</span>}</p>
+                <p className="records-item__title">{summary.title || <span className="records-muted">{t('content.shared.records.untitled')}</span>}</p>
                 <p className="records-item__facts">
-                  {summary.superseded && <span className="records-badge records-badge--muted">Superseded</span>}
+                  {summary.superseded && <span className="records-badge records-badge--muted">{t('content.shared.records.superseded')}</span>}
                   {summary.facts.map(fact => <span key={fact.field} className="records-badge" title={fact.label}><span className="records-visually-hidden">{fact.label}: </span>{fact.value}</span>)}
-                  {record.page_id && !pageId && (pageHref ? <a className="records-badge records-badge--link" href={pageHref(record.page_id)}>Page: {pageTitles.get(record.page_id) ?? record.page_id}</a> : <span className="records-badge">Page: {pageTitles.get(record.page_id) ?? record.page_id}</span>)}
-                  <span className="records-muted records-item__when">{appendOnly ? '' : record.updated_at !== record.created_at ? 'Changed ' : 'Added '}{formatWhen(record.updated_at || record.created_at)}{record.updated_by ? ` · ${record.updated_by}` : ''}</span>
+                  {record.page_id && !pageId && (pageHref ? <a className="records-badge records-badge--link" href={pageHref(record.page_id)}>{t('content.shared.records.page_named', { title: pageTitles.get(record.page_id) ?? record.page_id })}</a> : <span className="records-badge">{t('content.shared.records.page_named', { title: pageTitles.get(record.page_id) ?? record.page_id })}</span>)}
+                  <span className="records-muted records-item__when">{appendOnly ? formatWhen(record.updated_at || record.created_at, locale) : t(record.updated_at !== record.created_at ? 'content.shared.records.changed_when' : 'content.shared.records.added_when', { when: formatWhen(record.updated_at || record.created_at, locale) })}{record.updated_by ? ` · ${record.updated_by}` : ''}</span>
                 </p>
               </div>
               <div className="records-item__actions">
-                <button type="button" className="btn btn--ghost btn--sm" aria-expanded={open === 'details'} onClick={() => void openDetails(record)}>{open === 'details' ? 'Hide details' : 'Details'}</button>
+                <button type="button" className="btn btn--ghost btn--sm" aria-expanded={open === 'details'} onClick={() => void openDetails(record)}>{open === 'details' ? t('content.shared.records.hide_details') : t('content.shared.records.details')}</button>
                 {actions.map((action, index) => action.when(record) && (
                   <button key={index} type="button" className="btn btn--secondary btn--sm" aria-expanded={open === `action:${index}`} onClick={() => { setStatus(null); setPanel(open === `action:${index}` ? null : { id: record.id, kind: `action:${index}` }); }}>{action.label(record)}</button>
                 ))}
-                {view.writable && !appendOnly && !summary.superseded && <button type="button" className="btn btn--secondary btn--sm" aria-expanded={open === 'edit'} onClick={() => open === 'edit' ? setPanel(null) : void openEdit(record, 'edit')}>Edit</button>}
-                {view.writable && definition.supersede && !summary.superseded && <button type="button" className="btn btn--secondary btn--sm" aria-expanded={open === 'supersede'} onClick={() => open === 'supersede' ? setPanel(null) : void openEdit(record, 'supersede')}>Supersede</button>}
-                {!appendOnly && <button type="button" className="btn btn--ghost btn--sm" aria-expanded={open === 'history'} onClick={() => setPanel(open === 'history' ? null : { id: record.id, kind: 'history' })}>History</button>}
+                {view.writable && !appendOnly && !summary.superseded && <button type="button" className="btn btn--secondary btn--sm" aria-expanded={open === 'edit'} onClick={() => open === 'edit' ? setPanel(null) : void openEdit(record, 'edit')}>{t('content.shared.records.edit')}</button>}
+                {view.writable && definition.supersede && !summary.superseded && <button type="button" className="btn btn--secondary btn--sm" aria-expanded={open === 'supersede'} onClick={() => open === 'supersede' ? setPanel(null) : void openEdit(record, 'supersede')}>{t('content.shared.records.supersede')}</button>}
+                {!appendOnly && <button type="button" className="btn btn--ghost btn--sm" aria-expanded={open === 'history'} onClick={() => setPanel(open === 'history' ? null : { id: record.id, kind: 'history' })}>{t('content.shared.records.history')}</button>}
               </div>
               {open === 'details' && (
                 <div className="records-panel">
-                  {details[record.id] === 'loading' ? <p className="records-muted" role="status">Loading…</p> : <RecordDetails view={view} record={full} pageTitle={full.page_id ? pageTitles.get(full.page_id) : undefined} />}
+                  {details[record.id] === 'loading' ? <p className="records-muted" role="status">{t('content.shared.records.loading')}</p> : <RecordDetails view={view} record={full} pageTitle={full.page_id ? pageTitles.get(full.page_id) : undefined} />}
                 </div>
               )}
               {open === 'edit' && (
                 <div className="records-panel">
                   <SiteRecordForm siteId={siteId} view={view} mode="edit" record={full} pageId={pageId} pages={pages}
                     onCancel={() => setPanel(null)}
-                    onSaved={saved => { replace(saved); setPanel(null); setStatus(`${definition.label} saved.`); }} />
+                    onSaved={saved => { replace(saved); setPanel(null); setStatus(t('content.shared.records.type_saved', { type: typeLabel(definition, t) })); }} />
                 </div>
               )}
               {open === 'supersede' && (
@@ -205,7 +207,7 @@ export default function SiteRecordList({ siteId, view, pageId, pages, fixedFilte
                     onCancel={() => setPanel(null)}
                     onSaved={saved => {
                       setPanel(null);
-                      setStatus(`${definition.label} superseded.`);
+                      setStatus(t('content.shared.records.type_superseded', { type: typeLabel(definition, t) }));
                       setRecords(current => withAdded(current.flatMap(item => item.id !== record.id ? [item] : includeSuperseded ? [{ ...item, data: { ...item.data, superseded_by: saved.id } }] : []), saved));
                     }} />
                 </div>
@@ -224,40 +226,42 @@ export default function SiteRecordList({ siteId, view, pageId, pages, fixedFilte
           );
         })}
       </ul>
-      {loading && <p className="records-muted" role="status">Loading…</p>}
-      {!loading && cursor && <button type="button" className="btn btn--secondary btn--sm records-more" onClick={() => void load(cursor)}>Show more</button>}
+      {loading && <p className="records-muted" role="status">{t('content.shared.records.loading')}</p>}
+      {!loading && cursor && <button type="button" className="btn btn--secondary btn--sm records-more" onClick={() => void load(cursor)}>{t('content.shared.records.show_more')}</button>}
     </section>
   );
 }
 
 function FilterText({ id, value, onApply }: { id: string; value: string; onApply: (value: string) => void }) {
+  const { t } = useRecordWords();
   const [text, setText] = useState(value);
   return (
     <form className="records-filters__text" onSubmit={event => { event.preventDefault(); onApply(text.trim()); }}>
-      <input id={id} value={text} onChange={event => setText(event.target.value)} placeholder="Exact value" />
-      <button type="submit" className="btn btn--secondary btn--sm">Apply</button>
+      <input id={id} value={text} onChange={event => setText(event.target.value)} placeholder={t('content.shared.records.exact_value')} />
+      <button type="submit" className="btn btn--secondary btn--sm">{t('content.shared.records.apply')}</button>
     </form>
   );
 }
 
 /** Every field of a record the person may see, in schema order. */
 export function RecordDetails({ view, record, pageTitle }: { view: RecordTypeView; record: RecordItem; pageTitle?: string }) {
-  const fields = detailFields(view, record);
+  const { t, locale } = useRecordWords();
+  const fields = detailFields(view, record, t);
   return (
     <>
       <dl className="records-details">
-        {record.page_id && <div><dt>Page</dt><dd>{pageTitle ?? record.page_id}</dd></div>}
+        {record.page_id && <div><dt>{t('content.shared.records.page')}</dt><dd>{pageTitle ?? record.page_id}</dd></div>}
         {fields.map(field => (
           <div key={field.field}>
-            <dt>{field.label}{(view.definition.sensitive ?? []).includes(field.field) && <span className="records-badge records-badge--muted">Personal data</span>}</dt>
-            <dd>{Array.isArray(field.value) ? <ul>{field.value.map((item, index) => <li key={index}>{displayValue(field.schema.items, item)}</li>)}</ul>
+            <dt>{field.label}{(view.definition.sensitive ?? []).includes(field.field) && <span className="records-badge records-badge--muted">{t('content.shared.records.personal_data')}</span>}</dt>
+            <dd>{Array.isArray(field.value) ? <ul>{field.value.map((item, index) => <li key={index}>{displayValue(field.schema.items, item, locale, t)}</li>)}</ul>
                 : field.schema.format === 'uri' && typeof field.value === 'string' ? <a href={field.value} target="_blank" rel="noopener noreferrer">{field.value}</a>
-                  : displayValue(field.schema, field.value)}</dd>
+                  : displayValue(field.schema, field.value, locale, t)}</dd>
           </div>
         ))}
-        <div><dt>Added</dt><dd>{formatWhen(record.created_at)}{record.created_by ? ` by ${record.created_by}` : ''}</dd></div>
+        <div><dt>{t('content.shared.records.added')}</dt><dd>{record.created_by ? t('content.shared.records.when_by', { when: formatWhen(record.created_at, locale), who: record.created_by }) : formatWhen(record.created_at, locale)}</dd></div>
       </dl>
-      {(record.hidden_fields ?? []).length > 0 && <p className="records-muted records-note">Personal data in this {view.definition.label.toLowerCase()} is shown only to the roles allowed to see it.</p>}
+      {(record.hidden_fields ?? []).length > 0 && <p className="records-muted records-note">{t('content.shared.records.hidden_note', { type: typeLabelInSentence(view.definition, t) })}</p>}
     </>
   );
 }

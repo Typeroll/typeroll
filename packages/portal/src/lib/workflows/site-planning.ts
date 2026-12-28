@@ -46,7 +46,7 @@ Respond with JSON of the shape:
           site_name: string;
           tagline: string;
           pages: PlannedPage[];
-        }>(ctx, system, `Business description:\n${business}`);
+        }>(ctx, system, `Business description:\n${business}`, { purpose: 'site_planning' });
 
         ctx.log(`Proposed ${proposal.pages.length} pages for "${proposal.site_name}"`);
 
@@ -87,7 +87,8 @@ Page purpose: ${p.description}
 Page type: ${p.page_type}
 Target keywords (work them in naturally): ${p.target_keywords.join(', ')}
 
-Write the page. Be specific and useful — no filler.`
+Write the page. Be specific and useful — no filler.`,
+            { purpose: 'site_planning' }
           );
 
           const slug = p.slug || slugify(p.title) || `page-${written}`;

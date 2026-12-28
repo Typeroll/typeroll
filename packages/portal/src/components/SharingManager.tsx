@@ -4,7 +4,9 @@
 // requirePermission('admin') and would 403 if a write-shared user reached
 // this UI, but the settings page also withholds the link from non-admins.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
+import { clientTranslator, type Labels } from '../i18n/client';
 import { Share2, Trash2 } from 'lucide-react';
 import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
@@ -27,9 +29,14 @@ interface ShareRow {
 interface Props {
   siteId: string;
   initialShares: ShareRow[];
+  /** The component's words in the person's interface language (labelsFor(language, 'site.sharing.', 'site.common.')); English when left out. */
+  labels?: Labels;
 }
 
-export default function SharingManager({ siteId, initialShares }: Props) {
+export default function SharingManager({ siteId, initialShares, labels }: Props) {
+  const t = useMemo(() => clientTranslator(english, labels), [labels]);
+  // Dates follow the person's language; the browser's own without labels, as before.
+  const locale = labels?.language;
   const [shares, setShares] = useState<ShareRow[]>(initialShares);
   const [creating, setCreating] = useState(false);
   const [orgInput, setOrgInput] = useState('');
@@ -59,13 +66,13 @@ export default function SharingManager({ siteId, initialShares }: Props) {
         body: JSON.stringify(body),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? `Create failed (${res.status})`);
+      if (!res.ok) throw new Error(data.error ?? t('site.sharing.create_failed_status', { status: res.status }));
       setShares((existing) => [data.share, ...existing]);
       setOrgInput('');
       setLabel('');
       setCreating(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Create failed');
+      setError(e instanceof Error ? e.message : t('site.sharing.create_failed'));
     }
   }
 
@@ -77,26 +84,26 @@ export default function SharingManager({ siteId, initialShares }: Props) {
         body: JSON.stringify({ permission: newPerm }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? `Update failed (${res.status})`);
+      if (!res.ok) throw new Error(data.error ?? t('site.sharing.update_failed_status', { status: res.status }));
       setShares((existing) =>
         existing.map((s) => (s.id === shareId ? { ...s, permission: newPerm } : s)),
       );
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Update failed');
+      setError(e instanceof Error ? e.message : t('site.sharing.update_failed'));
     }
   }
 
   async function revoke(shareId: string, label: string) {
-    if (!await confirmInPage(dangerConfirmation(`Revoke access for “${label}”?`, 'They lose access immediately.', 'Revoke access'))) return;
+    if (!await confirmInPage(dangerConfirmation(t('site.sharing.revoke_confirm_title', { name: label }), t('site.sharing.revoke_confirm_body'), t('site.sharing.revoke_access')))) return;
     try {
       const res = await fetch(`/api/sites/${siteId}/shares/${shareId}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error(`Revoke failed (${res.status})`);
+      if (!res.ok) throw new Error(t('site.sharing.revoke_failed_status', { status: res.status }));
       const revokedAt = Date.now();
       setShares((existing) =>
         existing.map((s) => (s.id === shareId ? { ...s, revoked_at: revokedAt, state: 'revoked' as const } : s)),
       );
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Revoke failed');
+      setError(e instanceof Error ? e.message : t('site.sharing.revoke_failed'));
     }
   }
 
@@ -108,15 +115,14 @@ export default function SharingManager({ siteId, initialShares }: Props) {
       <div className="card stack">
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <h2 style={{ fontSize: '1.125rem', margin: 0 }}>Sharing</h2>
+            <h2 style={{ fontSize: '1.125rem', margin: 0 }}>{t('site.sharing.heading')}</h2>
             <p className="muted text-sm" style={{ margin: '0.25rem 0 0' }}>
-              Grant another organization access to this site without adding their users to your org.
-              Access starts when an owner or administrator there accepts.
+              {t('site.sharing.lead')}
             </p>
           </div>
           {!creating && (
             <button type="button" className="btn" onClick={() => setCreating(true)}>
-              <Share2 size={14} /> Grant access
+              <Share2 size={14} /> {t('site.sharing.grant_access')}
             </button>
           )}
         </div>
@@ -125,7 +131,7 @@ export default function SharingManager({ siteId, initialShares }: Props) {
           <form className="stack" onSubmit={createShare}>
             <div className="row" style={{ gap: '0.5rem', alignItems: 'flex-end' }}>
               <div className="field" style={{ flex: 1, margin: 0 }}>
-                <label>Organization {orgInputMode}</label>
+                <label>{t(orgInputMode === 'slug' ? 'site.sharing.org_slug_label' : 'site.sharing.org_id_label')}</label>
                 <input
                   ref={inputRef}
                   value={orgInput}
@@ -134,34 +140,34 @@ export default function SharingManager({ siteId, initialShares }: Props) {
                 />
               </div>
               <div className="field" style={{ margin: 0 }}>
-                <label>Lookup by</label>
+                <label>{t('site.sharing.lookup_by')}</label>
                 <select
                   value={orgInputMode}
                   onChange={(e) => setOrgInputMode(e.target.value as 'slug' | 'id')}
                 >
-                  <option value="slug">Slug</option>
-                  <option value="id">Org ID</option>
+                  <option value="slug">{t('site.sharing.slug')}</option>
+                  <option value="id">{t('site.sharing.org_id')}</option>
                 </select>
               </div>
               <div className="field" style={{ margin: 0 }}>
-                <label>Permission</label>
+                <label>{t('site.sharing.permission')}</label>
                 <select value={permission} onChange={(e) => setPermission(e.target.value as SharePermission)}>
-                  <option value="read">Read</option>
-                  <option value="write">Write</option>
-                  <option value="admin">Admin</option>
+                  <option value="read">{t('site.common.read')}</option>
+                  <option value="write">{t('site.common.write')}</option>
+                  <option value="admin">{t('site.common.admin')}</option>
                 </select>
               </div>
             </div>
             <div className="field" style={{ margin: 0 }}>
-              <label>Label (optional)</label>
+              <label>{t('site.sharing.label_optional')}</label>
               <input
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
-                placeholder="Acme Corp client review"
+                placeholder={t('site.sharing.label_placeholder')}
               />
             </div>
             <div className="row" style={{ gap: '0.5rem' }}>
-              <button type="submit" className="btn">Grant</button>
+              <button type="submit" className="btn">{t('site.sharing.grant')}</button>
               <button
                 type="button"
                 onClick={() => {
@@ -171,7 +177,7 @@ export default function SharingManager({ siteId, initialShares }: Props) {
                   setError(null);
                 }}
               >
-                Cancel
+                {t('site.common.cancel')}
               </button>
             </div>
           </form>
@@ -181,7 +187,7 @@ export default function SharingManager({ siteId, initialShares }: Props) {
 
         {shares.length === 0 && !creating && (
           <p className="muted text-sm" style={{ margin: 0 }}>
-            No shares yet. Grant access to give another organization read, write, or admin permission on this site.
+            {t('site.sharing.empty')}
           </p>
         )}
 
@@ -194,9 +200,9 @@ export default function SharingManager({ siteId, initialShares }: Props) {
                     {s.label ?? <code>{s.shared_with_org_id}</code>}
                   </div>
                   <div className="shares__meta muted text-sm">
-                    org <code>{s.shared_with_org_id}</code>
-                    {' · '}{s.state === 'pending' ? 'offered' : 'granted'} {new Date(s.created_at).toLocaleDateString()}
-                    {s.state === 'pending' && <>{' · '}<span data-share-state="pending">waiting for them to accept; no access yet</span></>}
+                    {t('site.sharing.org')} <code>{s.shared_with_org_id}</code>
+                    {' · '}{t(s.state === 'pending' ? 'site.sharing.offered' : 'site.sharing.granted', { date: new Date(s.created_at).toLocaleDateString(locale) })}
+                    {s.state === 'pending' && <>{' · '}<span data-share-state="pending">{t('site.sharing.pending')}</span></>}
                   </div>
                 </div>
                 <select
@@ -204,15 +210,15 @@ export default function SharingManager({ siteId, initialShares }: Props) {
                   onChange={(e) => changePermission(s.id, e.target.value as SharePermission)}
                   className="shares__perm"
                 >
-                  <option value="read">Read</option>
-                  <option value="write">Write</option>
-                  <option value="admin">Admin</option>
+                  <option value="read">{t('site.common.read')}</option>
+                  <option value="write">{t('site.common.write')}</option>
+                  <option value="admin">{t('site.common.admin')}</option>
                 </select>
                 <button
                   type="button"
                   className="shares__revoke"
                   onClick={() => revoke(s.id, s.label ?? s.shared_with_org_id)}
-                  title="Revoke this share"
+                  title={t('site.sharing.revoke_tooltip')}
                 >
                   <Trash2 size={14} />
                 </button>
@@ -223,7 +229,7 @@ export default function SharingManager({ siteId, initialShares }: Props) {
 
         {revoked.length > 0 && (
           <details>
-            <summary className="muted text-sm">Revoked or declined ({revoked.length})</summary>
+            <summary className="muted text-sm">{t('site.sharing.revoked_summary', { count: revoked.length })}</summary>
             <ul className="shares">
               {revoked.map((s) => (
                 <li key={s.id} className="shares__row shares__row--revoked">
@@ -232,9 +238,9 @@ export default function SharingManager({ siteId, initialShares }: Props) {
                       {s.label ?? <code>{s.shared_with_org_id}</code>}
                     </div>
                     <div className="shares__meta muted text-sm">
-                      <code>{s.permission}</code>
-                      {s.state === 'declined' ? ' · declined by the organization ' : ' · revoked '}
-                      {s.revoked_at && new Date(s.revoked_at).toLocaleString()}
+                      <span>{t(`site.common.${s.permission}`)}</span>
+                      {' · '}{t(s.state === 'declined' ? 'site.sharing.declined' : 'site.sharing.revoked')}{' '}
+                      {s.revoked_at && new Date(s.revoked_at).toLocaleString(locale)}
                     </div>
                   </div>
                 </li>

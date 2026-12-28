@@ -4,15 +4,17 @@
 // deployed separately — the portal shouldn't ship those pages, especially
 // to self-hosters.
 import '../styles/global.css';
+import { corePage } from '../i18n/core-page';
 
 interface Props {
   title?: string;
   description?: string;
 }
-const { title = 'Typeroll', description = 'Your website, free from WordPress. Forever.' } = Astro.props;
+const { language, t } = corePage(Astro);
+const { title = 'Typeroll', description = t('core.marketing.description') } = Astro.props;
 ---
 <!doctype html>
-<html lang="en">
+<html lang={language}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />

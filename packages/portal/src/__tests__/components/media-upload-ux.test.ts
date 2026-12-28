@@ -277,3 +277,30 @@ it('explains a refused file in the library\'s upload list without sending it', a
   expect(container.textContent).toContain('WAV audio is not supported. Export the sound as MP3, M4A or OGG and upload that.');
   expect(asked.some(url => url.includes('upload-url'))).toBe(false);
 });
+
+it('refuses a large film for the missing storage, not for its size, and opens no upload form', async () => {
+  const asked: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input); asked.push(url);
+    if (url.endsWith('/upload-status')) return Response.json({ enabled: false, reason: 'Connect media storage in Publishing.', settings_url: '/app/settings/publishing' });
+    if (url.endsWith('/media/films')) return Response.json({ available: false, code: 'film_storage_required' });
+    return Response.json(null);
+  }));
+  const container = await render(createElement(MediaLibrary, { siteId: 'site', initialItems: [] }));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  const film = new File(['x'], 'launch.mp4', { type: 'video/mp4' });
+  Object.defineProperty(film, 'size', { value: 40 * 1024 * 1024 });
+  await chooseFiles(container, [film]);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  expect(document.querySelector('dialog.tr-mp')).toBeNull();
+  const row = container.querySelector('.media__upload--error')!;
+  expect(row.textContent).toContain('Not uploaded. This film cannot be saved: media storage is not connected.');
+  expect(row.textContent).not.toMatch(/25 MB|Shorten|resolution/);
+  expect(row.querySelector('a')?.getAttribute('href')).toBe('/app/settings/publishing');
+  // A picture gets the same answer, and nothing is sent.
+  await chooseFiles(container, [new File([JPEG], 'hall.jpg', { type: 'image/jpeg' })]);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  expect(document.querySelector('dialog.tr-mp')).toBeNull();
+  expect(container.textContent).toContain('This file cannot be saved: media storage is not connected.');
+  expect(asked.some(url => url.includes('upload-url'))).toBe(false);
+});

@@ -4,6 +4,9 @@ import { getStore } from './datastore';
 import { accessDecisions } from './access-provider';
 import { organizationAccessPolicy } from './organization-access';
 import { sendApplicationEmail, type MailScope } from './email/delivery';
+import { translate } from '@typeroll/shared';
+import { PORTAL_CATALOGS } from '../i18n';
+import { ownMailLanguage } from './mail-language';
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 
 /** Host-owned transactional sender, independent of a customer's Forms connector. */
@@ -37,8 +40,12 @@ export async function deliverAccessNotice(orgId: string, endsAt: string, daysBef
     if (member.joined_at !== null && (!Number.isFinite(Date.parse(member.joined_at)) || Date.parse(member.joined_at) > due)) continue;
     const id = hash(JSON.stringify([orgId, endsAt, daysBefore, member.user_id]));
     const path = `${paths.org(orgId)}/service_access_notices/${id}`;
-    const subject = daysBefore ? `Your Typeroll trial ends in ${daysBefore === 1 ? 'one day' : 'seven days'}` : 'Your Typeroll trial has ended';
-    const text = `Organization: ${orgId}\n\nEditing, previews, publishing and new form submissions ${daysBefore ? 'stop' : 'stopped'} at ${endsAt}. No payment is taken automatically.\n\nYour published static websites remain online on your hosting account. Read and export your content until ${org.service_access.initial_period.read_until}.\n\nView access: ${new URL('/app/settings/access', process.env.PORTAL_PUBLIC_URL || policy.contact_url).href}\nSubscription contact: ${policy.contact_url}`;
+    // Written once, in the recipient's own language when they chose one (lib/mail-language.ts); a retry sends the stored text.
+    const language = await ownMailLanguage(member.user_id);
+    const say = (key: string, values?: Record<string, string>) => translate(PORTAL_CATALOGS, language, `system.email.trial.${key}`, values);
+    const subject = say(daysBefore === 7 ? 'subject.seven_days' : daysBefore === 1 ? 'subject.one_day' : 'subject.ended');
+    const text = [say('organization', { organization: orgId }), say(daysBefore ? 'stops' : 'stopped', { ends_at: endsAt }), say('remains', { read_until: org.service_access.initial_period.read_until }),
+      `${say('view_access', { url: new URL('/app/settings/access', process.env.PORTAL_PUBLIC_URL || policy.contact_url).href })}\n${say('contact', { url: policy.contact_url })}`].join('\n\n');
     await store.createDocIfMissing(path, { to: member.email, subject, text, status: 'pending', created_at: new Date(now).toISOString() });
     const notice = await store.getDoc<{ to: string; subject: string; text: string; status: string }>(path);
     if (!notice || notice.status !== 'pending') continue;

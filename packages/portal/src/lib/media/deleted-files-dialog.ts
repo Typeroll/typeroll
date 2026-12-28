@@ -2,6 +2,7 @@ import type { Media } from '@typeroll/shared';
 import { button, el, modal } from './dialog-kit';
 import { replaceDeletedFile, siteUrl, type DeleteOutcome } from './media-actions';
 import type { MediaKind } from './media-search';
+import { mediaLocale, mediaT } from './media-words';
 
 /** A file deleted from the library, kept so it can be replaced later. */
 export interface DeletedMedia extends Pick<Media, 'id' | 'filename' | 'mime_type' | 'cdn_url'> {
@@ -24,14 +25,14 @@ export async function openDeletedFiles({ siteId, signal, pickReplacement }: { si
   const dialog = el('dialog', 'tr-mp tr-mp--form tr-del');
   const titleId = `tr-mp-title-${Math.random().toString(36).slice(2, 8)}`;
   dialog.setAttribute('aria-labelledby', titleId);
-  const heading = el('h2', '', 'Deleted files'); heading.id = titleId;
-  const close = button('Close');
+  const heading = el('h2', '', mediaT('media.library.deleted_files')); heading.id = titleId;
+  const close = button(mediaT('media.close'));
   const head = el('div', 'tr-mp__head'); head.append(heading, close);
   const body = el('div', 'tr-mp__body');
-  const intro = el('p', 'tr-mp__note', 'Files deleted from the library, newest first. Replace one to forward its old address and show a new file where it is still used.');
+  const intro = el('p', 'tr-mp__note', mediaT('media.deleted.intro'));
   const status = el('p', 'tr-mp__status'); status.setAttribute('role', 'status');
   const list = el('ul', 'tr-del__deleted');
-  const more = button('Show more', 'tr-mp__more'); more.hidden = true;
+  const more = button(mediaT('media.show_more'), 'tr-mp__more'); more.hidden = true;
   const panel = el('div', 'tr-mp__up'); panel.append(intro, status, list, more);
   body.append(panel);
   dialog.append(head, body);
@@ -43,23 +44,23 @@ export async function openDeletedFiles({ siteId, signal, pickReplacement }: { si
   const row = (file: DeletedMedia) => {
     const li = el('li', 'tr-del__row');
     const info = el('div');
-    const when = file.deleted_at ? new Date(file.deleted_at).toLocaleDateString() : '';
-    const facts = [when && `Deleted ${when}`, file.references_total ? `still used in ${file.references_total} ${file.references_total === 1 ? 'place' : 'places'}` : 'not used any more',
-      file.forward ? `forwarded to ${targetText(file.forward)}` : '', file.usages ? `shows ${targetText(file.usages)}` : ''].filter(Boolean).join(' · ');
+    const when = file.deleted_at ? new Date(file.deleted_at).toLocaleDateString(mediaLocale()) : '';
+    const facts = [when && mediaT('media.deleted.when', { date: when }), file.references_total ? mediaT('media.deleted.still_used', { count: file.references_total }) : mediaT('media.deleted.not_used'),
+      file.forward ? mediaT('media.deleted.forwarded_to', { target: targetText(file.forward) }) : '', file.usages ? mediaT('media.deleted.shows', { target: targetText(file.usages) }) : ''].filter(Boolean).join(' · ');
     info.append(el('strong', '', file.filename ?? file.id), el('small', '', facts));
-    const replace = button('Replace…');
+    const replace = button(mediaT('media.replace_more'));
     replace.addEventListener('click', async () => {
       const outcome = await replaceDeletedFile({ siteId, item: file as Media, signal, pickReplacement, hadAddress: file.had_public_address });
       if (!outcome) { replace.focus(); return; }
       done.push(outcome);
-      status.textContent = `${file.filename ?? 'The file'} is replaced.${outcome.publication ? ' The site is being built and published; follow it under Publish.' : ''}${outcome.warnings.length ? ` ${outcome.warnings.join(' ')}` : ''}`;
+      status.textContent = `${file.filename ? mediaT('media.deleted.replaced_named', { filename: file.filename }) : mediaT('media.deleted.replaced')}${outcome.publication ? ` ${mediaT('media.publication_started')}` : ''}${outcome.warnings.length ? ` ${outcome.warnings.join(' ')}` : ''}`;
       void load(true, true);
     });
     li.append(info, replace);
     return li;
   };
   async function load(reset: boolean, quiet = false) {
-    if (!quiet) status.textContent = reset ? 'Loading…' : 'Loading more…';
+    if (!quiet) status.textContent = reset ? mediaT('media.loading') : mediaT('media.loading_more');
     more.disabled = true;
     try {
       const query = !reset && cursor ? `?${new URLSearchParams({ cursor })}` : '';
@@ -69,9 +70,9 @@ export async function openDeletedFiles({ siteId, signal, pickReplacement }: { si
       if (reset) list.replaceChildren();
       list.append(...page.media.map(row));
       cursor = page.next_cursor ?? null;
-      if (!quiet) status.textContent = list.childElementCount ? '' : 'No files have been deleted.';
+      if (!quiet) status.textContent = list.childElementCount ? '' : mediaT('media.deleted.none');
     } catch {
-      status.textContent = 'The deleted files could not be loaded. Try again in a moment.';
+      status.textContent = mediaT('media.deleted.load_failed');
     } finally { more.disabled = false; more.hidden = !cursor; }
   }
   more.addEventListener('click', () => void load(false));

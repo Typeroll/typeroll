@@ -14,6 +14,8 @@ test('the portal follows the browser language until the person chooses one, and 
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoReady(page, pages);
+  // The other specs read English: a failure below must not leave the person on Swedish.
+  try {
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   const choice = page.getByRole('combobox', { name: 'Language' });
   await expect(choice).toHaveValue('en');
@@ -23,7 +25,7 @@ test('the portal follows the browser language until the person chooses one, and 
   await expect(page.locator('html')).toHaveAttribute('lang', 'sv');
   const nav = page.getByRole('navigation', { name: 'Huvudnavigering' });
   await expect(nav.getByRole('group', { name: 'Innehåll', exact: true }).getByRole('link', { name: 'Sidor', exact: true })).toHaveAttribute('aria-current', 'page');
-  await expect(nav.getByRole('group', { name: 'Sajt', exact: true }).getByRole('link', { name: 'Sajtinställningar', exact: true })).toBeVisible();
+  await expect(nav.getByRole('group', { name: 'Administration', exact: true }).getByRole('link', { name: 'Sajtinställningar', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Logga ut' })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Språk' })).toHaveValue('sv');
   await page.screenshot({ path: info.outputPath('sidebar-sv.png') });
@@ -39,4 +41,5 @@ test('the portal follows the browser language until the person chooses one, and 
   await Promise.all([page.waitForEvent('load'), page.getByRole('combobox', { name: 'Språk' }).selectOption('en')]);
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
+  } finally { await page.request.post('/api/account/language', { data: { language: 'en' } }); }
 });

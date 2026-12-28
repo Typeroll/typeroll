@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Revision } from '@typeroll/shared';
 import { confirmInPage } from '../lib/confirm-dialog';
+import { useContentLanguage, useContentT, type ContentT } from './content-i18n';
 
 interface Props {
   /** API endpoint that returns { revisions: Revision[] } on GET and accepts { revId } on POST. */
@@ -15,19 +16,22 @@ interface Props {
   previewUrlFor?: (revId: string) => string;
 }
 
-function formatRelative(iso: string): string {
+function formatRelative(iso: string, tr: ContentT, language: string): string {
   const t = Date.parse(iso);
   if (!t) return iso;
   const diff = Date.now() - t;
   const min = 60_000, hr = 60 * min, day = 24 * hr;
-  if (diff < min) return 'just now';
-  if (diff < hr) return `${Math.floor(diff / min)} min ago`;
-  if (diff < day) return `${Math.floor(diff / hr)} h ago`;
-  if (diff < 30 * day) return `${Math.floor(diff / day)} d ago`;
-  return new Date(t).toLocaleDateString();
+  if (diff < min) return tr('content.common.history.just_now');
+  if (diff < hr) return tr('content.common.history.minutes_ago', { n: Math.floor(diff / min) });
+  if (diff < day) return tr('content.common.history.hours_ago', { n: Math.floor(diff / hr) });
+  if (diff < 30 * day) return tr('content.common.history.days_ago', { n: Math.floor(diff / day) });
+  // English keeps the browser's own date format, as before.
+  return new Date(t).toLocaleDateString(language === 'en' ? undefined : language);
 }
 
 export default function HistoryPanel({ endpoint, reloadOnRestore = true, previewUrlFor }: Props) {
+  const t = useContentT();
+  const language = useContentLanguage();
   const [revisions, setRevisions] = useState<Revision[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [restoring, setRestoring] = useState<string | null>(null);
@@ -37,10 +41,10 @@ export default function HistoryPanel({ endpoint, reloadOnRestore = true, preview
     try {
       const res = await fetch(endpoint);
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? 'Failed to load history');
+      if (!res.ok) throw new Error(data.error ?? t('content.common.history.load_failed'));
       setRevisions(data.revisions ?? []);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load history');
+      setError(e instanceof Error ? e.message : t('content.common.history.load_failed'));
     }
   }
 
@@ -49,7 +53,7 @@ export default function HistoryPanel({ endpoint, reloadOnRestore = true, preview
   }, [endpoint]);
 
   async function restore(revId: string) {
-    if (!await confirmInPage({ title: 'Restore this revision?', body: ['The current state is saved to the history first, so you can undo this.'], confirmLabel: 'Restore revision' })) return;
+    if (!await confirmInPage({ title: t('content.common.history.restore_title'), body: [t('content.common.history.restore_body')], confirmLabel: t('content.common.history.restore_confirm'), cancelLabel: t('content.common.cancel') })) return;
     setRestoring(revId);
     setError(null);
     try {
@@ -59,25 +63,25 @@ export default function HistoryPanel({ endpoint, reloadOnRestore = true, preview
         body: JSON.stringify({ revId }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? 'Failed to restore');
+      if (!res.ok) throw new Error(data.error ?? t('content.common.history.restore_failed'));
       if (reloadOnRestore) {
         window.location.reload();
       } else {
         await load();
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to restore');
+      setError(e instanceof Error ? e.message : t('content.common.history.restore_failed'));
       setRestoring(null);
     }
   }
 
-  if (revisions === null && !error) return <div className="hist hist--empty">Loading history…</div>;
+  if (revisions === null && !error) return <div className="hist hist--empty">{t('content.common.history.loading')}</div>;
   if (error) return <div className="hist hist--error">{error}</div>;
   if (!revisions || revisions.length === 0) {
     return (
       <div className="hist hist--empty">
-        <p>No history yet on this branch.</p>
-        <p className="muted text-sm">Snapshots are written automatically each time you save. They live per-branch — switching to a different branch shows that branch's history.</p>
+        <p>{t('content.common.history.empty')}</p>
+        <p className="muted text-sm">{t('content.common.history.empty_note')}</p>
       </div>
     );
   }
@@ -88,7 +92,7 @@ export default function HistoryPanel({ endpoint, reloadOnRestore = true, preview
         {revisions.map((r) => (
           <li key={r.id} className="hist__row">
             <div className="hist__meta">
-              <div className="hist__when">{formatRelative(r.created_at)}</div>
+              <div className="hist__when">{formatRelative(r.created_at, t, language)}</div>
               <div className="hist__by muted text-sm">{r.created_by}{r.note ? ` · ${r.note}` : ''}</div>
             </div>
             <div className="hist__row-actions">
@@ -98,9 +102,9 @@ export default function HistoryPanel({ endpoint, reloadOnRestore = true, preview
                   target="_blank"
                   rel="noopener noreferrer"
                   className="btn btn--ghost btn--sm"
-                  title="Open this snapshot in a new tab"
+                  title={t('content.common.history.preview_title')}
                 >
-                  Preview ↗
+                  {t('content.common.history.preview')}
                 </a>
               )}
               <button
@@ -109,14 +113,14 @@ export default function HistoryPanel({ endpoint, reloadOnRestore = true, preview
                 disabled={restoring === r.id}
                 onClick={() => restore(r.id)}
               >
-                {restoring === r.id ? 'Restoring…' : 'Restore'}
+                {t(restoring === r.id ? 'content.common.history.restoring' : 'content.common.history.restore')}
               </button>
             </div>
           </li>
         ))}
       </ul>
       <p className="muted text-sm" style={{ marginTop: '0.75rem' }}>
-        Keeping the 100 most recent snapshots per doc per branch. Restoring snapshots the current state first, so you can undo.
+        {t('content.common.history.footer')}
       </p>
 
       <style>{`

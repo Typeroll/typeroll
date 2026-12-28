@@ -7,6 +7,7 @@ import {
   localDate, siteTimeZone, snippetContentAt, WEEKDAYS,
   type Snippet, type SnippetEntry, type SnippetError, type SnippetKind, type Weekday,
 } from '@typeroll/shared';
+import { englishContent, type ContentKey, type ContentT } from './content-i18n';
 
 /** The zone used when the page passes none: the shared default. */
 export const DEFAULT_TIME_ZONE = siteTimeZone(undefined);
@@ -16,6 +17,15 @@ export const KIND_LABELS: Record<SnippetKind, string> = { text: 'Text', html: 'R
 export const WEEKDAY_NAMES: Record<Weekday, string> = {
   monday: 'Monday', tuesday: 'Tuesday', wednesday: 'Wednesday', thursday: 'Thursday', friday: 'Friday', saturday: 'Saturday', sunday: 'Sunday',
 };
+
+const KIND_KEYS: Record<SnippetKind, ContentKey> = { text: 'content.snippets.kind.text', html: 'content.snippets.kind.html', dated: 'content.snippets.kind.dated' };
+const WEEKDAY_KEYS: Record<Weekday, ContentKey> = {
+  monday: 'content.snippets.weekday.monday', tuesday: 'content.snippets.weekday.tuesday', wednesday: 'content.snippets.weekday.wednesday', thursday: 'content.snippets.weekday.thursday',
+  friday: 'content.snippets.weekday.friday', saturday: 'content.snippets.weekday.saturday', sunday: 'content.snippets.weekday.sunday',
+};
+/** A snippet kind's name in the person's language; a kind this list lacks shows as stored. */
+export const kindLabel = (kind: SnippetKind, t: ContentT = englishContent): string => (KIND_KEYS[kind] ? t(KIND_KEYS[kind]) : kind);
+export const weekdayName = (day: Weekday, t: ContentT = englishContent): string => t(WEEKDAY_KEYS[day]);
 
 /** A specific-date row; `key` keeps the row stable while its date changes. */
 export interface DateRow { key: string; date: string; content: string }
@@ -116,17 +126,17 @@ export function snippetSaveBody(base: Pick<Snippet, 'id' | 'kind'>, draft: Snipp
 }
 
 /** Problems the editor finds before saving: dates missing or used twice. */
-export function localProblems(draft: SnippetDraft, kind: SnippetKind): SnippetError[] {
+export function localProblems(draft: SnippetDraft, kind: SnippetKind, t: ContentT = englishContent): SnippetError[] {
   const errors: SnippetError[] = [];
-  if (!draft.name.trim()) errors.push({ path: 'name', message: 'Give the snippet a name' });
+  if (!draft.name.trim()) errors.push({ path: 'name', message: t('content.snippets.name_error') });
   if (kind !== 'dated') return errors;
   const seen = new Map<string, string>();
   for (const row of draft.dates) {
     if (!row.date) {
-      if (!isBlank(row.content, draft.format)) errors.push({ path: `date:${row.key}`, message: 'Pick a date' });
+      if (!isBlank(row.content, draft.format)) errors.push({ path: `date:${row.key}`, message: t('content.snippets.editor.dates.pick') });
       continue;
     }
-    if (seen.has(row.date)) errors.push({ path: `date:${row.key}`, message: `${row.date} already has an entry` });
+    if (seen.has(row.date)) errors.push({ path: `date:${row.key}`, message: t('content.snippets.editor.dates.taken', { date: row.date }) });
     else seen.set(row.date, row.key);
   }
   return errors;
@@ -251,9 +261,9 @@ export function liveSupported(live: { supported?: boolean; base_url?: string | n
 }
 
 /** Who and when, for "last updated". */
-export function describeUpdated(snippet: Pick<Snippet, 'updated_at' | 'updated_by'>, locale?: string): string {
+export function describeUpdated(snippet: Pick<Snippet, 'updated_at' | 'updated_by'>, locale?: string, t: ContentT = englishContent): string {
   if (!snippet.updated_at) return '—';
   const at = new Date(snippet.updated_at);
   const when = Number.isNaN(at.getTime()) ? snippet.updated_at : at.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
-  return snippet.updated_by ? `${when} by ${snippet.updated_by}` : when;
+  return snippet.updated_by ? t('content.snippets.updated_by', { when, who: snippet.updated_by }) : when;
 }

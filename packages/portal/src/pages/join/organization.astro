@@ -12,7 +12,10 @@ import { getSessionIdentity } from '../../lib/auth';
 import { describeInvite, ORGANIZATION_INVITE_PATH } from '../../lib/invite';
 import { safeReturnPath } from '../../lib/return-path';
 import { hasSiteMemberships } from '../../lib/site-member-access';
-import { ROLE_DESCRIPTIONS, ROLE_LABELS } from '@typeroll/shared';
+import { organizationRoleDescription, organizationRoleName } from '../../i18n/roles';
+import { corePage } from '../../i18n/core-page';
+import { coreLabels } from '../../i18n/core';
+import { around } from '../../i18n/around';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 // Not no-referrer: the browser then sends `Origin: null` with the sign-out form, which the origin check refuses.
@@ -27,64 +30,67 @@ const invite = token && !managed ? await describeInvite(token, identity) : null;
 const emailMatches = !invite?.email || (identity ? identity.email.trim().toLowerCase() === invite.email : false);
 // People who already work somewhere in Typeroll can leave without joining.
 const canGoBack = !managed && !!identity && (!!identity.orgId || await hasSiteMemberships(identity.userId));
-const askForNew = invite ? `Ask ${invite.organization_name} for a new invitation.` : '';
+const { language, t } = corePage(Astro);
+const askForNew = invite ? t('core.join.organization.ask_new', { organization: invite.organization_name }) : '';
+const [beforeJoiningAs, afterJoiningAs] = around(t('core.join.organization.joining_as'), 'address');
+const acceptLabels = coreLabels(language, 'join');
 ---
-<MarketingLayout title="Organization invitation — Typeroll">
+<MarketingLayout title={t('core.join.organization.title')}>
   {managed ? <ManagedInvitation signedIn={!!identity?.emailVerified} /> : <section class="container--narrow" style="padding: 4rem 1.5rem;">
     <div class="card stack" data-organization-invite={invite?.state ?? 'invalid'}>
       {!invite ? (
         <>
-          <h1 style="font-size: 1.5rem;">This invitation is not valid</h1>
-          <p class="muted">Check that you opened the whole link, or ask the person who invited you for a new invitation.</p>
+          <h1 style="font-size: 1.5rem;">{t('core.join.invalid')}</h1>
+          <p class="muted">{t('core.join.organization.invalid_body')}</p>
         </>
       ) : invite.already_member && (invite.state === 'active' || invite.state === 'used') ? (
         <>
-          <h1 style="font-size: 1.5rem;">You are already a member of {invite.organization_name}</h1>
-          <OrganizationInviteAccept client:load token={token} label={`Open ${invite.organization_name}`} next={next} />
+          <h1 style="font-size: 1.5rem;">{t('core.join.organization.already_member', { organization: invite.organization_name })}</h1>
+          <OrganizationInviteAccept client:load token={token} label={t('core.join.open', { name: invite.organization_name })} next={next} labels={acceptLabels} />
         </>
       ) : invite.state !== 'active' ? (
         <>
-          <h1 style="font-size: 1.5rem;">{invite.state === 'used' ? 'This invitation has been used' : invite.state === 'expired' ? 'This invitation has expired' : 'This invitation was withdrawn'}</h1>
+          <h1 style="font-size: 1.5rem;">{invite.state === 'used' ? t('core.join.used') : invite.state === 'expired' ? t('core.join.expired') : t('core.join.withdrawn')}</h1>
           <p class="muted">{askForNew}</p>
         </>
       ) : (
         <>
           <div>
-            <h1 style="font-size: 1.5rem; margin-bottom: 0.25rem;">You are invited to join {invite.organization_name}</h1>
-            <p class="muted">As a member you work on the organization’s sites in Typeroll. Organizations you already belong to are kept.</p>
+            <h1 style="font-size: 1.5rem; margin-bottom: 0.25rem;">{t('core.join.organization.heading', { organization: invite.organization_name })}</h1>
+            <p class="muted">{t('core.join.organization.body')}</p>
           </div>
           <dl class="organization-invite__terms">
-            <dt>Role</dt>
-            <dd><strong>{ROLE_LABELS[invite.role]}</strong> — {ROLE_DESCRIPTIONS[invite.role]}</dd>
-            {invite.email && <><dt>Invited</dt><dd>{invite.email}</dd></>}
+            <dt>{t('core.join.role')}</dt>
+            <dd><strong>{organizationRoleName(invite.role, t)}</strong> — {organizationRoleDescription(invite.role, t)}</dd>
+            {invite.email && <><dt>{t('core.join.invited')}</dt><dd>{invite.email}</dd></>}
           </dl>
           {!identity ? (
             <div class="stack">
-              <a class="btn" href={`/login?mode=signup&next=${encodeURIComponent(here)}`} style="justify-content: center;">Create an account</a>
-              <a class="btn btn--secondary" href={`/login?next=${encodeURIComponent(here)}`} style="justify-content: center;">Sign in</a>
-              {invite.email && <p class="muted text-sm">Use {invite.email}. The invitation works only for that address.</p>}
+              <a class="btn" href={`/login?mode=signup&next=${encodeURIComponent(here)}`} style="justify-content: center;">{t('core.join.create_account')}</a>
+              <a class="btn btn--secondary" href={`/login?next=${encodeURIComponent(here)}`} style="justify-content: center;">{t('core.common.sign_in')}</a>
+              {invite.email && <p class="muted text-sm">{t('core.join.use_address', { address: invite.email })}</p>}
             </div>
           ) : !emailMatches ? (
             <div class="stack">
-              <p role="alert">You are signed in as {identity.email}. This invitation is for {invite.email}. Sign out to continue with {invite.email}; you come back to this invitation.</p>
+              <p role="alert">{t('core.join.wrong_account', { current: identity.email, invited: invite.email ?? '' })}</p>
               <form method="POST" action="/api/auth/logout">
                 <input type="hidden" name="next" value={here} />
-                <button type="submit" class="btn btn--secondary">Sign out and continue</button>
+                <button type="submit" class="btn btn--secondary">{t('core.join.sign_out_continue')}</button>
               </form>
             </div>
           ) : (
             <div class="stack">
-              <p class="muted" style="overflow-wrap: anywhere;" data-joining-as>You join as <strong>{identity.email}</strong>.</p>
-              <OrganizationInviteAccept client:load token={token} label="Join organization" next={next} />
+              <p class="muted" style="overflow-wrap: anywhere;" data-joining-as>{beforeJoiningAs}<strong>{identity.email}</strong>{afterJoiningAs}</p>
+              <OrganizationInviteAccept client:load token={token} label={t('core.join.organization.join')} next={next} labels={acceptLabels} />
               {!invite.email && <form method="POST" action="/api/auth/logout">
                 <input type="hidden" name="next" value={here} />
-                <button type="submit" class="btn btn--ghost">Use another account</button>
+                <button type="submit" class="btn btn--ghost">{t('core.join.organization.other_account')}</button>
               </form>}
             </div>
           )}
         </>
       )}
-      {canGoBack && <a class="text-sm muted" href="/app" data-invite-back>Not now, back to Typeroll</a>}
+      {canGoBack && <a class="text-sm muted" href="/app" data-invite-back>{t('core.join.organization.not_now')}</a>}
     </div>
   </section>}
 </MarketingLayout>

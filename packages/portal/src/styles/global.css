@@ -64,6 +64,13 @@ h1, h2, h3, h4 { line-height: 1.2; font-weight: 600; }
   border: 0;
   transition: background 0.1s;
 }
+/* Labels are longer in other interface languages. A button keeps its label
+   on one line and never gives up width to its neighbours: the row around it
+   wraps as whole items (flex-wrap) or its text gives way instead. Only a
+   label wider than the container itself breaks, centred. Tabs scroll
+   sideways; an ellipsis is for text that stays reachable in full (title,
+   an opened select, the page behind a link). */
+.btn { flex-shrink: 0; max-width: 100%; text-align: center; }
 .btn:hover { background: var(--color-primary-hover); text-decoration: none; }
 .btn--secondary {
   background: var(--color-surface);

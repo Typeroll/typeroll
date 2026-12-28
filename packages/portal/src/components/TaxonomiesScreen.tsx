@@ -6,21 +6,29 @@ import { useEffect, useId, useState } from 'react';
 import { defaultArchivePath, newTaxonomyId } from '@typeroll/shared';
 import { announceSaved } from './saved-notice';
 import TaxonomyEditor from './TaxonomyEditor';
-import { countText, linkName, linkText, TAXONOMY_EDITOR_CSS, taxonomiesUrl, taxonomyRequest, type CreateTaxonomyPlan, type TaxonomyView } from './taxonomy-ui';
+import { linkName, linkText, TAXONOMY_EDITOR_CSS, taxonomiesUrl, taxonomyRequest, type CreateTaxonomyPlan, type TaxonomyView } from './taxonomy-ui';
+import { useContentT, withContentLabels } from './content-i18n';
+import type { BlockLabelTable } from '../i18n/block-labels';
+import { richLabel } from './rich-label';
 
-export default function TaxonomiesScreen({ siteId, initialTaxonomies, initialSelected = null, canEdit = true }: {
+function TaxonomiesScreen({ siteId, initialTaxonomies, initialSelected = null, canEdit = true, categorySetting, blockLabels }: {
   siteId: string;
+  /** The built-in block types' words in the person's interface language, for a category's own blocks; English without it. */
+  blockLabels?: BlockLabelTable | null;
   initialTaxonomies: TaxonomyView[];
   /** The taxonomy to open first, from `?taxonomy=`. */
   initialSelected?: string | null;
   canEdit?: boolean;
+  /** What the list blocks' “Category pages for field” setting is called in the block editor. */
+  categorySetting?: string;
 }) {
+  const t = useContentT();
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const [taxonomies, setTaxonomies] = useState<TaxonomyView[]>(initialTaxonomies);
   const [selected, setSelected] = useState<string | null>(initialTaxonomies.some(taxonomy => taxonomy.id === initialSelected) ? initialSelected : null);
   const [label, setLabel] = useState(''), [archivePath, setArchivePath] = useState('');
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [error, setError] = useState('');
-  const reload = () => taxonomyRequest<{ taxonomies: TaxonomyView[] }>(taxonomiesUrl(siteId), 'GET').then(result => setTaxonomies(result.taxonomies)).catch(() => {});
+  const reload = () => taxonomyRequest<{ taxonomies: TaxonomyView[] }>(taxonomiesUrl(siteId), 'GET', undefined, t).then(result => setTaxonomies(result.taxonomies)).catch(() => {});
   // The open taxonomy follows the address, so the back button and shared links work.
   const open = (next: string | null) => {
     setSelected(next); setMessage(''); setError('');
@@ -50,19 +58,19 @@ export default function TaxonomiesScreen({ siteId, initialTaxonomies, initialSel
       .taxonomies-screen .content-type-editor__error { color:var(--color-danger); font-size:.875rem; }
     ` }} />
     {selected ? <>
-      <button type="button" className="btn btn--ghost btn--sm" onClick={() => { open(null); void reload(); }}>← All categories and tags</button>
-      {!current && <p className="muted text-sm">This taxonomy is not in the list. It may have been deleted.</p>}
-      <TaxonomyEditor key={selected} siteId={siteId} taxonomyId={selected} readOnly={!canEdit}
+      <button type="button" className="btn btn--ghost btn--sm" onClick={() => { open(null); void reload(); }}>{t('content.taxonomies.back')}</button>
+      {!current && <p className="muted text-sm">{t('content.taxonomies.missing')}</p>}
+      <TaxonomyEditor key={selected} siteId={siteId} taxonomyId={selected} readOnly={!canEdit} categorySetting={categorySetting} blockLabels={blockLabels}
         onChanged={taxonomy => setTaxonomies(list => list.map(entry => entry.id === taxonomy.id ? taxonomy : entry))}
-        onDeleted={deleted => { setTaxonomies(list => list.filter(entry => entry.id !== deleted)); open(null); setMessage('Deleted the taxonomy.'); }} />
+        onDeleted={deleted => { setTaxonomies(list => list.filter(entry => entry.id !== deleted)); open(null); setMessage(t('content.taxonomies.deleted')); }} />
     </> : <>
       <section className="card" aria-labelledby={`${id}-list`}>
-        <h2 id={`${id}-list`}>{`Categories and tags (${taxonomies.length})`}</h2>
-        {taxonomies.length === 0 ? <p className="muted">No categories or tags yet. Create one below, or open a content type and manage a choice field as categories.</p>
+        <h2 id={`${id}-list`}>{t('content.taxonomies.list.heading', { total: taxonomies.length })}</h2>
+        {taxonomies.length === 0 ? <p className="muted">{t('content.taxonomies.list.empty')}</p>
           : <ul className="taxonomies-screen__list">{taxonomies.map(taxonomy => <li key={taxonomy.id} className="taxonomies-screen__item">
             <button type="button" onClick={() => open(taxonomy.id)}>{taxonomy.label}</button>
-            <span className="muted text-sm">{`${taxonomy.archive_path} · ${countText(taxonomy.terms.length, 'term', 'terms')}`}</span>
-            <span className="muted text-sm">{taxonomy.fields.length ? <>Used by {taxonomy.fields.map((link, index) => <span key={linkText(link)}>{index ? ', ' : ''}<span title={linkText(link)}>{linkName(link)}</span></span>)}</> : 'No field uses it yet.'}</span>
+            <span className="muted text-sm">{`${taxonomy.archive_path} · ${t('content.taxonomies.terms', { count: taxonomy.terms.length })}`}</span>
+            <span className="muted text-sm">{taxonomy.fields.length ? richLabel(t('content.taxonomies.list.used_by'), { fields: taxonomy.fields.map((link, index) => <span key={linkText(link)}>{index ? ', ' : ''}<span title={linkText(link)}>{linkName(link)}</span></span>) }) : t('content.taxonomies.list.unused')}</span>
           </li>)}</ul>}
       </section>
       {canEdit && <form className="card taxonomies-screen__create" aria-labelledby={`${id}-create`} onSubmit={async event => {
@@ -71,22 +79,24 @@ export default function TaxonomiesScreen({ siteId, initialTaxonomies, initialSel
         if (!name) return;
         setBusy(true); setError(''); setMessage('');
         try {
-          const result = await taxonomyRequest<CreateTaxonomyPlan>(taxonomiesUrl(siteId), 'POST', { label: name, ...(archivePath.trim() ? { archive_path: archivePath.trim() } : {}) });
+          const result = await taxonomyRequest<CreateTaxonomyPlan>(taxonomiesUrl(siteId), 'POST', { label: name, ...(archivePath.trim() ? { archive_path: archivePath.trim() } : {}) }, t);
           setTaxonomies(list => [...list, result.taxonomy]);
           setLabel(''); setArchivePath('');
           announceSaved({ settings: true });
           open(result.taxonomy.id);
         } catch (caught) { setError((caught as Error).message); } finally { setBusy(false); }
       }}>
-        <h2 id={`${id}-create`}>New taxonomy</h2>
-        <p className="muted text-sm">A taxonomy is a set of categories or tags. Several content types can share it: link a choice field to it in each content type.</p>
-        <label>Name<input required value={label} maxLength={120} placeholder="Topics" onChange={event => setLabel(event.target.value)} /></label>
-        <label>Archive address (optional)<input value={archivePath} placeholder={suggestedPath} aria-describedby={`${id}-path-help`} onChange={event => setArchivePath(event.target.value)} /></label>
-        <p id={`${id}-path-help`} className="muted text-sm">Where each term’s archive page goes. End with {'{term}'}. Empty uses {suggestedPath}.</p>
-        <button type="submit" className="btn btn--sm" disabled={busy || !label.trim()}>{busy ? 'Creating…' : 'Create'}</button>
+        <h2 id={`${id}-create`}>{t('content.taxonomies.create.title')}</h2>
+        <p className="muted text-sm">{t('content.taxonomies.create.help')}</p>
+        <label>{t('content.common.name')}<input required value={label} maxLength={120} placeholder={t('content.taxonomies.create.name_placeholder')} onChange={event => setLabel(event.target.value)} /></label>
+        <label>{t('content.taxonomies.create.archive_optional')}<input value={archivePath} placeholder={suggestedPath} aria-describedby={`${id}-path-help`} onChange={event => setArchivePath(event.target.value)} /></label>
+        <p id={`${id}-path-help`} className="muted text-sm">{t('content.taxonomies.create.path_help', { path: suggestedPath })}</p>
+        <button type="submit" className="btn btn--sm" disabled={busy || !label.trim()}>{busy ? t('content.common.creating') : t('content.common.create')}</button>
         {error && <p className="content-type-editor__error" role="alert">{error}</p>}
       </form>}
     </>}
     {message && <p role="status">{message}</p>}
   </div>;
 }
+
+export default withContentLabels(TaxonomiesScreen);

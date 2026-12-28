@@ -1,18 +1,23 @@
 import { useEffect, useState } from 'react';
 import type { WorkflowRecord } from '../lib/workflows/types';
 import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
+import { dateLocale, formsTranslator, hasFormsText, type Labels } from './forms-i18n';
 
 interface Props {
   siteId: string;
   workflowId: string;
   initial: WorkflowRecord;
   stepNames: Array<{ name: string; label: string }>;
+  /** The component's words in the person's interface language; English when left out. */
+  labels?: Labels;
 }
 
 const ACTIVE_STATUSES = new Set<WorkflowRecord['status']>(['pending', 'running']);
 const CANCELLABLE = new Set<WorkflowRecord['status']>(['pending', 'running', 'paused_for_review']);
 
-export default function WorkflowDetail({ siteId, workflowId, initial, stepNames }: Props) {
+export default function WorkflowDetail({ siteId, workflowId, initial, stepNames, labels }: Props) {
+  const t = formsTranslator(labels);
+  const statusText = (status: string) => hasFormsText(`forms.workflows.status.${status}`) ? t(`forms.workflows.status.${status}`) : status;
   const [wf, setWf] = useState<WorkflowRecord>(initial);
   const [approving, setApproving] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -60,14 +65,14 @@ export default function WorkflowDetail({ siteId, workflowId, initial, stepNames 
   }
 
   async function cancel() {
-    if (!await confirmInPage({ ...dangerConfirmation('Cancel this workflow run?', 'Work it has already saved stays saved.', 'Cancel workflow run'), cancelLabel: 'Keep it running' })) return;
+    if (!await confirmInPage({ ...dangerConfirmation(t('forms.workflows.detail.cancel_title'), t('forms.workflows.detail.cancel_body'), t('forms.workflows.detail.cancel_confirm')), cancelLabel: t('forms.workflows.detail.cancel_keep') })) return;
     setCancelling(true);
     setActionError(null);
     try {
       const res = await fetch(`/api/sites/${siteId}/workflows/${workflowId}/cancel`, { method: 'POST' });
       const data = await res.json().catch(() => null);
       if (res.ok && data) setWf(data as WorkflowRecord);
-      else setActionError((data as { error?: string } | null)?.error ?? 'Could not cancel the run.');
+      else setActionError((data as { error?: string } | null)?.error ?? t('forms.workflows.detail.cancel_failed'));
     } finally {
       setCancelling(false);
     }
@@ -82,16 +87,16 @@ export default function WorkflowDetail({ siteId, workflowId, initial, stepNames 
       <div className="card stack">
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <div>
-            <span className={`badge badge--${wf.status}`}>{wf.status}</span>
+            <span className={`badge badge--${wf.status}`}>{statusText(wf.status)}</span>
             {wf.current_step && (
-              <span style={{ marginLeft: 12 }} className="muted text-sm">Current step: {wf.current_step}</span>
+              <span style={{ marginLeft: 12 }} className="muted text-sm">{t('forms.workflows.detail.current_step', { step: wf.current_step })}</span>
             )}
           </div>
           <div className="row text-sm" style={{ gap: 12 }}>
-            <span className="muted">{wf.progress && `${wf.progress.completed}/${wf.progress.total} steps`}</span>
+            <span className="muted">{wf.progress && t('forms.workflows.detail.steps_progress', { completed: wf.progress.completed, total: wf.progress.total })}</span>
             {CANCELLABLE.has(wf.status) && (
               <button className="btn btn--secondary" onClick={cancel} disabled={cancelling}>
-                {cancelling ? 'Cancelling…' : 'Cancel run'}
+                {cancelling ? t('forms.workflows.detail.cancelling') : t('forms.workflows.detail.cancel_run')}
               </button>
             )}
           </div>
@@ -127,8 +132,8 @@ export default function WorkflowDetail({ siteId, workflowId, initial, stepNames 
 
       {wf.status === 'paused_for_review' && (
         <div className="card stack" style={{ borderColor: '#3b82f6' }}>
-          <h3 style={{ fontSize: '1rem' }}>Review required</h3>
-          <p>{wf.review_message ?? 'This workflow is paused for review.'}</p>
+          <h3 style={{ fontSize: '1rem' }}>{t('forms.workflows.detail.review_heading')}</h3>
+          <p>{wf.review_message ?? t('forms.workflows.detail.review_default')}</p>
           {wf.review_data && (
             <pre style={{ fontSize: '0.8rem', background: 'var(--color-bg)', padding: '0.75rem', borderRadius: 6, overflow: 'auto' }}>
               {JSON.stringify(wf.review_data, null, 2)}
@@ -136,7 +141,7 @@ export default function WorkflowDetail({ siteId, workflowId, initial, stepNames 
           )}
           <div className="row">
             <button className="btn" onClick={approve} disabled={approving}>
-              {approving ? 'Approving…' : 'Approve & continue'}
+              {approving ? t('forms.workflows.detail.approving') : t('forms.workflows.detail.approve')}
             </button>
           </div>
         </div>
@@ -144,23 +149,23 @@ export default function WorkflowDetail({ siteId, workflowId, initial, stepNames 
 
       {wf.status === 'failed' && (
         <div className="card" style={{ borderColor: 'var(--color-danger)' }}>
-          <h3 style={{ fontSize: '1rem', color: 'var(--color-danger)' }}>Failed</h3>
-          <p className="text-sm">{wf.failure_reason ?? 'Unknown error'}</p>
+          <h3 style={{ fontSize: '1rem', color: 'var(--color-danger)' }}>{t('forms.workflows.detail.failed')}</h3>
+          <p className="text-sm">{wf.failure_reason ?? t('forms.workflows.detail.unknown_error')}</p>
         </div>
       )}
 
       {wf.status === 'cancelled' && (
         <div className="card">
-          <h3 style={{ fontSize: '1rem' }}>Cancelled</h3>
+          <h3 style={{ fontSize: '1rem' }}>{t('forms.workflows.detail.cancelled')}</h3>
           <p className="text-sm muted">
-            {wf.cancelled_at ? `Cancelled ${new Date(wf.cancelled_at).toLocaleString()}.` : 'This run was cancelled.'} Start a new run to try again.
+            {wf.cancelled_at ? t('forms.workflows.detail.cancelled_at', { date: new Date(wf.cancelled_at).toLocaleString(dateLocale(labels)) }) : t('forms.workflows.detail.cancelled_plain')}
           </p>
         </div>
       )}
 
       {wf.results && Object.keys(wf.results).length > 0 && (
         <div className="card stack">
-          <h3 style={{ fontSize: '1rem' }}>Results</h3>
+          <h3 style={{ fontSize: '1rem' }}>{t('forms.workflows.detail.results')}</h3>
           <pre style={{ fontSize: '0.8rem', background: 'var(--color-bg)', padding: '0.75rem', borderRadius: 6, overflow: 'auto' }}>
             {JSON.stringify(wf.results, null, 2)}
           </pre>
@@ -169,7 +174,7 @@ export default function WorkflowDetail({ siteId, workflowId, initial, stepNames 
 
       {wf.log && wf.log.length > 0 && (
         <div className="card stack">
-          <h3 style={{ fontSize: '1rem' }}>Log</h3>
+          <h3 style={{ fontSize: '1rem' }}>{t('forms.workflows.detail.log')}</h3>
           <pre style={{ fontSize: '0.75rem', background: 'var(--color-bg)', padding: '0.75rem', borderRadius: 6, overflow: 'auto', maxHeight: 400, fontFamily: 'var(--font-mono)' }}>
             {wf.log.join('\n')}
           </pre>

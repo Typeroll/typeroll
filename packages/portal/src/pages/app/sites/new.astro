@@ -15,11 +15,15 @@ import { linkedAccessProvider } from '../../../lib/access-provider';
 import { organizationAccessGroups, type AccessGroupOption } from '../../../lib/access-provider/site-groups';
 import { accessGroupWords, chooseCurrentGroup, preferredAccessGroup } from '../../../lib/access-provider/current-group';
 import { DEFAULT_GROUP_WORDS, titled } from '../../../lib/access-provider/group-words';
+import { corePage } from '../../../i18n/core-page';
+import { coreLabelsFor } from '../../../i18n/core';
 
 const session = await getSession(Astro.cookies);
 if (!session) return Astro.redirect('/login');
 if (!session.orgId) return Astro.redirect('/onboarding');
 const orgId = session.orgId;
+// The page's own words in the person's interface language. The language of the new Site is its own choice below.
+const { language, t } = corePage(Astro);
 const importStorage = await importStorageStatus(session.orgId);
 // AI planning is offered only with the organization's own key for sites created later.
 const aiForNewSites = settingsCoverNewSites(await readAiSettings(session.orgId));
@@ -37,8 +41,8 @@ const sourceSites = (await accessDecisions().visibleOrganizationSites(session.us
 const siteLanguages = await Promise.all(activeSites.slice(0, 50).map(async site =>
   (await getStore().getDoc<SiteSettings>(paths.settings(orgId, site.id)).catch(fallBack('new/getDoc', null)))?.language ?? site.language));
 const suggestedLanguage = suggestedSiteLanguage({ siteLanguages, acceptLanguage: Astro.request.headers.get('accept-language') });
-const languageChoices = siteLanguageChoices(suggestedLanguage);
-const languageHelp = 'The language of the cookie banner, the 404 page, form messages and other texts Typeroll writes on the site. You can change it later in Site settings › General.';
+const languageChoices = siteLanguageChoices(suggestedLanguage, language);
+const languageHelp = t('core.new_site.language_help');
 // The access group a new site joins (lib/access-provider/site-groups.ts), shown whenever an access provider is
 // bound and the person may create Sites in a group: a choice with more than one, otherwise the one it will be.
 // Preselected: the group the person stands in (lib/access-provider/current-group.ts) when they may create there,
@@ -64,119 +68,119 @@ const sourcePackages = siteDesignAccess(access.permission, access.role)
   }))
   : undefined;
 ---
-<AppLayout title="New site">
+<AppLayout title={t('nav.new_site')}>
   <div class="app-header">
-    <h1>Create a new site</h1>
+    <h1>{t('core.new_site.heading')}</h1>
   </div>
 
   {creationGroups.length > 0 && <div class="card stack ns-access-group" style="margin-bottom: 1rem;">
     <div class="field">
-      <label for="access-group">{titled(groupWords.singular)}</label>
+      <label for="access-group">{groupWords.singular.toLowerCase() === 'workspace' ? t('switcher.workspace') : titled(groupWords.singular)}</label>
       <select id="access-group" data-access-group-choice aria-describedby="access-group-help">
         {creationGroups.map(group => <option value={group.id} selected={group.id === chosenGroup}>{group.name}</option>)}
       </select>
-      <p id="access-group-help" class="muted text-sm">The new site is created here, and its people work on the site. You can move it later in Site settings › Access &amp; AI.</p>
+      <p id="access-group-help" class="muted text-sm">{t('core.new_site.group_help')}</p>
     </div>
   </div>}
 
   <div class="ns-grid">
-    <form method="POST" action="/api/sites/create" class="card stack" data-busy-label="Creating your site…"
-      data-busy-message="Creating your site. This takes a few seconds; it opens when it is ready.">
+    <form method="POST" action="/api/sites/create" class="card stack" data-busy-label={t('core.new_site.busy')}
+      data-busy-message={t('core.new_site.busy_message')}>
       {creationGroups.length > 0 && <input type="hidden" name="access_group" value={chosenGroup} data-access-group-input />}
-      <h2 style="font-size: 1.125rem;">Start from scratch</h2>
-      <p class="muted text-sm">Create a blank site you can populate yourself or with AI.</p>
+      <h2 style="font-size: 1.125rem;">{t('core.new_site.scratch.title')}</h2>
+      <p class="muted text-sm">{t('core.new_site.scratch.body')}</p>
       <div class="field">
-        <label for="name">Site name</label>
-        <input id="name" name="name" required placeholder="My new site" />
+        <label for="name">{t('core.new_site.name')}</label>
+        <input id="name" name="name" required placeholder={t('core.new_site.name_placeholder')} />
       </div>
       <div class="field">
-        <label for="domain">Primary domain (optional)</label>
+        <label for="domain">{t('core.new_site.domain')}</label>
         <input id="domain" name="domain" placeholder="example.com" />
       </div>
       <div class="field">
-        <label for="language">Site language</label>
+        <label for="language">{t('core.new_site.language')}</label>
         <select id="language" name="language" aria-describedby="language-help">
           {languageChoices.map(choice => <option value={choice.tag} selected={choice.tag === suggestedLanguage}>{choice.label}</option>)}
         </select>
         <p id="language-help" class="muted text-sm">{languageHelp}</p>
       </div>
-      <button type="submit" class="btn">Create site</button>
+      <button type="submit" class="btn">{t('core.new_site.create')}</button>
       <p class="muted text-sm ns-busy-status" role="status" data-busy-status></p>
     </form>
 
-    <form id="demo" method="POST" action="/api/sites/create" class="card stack" data-busy-label="Creating your demo site…"
-      data-busy-message="Creating the demo site. This takes a few seconds; it opens when it is ready.">
+    <form id="demo" method="POST" action="/api/sites/create" class="card stack" data-busy-label={t('core.new_site.demo.busy')}
+      data-busy-message={t('core.new_site.demo.busy_message')}>
       {creationGroups.length > 0 && <input type="hidden" name="access_group" value={chosenGroup} data-access-group-input />}
-      <h2 style="font-size: 1.125rem;">Demo site</h2>
-      <p class="muted text-sm">A site to show a prospective customer. It starts with a home page you can publish at once and is listed under Demo sites until you make it a website.</p>
+      <h2 style="font-size: 1.125rem;">{t('core.new_site.demo.title')}</h2>
+      <p class="muted text-sm">{t('core.new_site.demo.body')}</p>
       <input type="hidden" name="kind" value="demo" />
       <div class="field">
-        <label for="demo_name">Site name</label>
-        <input id="demo_name" name="name" required placeholder="Acme Bakery demo" />
+        <label for="demo_name">{t('core.new_site.name')}</label>
+        <input id="demo_name" name="name" required placeholder={t('core.new_site.demo.placeholder')} />
       </div>
       <div class="field">
-        <label for="demo_language">Site language</label>
+        <label for="demo_language">{t('core.new_site.language')}</label>
         <select id="demo_language" name="language" aria-describedby="demo-language-help">
           {languageChoices.map(choice => <option value={choice.tag} selected={choice.tag === suggestedLanguage}>{choice.label}</option>)}
         </select>
         <p id="demo-language-help" class="muted text-sm">{languageHelp}</p>
       </div>
-      <button type="submit" class="btn">Create demo site</button>
+      <button type="submit" class="btn">{t('core.new_site.demo.create')}</button>
       <p class="muted text-sm ns-busy-status" role="status" data-busy-status></p>
     </form>
 
-    <form method="POST" action="/api/sites/create-and-migrate" class="card stack" data-busy-label="Starting the migration…"
-      data-busy-message="Creating the site and starting the migration. This takes a few seconds; its progress opens when it is ready.">
+    <form method="POST" action="/api/sites/create-and-migrate" class="card stack" data-busy-label={t('core.new_site.wp.busy')}
+      data-busy-message={t('core.new_site.wp.busy_message')}>
       {creationGroups.length > 0 && <input type="hidden" name="access_group" value={chosenGroup} data-access-group-input />}
-      <h2 style="font-size: 1.125rem;">Migrate from WordPress</h2>
-      <p class="muted text-sm">Point us at your WordPress site. We render every page as clean semantic HTML and bring over images, menus, and SEO data.</p>
+      <h2 style="font-size: 1.125rem;">{t('core.new_site.wp.title')}</h2>
+      <p class="muted text-sm">{t('core.new_site.wp.body')}</p>
       <div class="field">
-        <label for="wp_name">Site name</label>
-        <input id="wp_name" name="name" required placeholder="My migrated site" />
+        <label for="wp_name">{t('core.new_site.name')}</label>
+        <input id="wp_name" name="name" required placeholder={t('core.new_site.wp.placeholder')} />
       </div>
       <div class="field">
-        <label for="wp_url">WordPress URL</label>
+        <label for="wp_url">{t('core.new_site.wp.url')}</label>
         <input id="wp_url" name="wp_url" type="url" required placeholder="https://oldsite.com" />
       </div>
-      {!importStorage.ready && <div role="status" id="migrate-unavailable" class="stack-sm"><p class="muted text-sm">{importStorage.message}</p><a class="btn btn--secondary" href={importStorage.settings_url}>Open Publishing → Media storage</a></div>}
-      <button type="submit" class="btn" disabled={!importStorage.ready} aria-describedby={importStorage.ready ? undefined : 'migrate-unavailable'}>Start migration</button>
+      {!importStorage.ready && <div role="status" id="migrate-unavailable" class="stack-sm"><p class="muted text-sm">{t('core.shared.import_storage.required')}</p><a class="btn btn--secondary" href={importStorage.settings_url}>{t('core.new_site.wp.storage')}</a></div>}
+      <button type="submit" class="btn" disabled={!importStorage.ready} aria-describedby={importStorage.ready ? undefined : 'migrate-unavailable'}>{t('core.new_site.wp.start')}</button>
       <p class="muted text-sm ns-busy-status" role="status" data-busy-status></p>
     </form>
 
     <div class="card stack">
-      <h2 style="font-size: 1.125rem;">Build with your own AI agent</h2>
-      <p class="muted text-sm">Recommended. Start from the site starter with Claude Code, Codex or another agent connected to Typeroll.</p>
-      <a class="btn btn--secondary" href="https://github.com/Typeroll/site-starter" target="_blank" rel="noopener">Open the site starter on GitHub</a>
+      <h2 style="font-size: 1.125rem;">{t('core.new_site.agent.title')}</h2>
+      <p class="muted text-sm">{t('core.new_site.agent.body')}</p>
+      <a class="btn btn--secondary" href="https://github.com/Typeroll/site-starter" target="_blank" rel="noopener">{t('core.new_site.agent.open')}</a>
     </div>
 
     {aiForNewSites && (
-    <form method="POST" action="/api/sites/create-and-plan" class="card stack" data-busy-label="Creating your site…"
-      data-busy-message="Creating the site and starting the plan. This takes a few seconds; the plan opens when it is ready.">
+    <form method="POST" action="/api/sites/create-and-plan" class="card stack" data-busy-label={t('core.new_site.busy')}
+      data-busy-message={t('core.new_site.plan.busy_message')}>
       {creationGroups.length > 0 && <input type="hidden" name="access_group" value={chosenGroup} data-access-group-input />}
-      <h2 style="font-size: 1.125rem;">Plan a new site with AI</h2>
-      <p class="muted text-sm">Describe your business; AI proposes a site structure and writes every page.</p>
+      <h2 style="font-size: 1.125rem;">{t('core.new_site.plan.title')}</h2>
+      <p class="muted text-sm">{t('core.new_site.plan.body')}</p>
       <div class="field">
-        <label for="plan_name">Site name</label>
-        <input id="plan_name" name="name" required placeholder="My new business" />
+        <label for="plan_name">{t('core.new_site.name')}</label>
+        <input id="plan_name" name="name" required placeholder={t('core.new_site.plan.placeholder')} />
       </div>
       <div class="field">
-        <label for="plan_desc">Business description</label>
-        <textarea id="plan_desc" name="business_description" required rows="3" placeholder="A small hair salon in downtown Portland…"></textarea>
+        <label for="plan_desc">{t('core.new_site.plan.description')}</label>
+        <textarea id="plan_desc" name="business_description" required rows="3" placeholder={t('core.new_site.plan.description_placeholder')}></textarea>
       </div>
       <div class="field">
-        <label for="plan_language">Site language</label>
+        <label for="plan_language">{t('core.new_site.language')}</label>
         <select id="plan_language" name="language" aria-describedby="plan-language-help">
           {languageChoices.map(choice => <option value={choice.tag} selected={choice.tag === suggestedLanguage}>{choice.label}</option>)}
         </select>
         <p id="plan-language-help" class="muted text-sm">{languageHelp}</p>
       </div>
-      <button type="submit" class="btn">Plan &amp; generate</button>
+      <button type="submit" class="btn">{t('core.new_site.plan.submit')}</button>
       <p class="muted text-sm ns-busy-status" role="status" data-busy-status></p>
     </form>
     )}
 
     <div class="ns-wide">
-      <NewSiteFromTemplate client:load sites={sourceSites} packages={sourcePackages} />
+      <NewSiteFromTemplate client:load sites={sourceSites} packages={sourcePackages} labels={coreLabelsFor(language, 'NewSiteFromTemplate')} />
     </div>
   </div>
 

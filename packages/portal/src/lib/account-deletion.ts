@@ -54,6 +54,8 @@ import { builtInListOrganizations, indexedOrganizationIds } from './organization
 import { ignoreError } from './runtime/error-log';
 import { SiteMemberError, endSiteMembershipsIn, listOrganizationSiteAccess, revokeSiteInvite } from './site-members';
 import { listInvites, revokeInvite } from './invite';
+import { words, type Words } from '../i18n/model-words';
+import { ACCOUNT_ENGLISH } from '../i18n/shared/account';
 
 export interface OrganizationName { id: string; name: string }
 
@@ -82,14 +84,14 @@ export interface LeftBehind {
  * What the page says after a deletion that stopped part way: everything that has already happened. `left` and
  * `invitations` come from the redirect; they only word this message.
  */
-export function partlyDoneMessage(params: URLSearchParams): string {
+export function partlyDoneMessage(params: URLSearchParams, t: Words<typeof ACCOUNT_ENGLISH> = words(ACCOUNT_ENGLISH)): string {
   const count = Number(params.get('left'));
   const left = Number.isInteger(count) && count > 0 && count < 10_000 ? count : 0;
-  const done = ['Your devices, API tokens and AI connections were signed out'];
-  if (left) done.push(`you left ${left} ${left === 1 ? 'Organization' : 'Organizations'}`);
-  if (params.get('invitations') === 'revoked') done.push('pending invitations were revoked');
-  const list = done.length > 1 ? `${done.slice(0, -1).join(', ')} and ${done.at(-1)}` : done[0];
-  return `Your account could not be deleted right now. ${list}. Try again.`;
+  const done = [t('core.shared.account_delete.signed_out')];
+  if (left) done.push(t('core.shared.account_delete.left', { count: left }));
+  if (params.get('invitations') === 'revoked') done.push(t('core.shared.account_delete.invitations'));
+  const list = done.length > 1 ? t('core.shared.account_delete.and', { list: done.slice(0, -1).join(', '), last: done.at(-1)! }) : done[0]!;
+  return t('core.shared.account_delete.partly_done', { done: list });
 }
 
 /** Read from Core's own members, for the page and for the deletion itself. */

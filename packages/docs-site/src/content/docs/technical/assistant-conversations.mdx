@@ -201,8 +201,13 @@ stored and the assistant has started. While it works, another message answers
 - While it works, `live` holds the answer written so far and the tools
   running: `{ "text": "…", "tool_calls": [{ "name": "add_block", "ok": true, "running": true }] }`.
 - A message the assistant could not answer has `error` and an empty `text`.
+  `error_code` says which of the server's own reasons it is: `stopped` (the
+  person stopped it), `no_answer` (the model gave none) or `run_limit` (the
+  answer reached the limit of work for one message). A model provider's own
+  error text has no `error_code`.
 - A tool call that failed has `ok: false` and `error`, the reason the assistant
-  was given (at most 400 characters).
+  was given (at most 400 characters). It is the tool's own text, written for
+  the assistant: do not show it to the person.
 - `after_review: true` marks an answer written after the
   [second check](../../guides/ai-assistant/#second-check-of-the-assistants-changes)
   had remarks; `review_remarks` lists them, one sentence each.
@@ -340,6 +345,29 @@ person can attach one on a Site that has the app, as a Site administrator.
 4. Send the message with the attachment `{ "upload_id": "…", "filename": "tour.mp4", "mime_type": "video/mp4" }`.
 
 The assistant then asks the app to prepare the film and places the result.
+
+## Language
+
+The texts the server writes itself are English. Send `Accept-Language` with
+the person's language and they are given in the first language of it that
+Typeroll's interface is offered in (English, Swedish, Spanish, German, French
+and Dutch):
+
+- `error` of a refusal, by its `code`;
+- `error` of a message that was not answered, by its `error_code`;
+- `description` and `link_label` of an action, by its tool and kind of item.
+  A tool without words of its own, such as an app's, keeps its English line;
+- `visibility.message` of an action, by its `state`. In another language than
+  English this is a short form that names no places or times; `state`,
+  `in_next_publication` and `unsaved_changes` are the same in every language.
+
+`code`, `error_code`, `type`, `state` and every id never change with the
+language: read those, and show the texts. Without the header, or with only
+languages that are not offered, everything is English as before. The same
+language is what the assistant answers in when a message has no text of its
+own, such as a picture alone; otherwise it answers in the language the person
+writes in. What the person and the assistant wrote is never translated, and
+neither are `tool_calls[].name`: a client words those itself.
 
 ## Errors
 

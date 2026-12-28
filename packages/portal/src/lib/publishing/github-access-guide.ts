@@ -1,6 +1,13 @@
 // The three ways to give Typeroll repository access, shown before GitHub's installation page. Shared by the
 // server (diagnosis, public API) and the Publishing card, so it imports nothing server-only.
 
+import { words, type Words } from '../../i18n/model-words';
+import { GITHUB_ENGLISH } from '../../i18n/shared/github';
+
+/** The words of the three choices; the Organization pages' translator fits. English without one (the API and MCP). */
+export type GithubAccessT = Words<typeof GITHUB_ENGLISH>;
+const ENGLISH: GithubAccessT = words(GITHUB_ENGLISH);
+
 /** The empty repository a person may create so they can select one repository before Typeroll has any. */
 export const PLACEHOLDER_REPOSITORY = 'typeroll';
 
@@ -37,20 +44,38 @@ export function placeholderRepositoryUrl(owner?: string | null) {
  * The three ways to give Typeroll repository access, for the question before GitHub's installation page. The
  * choice only selects guidance: on return Typeroll accepts the selection the person actually made.
  */
-export function githubRepositoryAccessOptions(owner?: string | null): GithubRepositoryAccessOption[] {
+export function githubRepositoryAccessOptions(owner?: string | null, t: GithubAccessT = ENGLISH): GithubRepositoryAccessOption[] {
+  const name = PLACEHOLDER_REPOSITORY;
   return [
-    { mode: 'placeholder', recommended: true, label: 'Create a placeholder repository',
-      summary: `Create an empty private repository named ${PLACEHOLDER_REPOSITORY}. Typeroll adds its own repositories automatically.`,
-      instruction: `On GitHub, choose Only select repositories and select only ${PLACEHOLDER_REPOSITORY}.`,
+    { mode: 'placeholder', recommended: true, label: t('org.shared.github.placeholder.label'),
+      summary: t('org.shared.github.placeholder.summary', { name }),
+      instruction: t('org.shared.github.placeholder.instruction', { name }),
       create_url: placeholderRepositoryUrl(owner),
       create_instruction: owner
-        ? `GitHub fills in the name ${PLACEHOLDER_REPOSITORY}, Private and ${owner} as owner. If it shows another owner, choose ${owner}, then select Create repository.`
-        : `GitHub fills in the name ${PLACEHOLDER_REPOSITORY} and Private. Choose the account that will store your sites as owner, then select Create repository.` },
-    { mode: 'existing', label: 'Choose existing repositories',
-      summary: 'Select the repositories Typeroll may use. Its own new repositories are still added automatically.',
-      instruction: 'On GitHub, choose Only select repositories and select the repositories Typeroll may use, including any your sites already publish from.' },
-    { mode: 'all', label: 'All repositories',
-      summary: 'Simplest. Typeroll can reach every repository in the account.',
-      instruction: 'On GitHub, choose All repositories.' },
+        ? t('org.shared.github.placeholder.create_owner', { name, owner })
+        : t('org.shared.github.placeholder.create', { name }) },
+    { mode: 'existing', label: t('org.shared.github.existing.label'),
+      summary: t('org.shared.github.existing.summary'),
+      instruction: t('org.shared.github.existing.instruction') },
+    { mode: 'all', label: t('org.shared.github.all.label'),
+      summary: t('org.shared.github.all.summary'),
+      instruction: t('org.shared.github.all.instruction') },
   ];
+}
+
+/**
+ * The choices a diagnosis carries (written in English on the server, which the API and MCP also answer with) in
+ * the person's language: each text that still reads as this file writes it is replaced by its translation;
+ * anything else, and every address, is kept as served.
+ */
+export function localizedRepositoryAccessOptions(options: readonly GithubRepositoryAccessOption[], t: GithubAccessT): GithubRepositoryAccessOption[] {
+  return options.map(option => {
+    let owner: string | null = null;
+    try { owner = option.create_url ? new URL(option.create_url).searchParams.get('owner') : null; } catch { owner = null; }
+    const english = githubRepositoryAccessOptions(owner).find(entry => entry.mode === option.mode);
+    const local = githubRepositoryAccessOptions(owner, t).find(entry => entry.mode === option.mode);
+    if (!english || !local) return option;
+    const text = (field: 'label' | 'summary' | 'instruction' | 'create_instruction') => option[field] !== undefined && option[field] === english[field] ? local[field] : option[field];
+    return { ...option, label: text('label')!, summary: text('summary')!, instruction: text('instruction')!, ...(option.create_instruction !== undefined ? { create_instruction: text('create_instruction') } : {}) };
+  });
 }

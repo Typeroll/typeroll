@@ -6,6 +6,9 @@ import { loadSiteContext } from '../../../../../../lib/access';
 import { sessionDnsActor } from '../../../../../../lib/publishing/site-dns/access';
 import { SiteDnsRecordPage } from '../../../../../../components/SiteDnsRecords.tsx';
 import '../../../../../../styles/site-dns.css';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../../lib/interface-language';
+import { translator } from '../../../../../../i18n';
+import { coreLabelsFor } from '../../../../../../i18n/core';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 const ctx = await loadSiteContext(Astro);
@@ -16,11 +19,13 @@ const actor = await sessionDnsActor(ctx);
 if (!actor.ok) return Astro.redirect(`/app/sites/${siteId}/settings?section=publishing`);
 const { level } = actor.value;
 if (level === 'view') return Astro.redirect(`/app/sites/${siteId}/settings/dns`);
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
 ---
-<AppLayout title={`Edit DNS record — ${site.name}`} siteId={siteId}>
-  <a class="form-page__back" href={`/app/sites/${siteId}/settings/dns`}>← DNS records</a>
+<AppLayout title={`${t('site.dns.edit_heading')} — ${site.name}`} siteId={siteId}>
+  <a class="form-page__back" href={`/app/sites/${siteId}/settings/dns`}>{t('site.dns.back')}</a>
   <div class="app-header">
-    <h1>Edit DNS record</h1>
+    <h1>{t('site.dns.edit_heading')}</h1>
   </div>
-  <SiteDnsRecordPage client:load siteId={siteId} level={level} recordId={Astro.params.recordId} />
+  <SiteDnsRecordPage client:load siteId={siteId} level={level} recordId={Astro.params.recordId} labels={coreLabelsFor(language, 'SiteDnsRecordPage')} />
 </AppLayout>

@@ -8,6 +8,8 @@ import { loadSiteContext } from '../../../../../lib/access';
 import { accessProviderDescription, externalAccessActive } from '../../../../../lib/access-provider';
 import { listSharesForSite, sharesVisibleTo, withShareState } from '../../../../../lib/shares';
 import SharingManager from '../../../../../components/SharingManager.tsx';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../lib/interface-language';
+import { labelsFor, translator } from '../../../../../i18n';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -17,30 +19,36 @@ const siteId = site.id;
 // Only admins (owner-org users or admin-shared users) can manage shares.
 if (permission !== 'admin') return Astro.redirect(`/app/sites/${siteId}/settings`);
 
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
+// A sentence around the Site's name, which is shown in bold.
+const around = (key: Parameters<typeof t>[0]) => t(key, { site: '\u0000' }).split('\u0000');
 const managed = externalAccessActive();
 if (managed) Astro.response.headers.set('Cache-Control', 'no-store');
-const providerName = managed ? (await accessProviderDescription())?.name ?? 'your identity provider' : '';
+const providerName = managed ? (await accessProviderDescription())?.name ?? t('site.sharing.provider_fallback') : '';
 // An admin share sees its own share, never the owner's other shares.
 const shares = managed ? [] : withShareState(sharesVisibleTo(ctx, await listSharesForSite(orgId, siteId)));
+const intro = around('site.sharing.intro');
+const managedText = t('site.sharing.managed', { site: '\u0000', provider: providerName }).split('\u0000');
 ---
-<AppLayout title={`Sharing — ${site.name}`} siteId={siteId}>
+<AppLayout title={`${t('site.sharing.heading')} — ${site.name}`} siteId={siteId}>
   <div class="app-header">
-    <h1>Sharing</h1>
+    <h1>{t('site.sharing.heading')}</h1>
     {!managed && <p class="muted text-sm" style="max-width: 720px;">
-      Grant other organizations read, write, or admin access to <strong>{site.name}</strong> without adding their users to your organization.
+      {intro[0]}<strong>{site.name}</strong>{intro[1]}
     </p>}
   </div>
 
   <div style="max-width: 760px;">
     {managed ? (
       <section class="card stack" data-managed-sharing>
-        <p>Sites are not shared between organizations here. Who can work on <strong>{site.name}</strong> is decided in {providerName}.</p>
-        <p><a class="btn" href={`/app/sites/${siteId}/settings/people`}>See people</a></p>
+        <p>{managedText[0]}<strong>{site.name}</strong>{managedText[1]}</p>
+        <p><a class="btn" href={`/app/sites/${siteId}/settings/people`}>{t('site.sharing.see_people')}</a></p>
       </section>
-    ) : <SharingManager client:load siteId={siteId} initialShares={shares} />}
+    ) : <SharingManager client:load siteId={siteId} initialShares={shares} labels={labelsFor(language, 'site.sharing.', 'site.common.')} />}
   </div>
 
   <p class="text-sm muted" style="margin-top: 1.5rem;">
-    <a href={`/app/sites/${siteId}/settings?section=access`}>← Back to site settings</a>
+    <a href={`/app/sites/${siteId}/settings?section=access`}>{t('site.sharing.back_to_settings')}</a>
   </p>
 </AppLayout>

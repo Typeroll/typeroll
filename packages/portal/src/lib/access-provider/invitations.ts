@@ -18,6 +18,7 @@ import { MAIN_VERSION_ID, isArchivedSite, normalizeContentLimit, paths, type Sit
 import { getStore } from '../datastore';
 import { invitedContentTypes, setInvitedContentTypes } from '../site-content-access';
 import { vstore } from '../version-store';
+import { isEmailAddress } from '../email-address';
 import type { AccessInvitation, AccessInvitationRole, AccessProviderMethods, AccessResult } from './contract';
 import { ACCESS_SIGN_IN_REQUIRED } from './errors';
 import { providerOrganization } from './external';
@@ -68,7 +69,6 @@ const refuse = (code: InvitationErrorCode, action: Action): InvitationError => n
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const INVITATION_ID = /^[\x21-\x7e]{1,200}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const EMAIL = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
 const STATES: readonly AccessInvitation['state'][] = ['pending', 'accepted', 'revoked', 'expired'];
 const EMAIL_STATES: readonly AccessInvitation['email_status'][] = ['sent', 'failed', 'unknown', 'pending'];
 
@@ -184,7 +184,7 @@ export async function invitePerson(args: {
 }): Promise<SiteInvitation> {
   const service = await authorize(args.userId, args.orgId, 'invite');
   const email = typeof args.email === 'string' ? args.email.trim().toLowerCase() : '';
-  if (email.length > 254 || !EMAIL.test(email)) throw new InvitationError('invalid_request', 'Enter an email address.');
+  if (email.length > 254 || !isEmailAddress(email)) throw new InvitationError('invalid_request', 'Enter an email address.');
   const role = (await invitationRoles())?.find(entry => entry.id === args.roleId);
   if (!role) throw new InvitationError('invalid_request', 'Choose a role.');
   const contentTypes = await chosenTypes(args, role);

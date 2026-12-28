@@ -3,6 +3,7 @@
 // fetch helper that keeps the server's error code and details, the redirect
 // sentence and the styles.
 import type { Block } from '@typeroll/shared';
+import { englishContent, type ContentT } from './content-i18n';
 
 export interface TaxonomyTermView {
   id: string; label: string; slug: string; heading?: string; intro?: string; seo_title?: string; seo_description?: string;
@@ -33,10 +34,10 @@ export class TaxonomyRequestError extends Error {
   constructor(message: string, public status: number, public code?: string, public details?: Record<string, unknown>) { super(message); }
 }
 
-export async function taxonomyRequest<T = any>(url: string, method: string, body?: unknown): Promise<T> {
+export async function taxonomyRequest<T = any>(url: string, method: string, body?: unknown, t: ContentT = englishContent): Promise<T> {
   const response = await fetch(url, { method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new TaxonomyRequestError(result.error ?? (method === 'GET' ? 'Could not load. Try again.' : 'Could not save. Try again.'), response.status, result.code, result.details);
+  if (!response.ok) throw new TaxonomyRequestError(result.error ?? t(method === 'GET' ? 'content.taxonomies.request.load_failed' : 'content.taxonomies.request.save_failed'), response.status, result.code, result.details);
   return result as T;
 }
 
@@ -58,11 +59,11 @@ export const linkName = (link: Pick<TaxonomyFieldLink, 'content_type' | 'field' 
   `${link.content_type_label || link.content_type} › ${link.field_label || link.field}`;
 
 /** "Redirected /topics/sport/ → /news/." and the addresses that got no redirect, with why. */
-export function redirectText(redirects: TaxonomyRedirectView[] | undefined): string {
+export function redirectText(redirects: TaxonomyRedirectView[] | undefined, t: ContentT = englishContent): string {
   const made = (redirects ?? []).filter(redirect => redirect.action === 'created' || redirect.action === 'updated');
   const kept = (redirects ?? []).filter(redirect => redirect.action === 'kept' || redirect.action === 'skipped');
-  return [made.length ? `Redirected ${made.filter(redirect => !redirect.from_path.endsWith('*')).map(redirect => `${redirect.from_path} → ${redirect.to_path}`).join(', ')}.` : '',
-    kept.length ? `No redirect from ${kept.map(redirect => `${redirect.from_path} (${redirect.reason ?? ''})`).join(', ')}.` : ''].filter(Boolean).join(' ');
+  return [made.length ? t('content.taxonomies.redirect.made', { list: made.filter(redirect => !redirect.from_path.endsWith('*')).map(redirect => `${redirect.from_path} → ${redirect.to_path}`).join(', ') }) : '',
+    kept.length ? t('content.taxonomies.redirect.kept', { list: kept.map(redirect => `${redirect.from_path} (${redirect.reason ?? ''})`).join(', ') }) : ''].filter(Boolean).join(' ');
 }
 
 /** Styles of the taxonomy editors, set as HTML (React escapes `>` in server-rendered style text). */

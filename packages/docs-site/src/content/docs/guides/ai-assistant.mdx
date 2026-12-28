@@ -109,6 +109,36 @@ the default.
 The choice applies to the assistant's conversations and their second check.
 AI workflows run on the family chosen for the assistant.
 
+## See what the keys cost
+
+**Usage and cost** on the AI assistant page (`/app/settings/ai-assistant/usage`)
+shows what the Organization's keys have been used for. Owners and admins see
+it, like the rest of the page.
+
+Choose a period: **Last 30 days** (today and the 29 days before it), or a
+calendar month that has usage. Days and months are counted in UTC. The page
+shows:
+
+- the total for the period, with requests and tokens;
+- a row per Site with its cost, and a column per key when more than one key
+  was used (a second provider, or a key replaced during the period). A key is
+  named by its provider and last four characters. A Site deleted since keeps
+  its row, marked **Deleted**;
+- the cost per use: the AI assistant, its second check, pictures, AI
+  workflows and site planning.
+
+Amounts are in US dollars and are an estimate: each request is counted when
+the provider answers it, at the list price the model catalog of the installed
+Core release gave that model then. Your invoice from the provider is what you
+pay; discounts, taxes and price changes at the provider are not in the
+estimate. The catalog has no list price for making pictures, so those requests
+are counted under **Requests without a list price** and add no cost.
+
+Counting starts with Core 0.3.182. **Recorded
+since** shows the first day there are figures for; earlier use is not
+included. Use through MCP or the API is never included: those agents run on
+their own model.
+
 ## What editors see
 
 On a Site with access, editors with write permission see **AI Chat** in the
@@ -361,6 +391,7 @@ key receives `403`.
 | Choose the models          | `set_organization_ai_models`          | `PUT /organization/ai/models`                      |
 | Add another provider's key | `set_organization_ai_provider_key`    | `PUT /organization/ai/providers/{provider}/key`    |
 | Remove it                  | `remove_organization_ai_provider_key` | `DELETE /organization/ai/providers/{provider}/key` |
+| Read usage and cost        | `read_organization_ai_usage`          | `GET /organization/ai/usage`                       |
 
 `GET /organization/ai` returns the provider (`anthropic`), whether a key is
 `configured`, the masked `key` (`last4`, `verified_at`, `set_at`, `set_by`,
@@ -404,6 +435,63 @@ catalog of the installed release.
 
 `PUT /organization/ai/providers/openai/key` takes `{ "api_key": "sk-..." }`
 and `DELETE` removes it.
+
+`GET /organization/ai/usage` takes `period`: `30d` (the default, the last 30
+days) or a calendar month as `YYYY-MM`, both in UTC; anything else returns
+`400` with code `invalid_period`. It returns the `period` (`id`, `kind`,
+`label`, `from` and `to`, both days included), `periods` (the last 30 days,
+then every month that has usage, newest first), `recorded_since` (the first
+day there are figures for, or `null`), `currency` (`USD`), `estimate` (`true`)
+and five breakdowns of the same amounts: `total`, `sites`, `keys`, `purposes`
+and `models`.
+
+```json
+{
+  "period": {
+    "id": "2026-12",
+    "kind": "month",
+    "label": "December 2026",
+    "from": "2026-12-01",
+    "to": "2026-12-31"
+  },
+  "recorded_since": "2026-12-03",
+  "total": {
+    "requests": 42,
+    "input_tokens": 180000,
+    "output_tokens": 21000,
+    "cache_read_tokens": 950000,
+    "cache_write_tokens": 60000,
+    "cost_usd": 1.364,
+    "unpriced_requests": 0
+  },
+  "sites": [
+    {
+      "site_id": "site-id-1",
+      "site_name": "Example",
+      "deleted": false,
+      "cost_usd": 1.364,
+      "keys": [
+        {
+          "provider": "anthropic",
+          "last4": "WXYZ",
+          "current": true,
+          "cost_usd": 1.364
+        }
+      ]
+    }
+  ]
+}
+```
+
+Every row carries the same amounts as `total`. A row of `sites` has
+`site_id`, `site_name` and `deleted` (the Site no longer exists; its name is
+the one it had when it was used), and its own `keys`; `site_id: null` is use
+that belongs to no Site. A row of `keys` has `provider`, `provider_label`,
+`last4` and `current` (`false` for a key replaced or removed since), never the
+key. `purposes` is `assistant`, `check`, `images`, `workflow` and
+`site_planning`; `models` has `provider` and `model`. `cost_usd` is the
+estimate described under [See what the keys cost](#see-what-the-keys-cost), and
+`unpriced_requests` counts requests to a model without a list price.
 
 <Aside type="caution">
   Prefer entering the key in the portal. A key sent through an agent passes

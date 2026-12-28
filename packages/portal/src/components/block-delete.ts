@@ -6,6 +6,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { isEditableTarget } from './block-clipboard';
+import { englishContent, type ContentT } from './content-i18n';
 
 /** Overlays that own the keyboard while open: Backspace in the media picker must not delete the block behind it. */
 const OVERLAY_SELECTOR = 'dialog,[role="dialog"],[aria-modal="true"],.pmenu__panel';
@@ -23,9 +24,9 @@ export function blockShortcutBlocked(target: EventTarget | null, doc: Pick<Docum
 }
 
 /** The notice after a deletion, with a long block label shortened. */
-export function deletedBlockLine(label: string): string {
+export function deletedBlockLine(label: string, t: ContentT = englishContent): string {
   const short = label.length > 60 ? `${label.slice(0, 59)}…` : label;
-  return `Deleted ${short}.`;
+  return t('content.editor.notice.deleted', { label: short });
 }
 
 export interface BlockKeyHandlers {

@@ -5,23 +5,25 @@ import AppLayout from '../../../../../layouts/AppLayout.astro';
 import TaxonomiesScreen from '../../../../../components/TaxonomiesScreen';
 import { loadSiteContext } from '../../../../../lib/access';
 import { listTaxonomies } from '../../../../../lib/taxonomy-service';
+import { contentPage } from '../../../../../lib/content-labels';
+import { blockLabelTableFor } from '../../../../../i18n/block-label-table';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
 const { site, versionId, owner_org_id: orgId } = ctx;
 const canEdit = ctx.permission !== 'read';
+const i18n = contentPage(Astro);
+const t = i18n.t;
 const taxonomies = await listTaxonomies({ orgId, siteId: site.id, versionId });
 const selected = Astro.url.searchParams.get('taxonomy');
 ---
-<AppLayout title={`Categories and tags — ${site.name}`} siteId={site.id}>
+<AppLayout title={`${t('content.taxonomies.title')} — ${site.name}`} siteId={site.id}>
   <div class="app-header">
     <div>
-      <h1>Categories and tags</h1>
-      <p class="muted" style="max-width: 760px;">
-        Sort pages into categories or tags that several content types can share. Each term gets an archive page with its own
-        address, heading and intro. Link a choice field to a taxonomy in its content type.
-      </p>
+      <h1>{t('content.taxonomies.title')}</h1>
+      <p class="muted" style="max-width: 760px;">{t('content.taxonomies.intro')}</p>
     </div>
   </div>
-  <TaxonomiesScreen client:load siteId={site.id} initialTaxonomies={taxonomies} initialSelected={selected} canEdit={canEdit} />
+  <TaxonomiesScreen client:load siteId={site.id} initialTaxonomies={taxonomies} initialSelected={selected} canEdit={canEdit} labels={i18n.labels('taxonomies', 'fields', 'editor', 'block_types', 'partials', 'publish', 'pages', 'collection')}
+    categorySetting={t('blocks.core/page_list.field.category_field.label')} blockLabels={blockLabelTableFor(i18n.language)} />
 </AppLayout>

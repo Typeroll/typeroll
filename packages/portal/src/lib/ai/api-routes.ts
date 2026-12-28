@@ -7,6 +7,7 @@
 //   PUT    /api/v1/organization/ai/models       { assistant?, review? }
 //   PUT    /api/v1/organization/ai/providers/{provider}/key  { api_key } another provider's key (openai)
 //   DELETE /api/v1/organization/ai/providers/{provider}/key
+//   GET    /api/v1/organization/ai/usage        ?period=30d|YYYY-MM  cost of the keys by Site
 //
 // Organization API key required, matching the organization owner/admin rule
 // of the portal page; a personal connection must select an Organization
@@ -15,7 +16,8 @@
 
 import type { APIRoute } from 'astro';
 import { apiError, apiResponse, requireAnyApiKey, withApiIdentity, type ApiContext } from '../api-auth';
-import { aiJsonBody, aiSettingsFailure } from './http';
+import { AI_USAGE_FAILURE, aiJsonBody, aiSettingsFailure } from './http';
+import { aiUsageReport } from './usage-ledger';
 import { aiSettingsSummary, removeAiKey, removeProviderKey, setAiKey, setAiModels, setAiReview, setAiSiteAccess, setProviderKey, type AiActor } from './organization-ai';
 
 async function organizationKey(request: Request) {
@@ -109,4 +111,11 @@ export const deleteAiProviderKey: APIRoute = async ({ request, params }) => {
   if (!guard.ok) return guard.response;
   try { return respond(guard.value, await removeProviderKey(guard.value.tokenOrgId, params.provider, actor(guard.value)), { action: 'remove_ai_provider_key', provider: params.provider }); }
   catch (error) { return withApiIdentity(guard.value, aiSettingsFailure(error)); }
+};
+
+export const getAiUsage: APIRoute = async ({ request }) => {
+  const guard = await organizationKey(request);
+  if (!guard.ok) return guard.response;
+  try { return respond(guard.value, await aiUsageReport(guard.value.tokenOrgId, new URL(request.url).searchParams.get('period'))); }
+  catch (error) { return withApiIdentity(guard.value, aiSettingsFailure(error, AI_USAGE_FAILURE)); }
 };

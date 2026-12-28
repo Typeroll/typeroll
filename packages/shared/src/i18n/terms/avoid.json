@@ -43,6 +43,20 @@
     ],
     "term.preview": [
       "förhandsgranskning"
+    ],
+    "term.snippet": [
+      "kodsnutt",
+      "kodsnuttar"
+    ],
+    "term.hosting_group": [
+      "Hosting Group",
+      "Hosting Groups"
+    ],
+    "term.site_transfer": [
+      "sajtöverföring"
+    ],
+    "term.build": [
+      "byggning"
     ]
   },
   "de": {
@@ -73,6 +87,21 @@
     "term.email": [
       "Email",
       "eMail"
+    ],
+    "term.hosting_group": [
+      "Hosting Group",
+      "Hosting Groups"
+    ],
+    "term.snippet": [
+      "Code-Snippet"
+    ],
+    "term.redirect": [
+      "Umleitung",
+      "Umleitungen"
+    ],
+    "term.font": [
+      "Schriftart",
+      "Schriftarten"
     ]
   },
   "fr": {
@@ -93,6 +122,14 @@
     "term.template": [
       "template",
       "gabarit"
+    ],
+    "term.hosting_group": [
+      "Hosting Group",
+      "Hosting Groups"
+    ],
+    "term.api_key": [
+      "clé API",
+      "clés API"
     ]
   },
   "es": {
@@ -118,6 +155,13 @@
     ],
     "term.file": [
       "fichero"
+    ],
+    "term.hosting_group": [
+      "Hosting Group",
+      "Hosting Groups"
+    ],
+    "term.dns_record": [
+      "entrada DNS"
     ]
   },
   "nl": {
@@ -146,6 +190,17 @@
     ],
     "term.record": [
       "record"
+    ],
+    "term.hosting_group": [
+      "Hosting Group",
+      "Hosting Groups"
+    ],
+    "term.snippet": [
+      "codefragment",
+      "codefragmenten"
+    ],
+    "term.redirect": [
+      "doorverwijzing"
     ]
   }
 }

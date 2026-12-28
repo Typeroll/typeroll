@@ -13,8 +13,9 @@
 // meaning.
 
 import { looksLikeBlockClipboard, type Block } from '@typeroll/shared';
-import { postWithScriptConsent } from './package-import-model';
+import { postWithScriptConsent, type PackagesT } from './package-import-model';
 import { type ConfirmationText } from '../lib/confirm-dialog';
+import { englishContent, type ContentT } from './content-i18n';
 
 export interface CopyResponse {
   clipboard_text: string;
@@ -35,18 +36,11 @@ type ClipboardLike = Pick<Clipboard, 'writeText'> & Partial<Pick<Clipboard, 'wri
 
 export const clipboardApi = (siteId: string) => `/api/sites/${encodeURIComponent(siteId)}/clipboard`;
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
-async function failure(response: Response, action: string): Promise<Error> {
-  const body = await response.json().catch(() => ({})) as { error?: string };
-  return new Error(body.error || `${action} failed (${response.status})`);
-}
-
-async function requestCopy(siteId: string, pageId: string, blockIds: string[]): Promise<CopyResponse> {
+async function requestCopy(siteId: string, pageId: string, blockIds: string[], t: ContentT): Promise<CopyResponse> {
   const response = await fetch(`${clipboardApi(siteId)}/copy`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ page_id: pageId, block_ids: blockIds }),
   });
-  if (!response.ok) throw await failure(response, 'Copying');
+  if (!response.ok) throw new Error((await response.json().catch(() => ({})) as { error?: string }).error || t('content.editor.error.clipboard_copy', { status: response.status }));
   return await response.json() as CopyResponse;
 }
 
@@ -55,9 +49,9 @@ async function requestCopy(siteId: string, pageId: string, blockIds: string[]): 
  * built from a promise keeps the key press's permission while the server
  * answers; browsers without it get the JSON through writeText.
  */
-export async function copyBlocksToClipboard(siteId: string, pageId: string, blockIds: string[], clipboard: ClipboardLike | undefined = globalThis.navigator?.clipboard): Promise<CopyResponse> {
-  if (!clipboard) throw new Error('This browser does not allow writing to the clipboard here.');
-  const pending = requestCopy(siteId, pageId, blockIds);
+export async function copyBlocksToClipboard(siteId: string, pageId: string, blockIds: string[], clipboard: ClipboardLike | undefined = globalThis.navigator?.clipboard, t: ContentT = englishContent): Promise<CopyResponse> {
+  if (!clipboard) throw new Error(t('content.editor.error.clipboard_write'));
+  const pending = requestCopy(siteId, pageId, blockIds, t);
   const Item = (globalThis as { ClipboardItem?: typeof ClipboardItem }).ClipboardItem;
   if (Item && clipboard.write) {
     try {
@@ -79,23 +73,23 @@ export async function copyBlocksToClipboard(siteId: string, pageId: string, bloc
 
 /** Paste copied blocks after a block (or at the end of the page). */
 export async function pasteClipboardText(siteId: string, pageId: string, text: string, afterBlockId?: string | null,
-  options: { fetchImpl?: typeof fetch; confirm?: (question: ConfirmationText) => boolean | Promise<boolean> } = {}): Promise<PasteResponse> {
+  options: { fetchImpl?: typeof fetch; confirm?: (question: ConfirmationText) => boolean | Promise<boolean>; t?: ContentT; words?: PackagesT } = {}): Promise<PasteResponse> {
   // Blocks with JavaScript are pasted only once the person allows it (package_scripts_confirmation_required).
   const { response, body } = await postWithScriptConsent(`${clipboardApi(siteId)}/paste`,
     { clipboard: text, page_id: pageId, ...(afterBlockId ? { after_block_id: afterBlockId } : {}) }, options);
-  if (!response.ok) throw new Error((body as { error?: string } | null)?.error || `Pasting failed (${response.status})`);
+  if (!response.ok) throw new Error((body as { error?: string } | null)?.error || (options.t ?? englishContent)('content.editor.error.clipboard_paste', { status: response.status }));
   return body as PasteResponse;
 }
 
 /** "Copied 1 block", "Cut 2 blocks". */
-export function copiedLine(count: number, cut = false): string {
-  return `${cut ? 'Cut' : 'Copied'} ${plural(count, 'block')}`;
+export function copiedLine(count: number, cut = false, t: ContentT = englishContent): string {
+  return t(cut ? 'content.editor.notice.cut' : 'content.editor.notice.copied', { count });
 }
 
 /** The server's line ("Pasted 2 blocks; created the style Hero (imported)"), with the first warning. */
-export function pastedLine(result: Pick<PasteResponse, 'message' | 'report'>): string {
+export function pastedLine(result: Pick<PasteResponse, 'message' | 'report'>, t: ContentT = englishContent): string {
   const warnings = result.report?.warnings ?? [];
-  return warnings.length ? `${result.message}. ${warnings[0]}${warnings.length > 1 ? ` (+${warnings.length - 1} more)` : ''}` : result.message;
+  return warnings.length ? `${result.message}. ${warnings[0]}${warnings.length > 1 ? ` ${t('content.editor.notice.more_warnings', { count: warnings.length - 1 })}` : ''}` : result.message;
 }
 
 /** Text fields and contenteditable keep their own copy, cut and paste. */
@@ -154,8 +148,8 @@ export function installClipboardShortcuts(win: Window, handlers: ClipboardShortc
 }
 
 /** Read the clipboard for a Paste button, and keep only copied blocks. */
-export async function readBlockClipboard(clipboard: Partial<Pick<Clipboard, 'readText'>> | undefined = globalThis.navigator?.clipboard): Promise<string | null> {
-  if (!clipboard?.readText) throw new Error('This browser does not allow reading the clipboard here; press ⌘V / Ctrl+V instead.');
+export async function readBlockClipboard(clipboard: Partial<Pick<Clipboard, 'readText'>> | undefined = globalThis.navigator?.clipboard, t: ContentT = englishContent): Promise<string | null> {
+  if (!clipboard?.readText) throw new Error(t('content.editor.error.clipboard_read'));
   const text = await clipboard.readText();
   return looksLikeBlockClipboard(text) ? text : null;
 }

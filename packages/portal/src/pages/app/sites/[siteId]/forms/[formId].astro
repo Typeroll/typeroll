@@ -6,15 +6,19 @@ import { paths, collectStepFields, formStepWarnings } from '@typeroll/shared';
 import type { Form, FormField, SiteIntegrations } from '@typeroll/shared';
 import FormEditor from '../../../../../components/FormEditor.tsx';
 import { maskFormActionsForAdmin } from '../../../../../lib/forms-admin';
-import { formSiteLanguage } from '../../../../../lib/forms/default-texts';
+import { formSiteLanguage, newFormEditorDefaults } from '../../../../../lib/forms/default-texts';
 import FormDeliveryFailures from '../../../../../components/FormDeliveryFailures.astro';
 import { livePagesReportFailures, readFormDeliveryFailures } from '../../../../../lib/forms/delivery-failures';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../lib/interface-language';
+import { labelsFor, translator } from '../../../../../i18n';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
 const { site, owner_org_id: orgId, permission } = ctx;
 const siteId = site.id;
 const formId = Astro.params.formId!;
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
 
 const store = getStore();
 const form = await store.getDoc<Form>(`${paths.forms(orgId, siteId)}/${formId}`);
@@ -41,12 +45,12 @@ const siteLanguage = await formSiteLanguage(orgId, siteId);
 const deliveryFailures = form.target ? null : await readFormDeliveryFailures(orgId, siteId, formId);
 const reportedByLivePages = form.target ? null : await livePagesReportFailures(orgId, siteId);
 ---
-<AppLayout title={`${form.name} — Forms`} siteId={siteId}>
+<AppLayout title={t('forms.detail.page_title', { form: form.name })} siteId={siteId}>
   <div class="app-header">
     <div>
       <h1>{form.name}</h1>
       <p class="muted text-sm">
-        <a href={`/app/sites/${siteId}/forms`}>← Forms</a> · <code>{form.id}</code>
+        <a href={`/app/sites/${siteId}/forms`}>{t('forms.detail.back')}</a> · <code>{form.id}</code>
       </p>
     </div>
   </div>
@@ -92,8 +96,10 @@ const reportedByLivePages = form.target ? null : await livePagesReportFailures(o
       stepWarnings={formStepWarnings(form.steps)}
       hasConnector={hasConnector}
       siteLanguage={siteLanguage}
+      defaults={newFormEditorDefaults(siteLanguage, '{name}')}
       canWrite={permission !== 'read'}
       canManageActions={permission === 'admin'}
+      labels={labelsFor(language, 'forms.common.', 'forms.editor.', 'forms.action.', 'forms.field_type.', 'forms.submissions.')}
     />
   </div>
 </AppLayout>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import {
   Blocks,
   Check,
@@ -19,6 +19,8 @@ import type { ExtensionObjectSchema } from '@typeroll/shared';
 import AppConfigFields from './AppConfigFields';
 import { configFields, configPatch, configValues, type ConfigValues } from './app-config-model';
 import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
+import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
+import { clientTranslator, type ClientTranslator, type Labels } from '../i18n/client';
 
 interface Installation {
   id: string;
@@ -104,13 +106,22 @@ function extensionName(item: Installation): string {
   return item.manifest?.name ?? item.extension_id;
 }
 
-function formatPairedAt(value?: string): string {
+function formatPairedAt(value?: string, language?: string): string {
   if (!value) return '';
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { dateStyle: 'medium' });
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(language, { dateStyle: 'medium' });
 }
 
-export default function ExtensionSettings({ siteId }: { siteId: string }) {
+/** A text with parts of its own markup: each `{name}` of the message becomes the given node. */
+function withParts(message: string, parts: Record<string, React.ReactNode>): React.ReactNode[] {
+  return message.split(/(\{[a-z_]+\})/).map((piece, index) => {
+    const name = /^\{([a-z_]+)\}$/.exec(piece)?.[1];
+    return <Fragment key={index}>{name && name in parts ? parts[name] : piece}</Fragment>;
+  });
+}
+
+export default function ExtensionSettings({ siteId, labels }: { siteId: string; labels?: Labels }) {
+  const t = clientTranslator(english, labels);
   const [items, setItems] = useState<Installation[]>([]);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [credential, setCredential] = useState<string | null>(null);
@@ -128,7 +139,7 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
   async function load() {
     const response = await fetch(`/api/sites/${siteId}/extensions`);
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error ?? 'Failed to load extensions');
+    if (!response.ok) throw new Error(data.error ?? t('site.extensions.load_failed'));
     setItems(data.extensions ?? []);
     setIsOwner(data.is_owner !== false);
   }
@@ -177,7 +188,7 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
     setBusy(false);
     if (!response.ok) {
       if (data.code === 'extension_config_invalid' && data.config_schema) setAsked(data.config_schema);
-      setFeedback({ kind: 'error', message: data.error ?? 'Installation failed' });
+      setFeedback({ kind: 'error', message: data.error ?? t('site.extensions.install_failed') });
       return;
     }
     setAsked(null);
@@ -185,10 +196,10 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
     setSelectedCatalog(null);
     const provisioning = data.installation?.credential_provisioning as ProvisioningAnswer | undefined;
     const withheld = (data.warnings as Array<{ code: string; scopes?: string[] }> | undefined)?.find((warning) => warning.code === 'optional_scopes_not_granted')?.scopes ?? [];
-    const later = withheld.length ? ` Optional permissions (${withheld.join(', ')}) are not part of the installation; approve them below when you want them.` : '';
+    const later = withheld.length ? ` ${t('site.extensions.optional_later', { scopes: withheld.join(', ') })}` : '';
     setFeedback(provisioning?.status === 'failed'
-      ? { kind: 'error', message: `Extension installed, but connecting it to the provider failed: ${provisioningProblem(provisioning, 'unknown error')}. Use "Reconnect" once the cause is fixed.${later}`, retryConnect: data.installation?.id }
-      : { kind: 'success', message: `${provisioning?.status === 'connected' ? 'Extension installed and connected to its provider.' : 'Extension installed. You can now add its frontend blocks to your pages.'}${later}` });
+      ? { kind: 'error', message: `${t('site.extensions.installed_connect_failed', { problem: provisioningProblem(provisioning, t('site.extensions.unknown_error')) })}${later}`, retryConnect: data.installation?.id }
+      : { kind: 'success', message: `${provisioning?.status === 'connected' ? t('site.extensions.installed_connected') : t('site.extensions.installed')}${later}` });
     await load();
   }
 
@@ -201,8 +212,8 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
     });
     const data = await response.json();
     setBusy(false);
-    if (!response.ok) return setFeedback({ kind: 'error', message: data.error ?? 'Update failed' });
-    setFeedback({ kind: 'success', message: `${extensionName(item)} ${status === 'enabled' ? 'enabled' : 'disabled'}.` });
+    if (!response.ok) return setFeedback({ kind: 'error', message: data.error ?? t('site.extensions.update_failed') });
+    setFeedback({ kind: 'success', message: t(status === 'enabled' ? 'site.extensions.status_enabled' : 'site.extensions.status_disabled', { name: extensionName(item) }) });
     await load();
   }
 
@@ -215,16 +226,16 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
         body: JSON.stringify({ version: item.pending_activation_version, config, granted_scopes: values.getAll('scope') }),
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error ?? 'Activation failed');
+      if (!response.ok) throw new Error(data.error ?? t('site.extensions.activation_failed'));
       await load();
-      setFeedback({ kind: 'success', message: `${extensionName(item)} updated for this site. Check its connection and settings before publishing updated pages.` });
+      setFeedback({ kind: 'success', message: t('site.extensions.activated', { name: extensionName(item) }) });
     } catch (error) {
-      setFeedback({ kind: 'error', message: error instanceof Error ? error.message : 'Activation failed' });
+      setFeedback({ kind: 'error', message: error instanceof Error ? error.message : t('site.extensions.activation_failed') });
     } finally { setBusy(false); }
   }
 
   async function rotate(item: Installation) {
-    if (!await confirmInPage(dangerConfirmation('Rotate this installation credential?', 'The previous credential gets a five-minute grace period.', 'Rotate credential'))) return;
+    if (!await confirmInPage(dangerConfirmation(t('site.extensions.rotate_title'), t('site.extensions.rotate_body'), t('site.extensions.rotate_credential')))) return;
     beginAction();
     setCredential(null);
     const response = await fetch(`/api/sites/${siteId}/extensions/${item.id}/rotate-credential`, {
@@ -234,9 +245,9 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
     });
     const data = await response.json();
     setBusy(false);
-    if (!response.ok) return setFeedback({ kind: 'error', message: data.error ?? 'Rotation failed' });
+    if (!response.ok) return setFeedback({ kind: 'error', message: data.error ?? t('site.extensions.rotation_failed') });
     setCredential(data.credential);
-    setFeedback({ kind: 'success', message: `A new credential was created for ${extensionName(item)}.` });
+    setFeedback({ kind: 'success', message: t('site.extensions.rotated', { name: extensionName(item) }) });
   }
 
   async function connectProvider(item: Installation) {
@@ -247,10 +258,10 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
       // A refused delivery is recorded on the installation, so the card is read again either way.
       await load().catch(() => undefined);
       announce(response.ok
-        ? { kind: 'success', message: `${extensionName(item)} is connected. Typeroll delivered a new credential to the provider; the previous one stops working in five minutes.` }
-        : { kind: 'error', message: `Connecting ${extensionName(item)} to its provider failed: ${provisioningProblem(data.provisioning, data.error ?? 'unknown error')}.`, ...(data.provisioning ? { retryConnect: item.id } : {}) });
+        ? { kind: 'success', message: t('site.extensions.connected', { name: extensionName(item) }) }
+        : { kind: 'error', message: t('site.extensions.connect_failed', { name: extensionName(item), problem: provisioningProblem(data.provisioning, data.error ?? t('site.extensions.unknown_error')) }), ...(data.provisioning ? { retryConnect: item.id } : {}) });
     } catch {
-      announce({ kind: 'error', message: `Connecting ${extensionName(item)} to its provider failed: Typeroll could not be reached.`, retryConnect: item.id });
+      announce({ kind: 'error', message: t('site.extensions.connect_unreachable', { name: extensionName(item) }), retryConnect: item.id });
     } finally { setBusy(false); }
   }
 
@@ -263,23 +274,23 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
         body: JSON.stringify({ granted_scopes: [...new Set([...item.granted_scopes, permission.scope])], reconnect: true }),
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) return announce({ kind: 'error', message: data.error ?? `Approving ${permission.scope} failed. Nothing was changed.` });
+      if (!response.ok) return announce({ kind: 'error', message: data.error ?? t('site.extensions.approve_failed', { scope: permission.scope }) });
       const provisioning = data.credential_provisioning as ProvisioningAnswer | undefined;
       await load().catch(() => undefined);
       const name = extensionName(item);
       announce(provisioning?.status === 'failed'
-        ? { kind: 'error', message: `${permission.scope} is approved for ${name}, but reconnecting the app failed: ${provisioningProblem(provisioning, 'unknown error')}. The app cannot use the permission until it is reconnected.`, retryConnect: item.id }
+        ? { kind: 'error', message: t('site.extensions.approved_reconnect_failed', { scope: permission.scope, name, problem: provisioningProblem(provisioning, t('site.extensions.unknown_error')) }), retryConnect: item.id }
         : provisioning?.status === 'not_required'
-          ? { kind: 'success', message: `${permission.scope} is approved for ${name}. This app is not connected automatically: rotate its credential and give the new one to the provider before the app can use the permission.` }
-          : { kind: 'success', message: `${permission.scope} is approved for ${name}, and the app is reconnected with it.` });
+          ? { kind: 'success', message: t('site.extensions.approved_manual', { scope: permission.scope, name }) }
+          : { kind: 'success', message: t('site.extensions.approved', { scope: permission.scope, name }) });
     } catch {
-      announce({ kind: 'error', message: `Approving ${permission.scope} failed: Typeroll could not be reached.` });
+      announce({ kind: 'error', message: t('site.extensions.approve_unreachable', { scope: permission.scope }) });
     } finally { setBusy(false); }
   }
 
   async function revokePermission(item: Installation, permission: ReviewedPermission) {
     const name = extensionName(item);
-    if (!await confirmInPage(dangerConfirmation(`Revoke ${permission.scope} from ${name}?`, 'The app loses this permission at once. What it does with it stops working until the permission is approved again.', 'Revoke permission'))) return;
+    if (!await confirmInPage(dangerConfirmation(t('site.extensions.revoke_title', { scope: permission.scope, name }), t('site.extensions.revoke_body'), t('site.extensions.revoke_confirm')))) return;
     beginAction();
     try {
       const response = await fetch(`/api/sites/${siteId}/extensions/${item.id}`, {
@@ -287,11 +298,11 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
         body: JSON.stringify({ granted_scopes: item.granted_scopes.filter((scope) => scope !== permission.scope) }),
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) return announce({ kind: 'error', message: data.error ?? `Revoking ${permission.scope} failed. Nothing was changed.` });
+      if (!response.ok) return announce({ kind: 'error', message: data.error ?? t('site.extensions.revoke_failed', { scope: permission.scope }) });
       await load().catch(() => undefined);
-      announce({ kind: 'success', message: `${permission.scope} is revoked from ${name}.` });
+      announce({ kind: 'success', message: t('site.extensions.revoked', { scope: permission.scope, name }) });
     } catch {
-      announce({ kind: 'error', message: `Revoking ${permission.scope} failed: Typeroll could not be reached.` });
+      announce({ kind: 'error', message: t('site.extensions.revoke_unreachable', { scope: permission.scope }) });
     } finally { setBusy(false); }
   }
 
@@ -300,19 +311,19 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
     const response = await fetch(`/api/sites/${siteId}/extensions/${item.id}/pair`, { method: 'POST' });
     const data = await response.json();
     setBusy(false);
-    if (!response.ok) return setFeedback({ kind: 'error', message: data.error ?? 'Secure connection failed' });
-    setFeedback({ kind: 'success', message: `${extensionName(item)} now trusts this Typeroll instance.` });
+    if (!response.ok) return setFeedback({ kind: 'error', message: data.error ?? t('site.extensions.pair_failed') });
+    setFeedback({ kind: 'success', message: t('site.extensions.paired', { name: extensionName(item) }) });
     await load();
   }
 
   async function uninstall(item: Installation) {
-    if (!await confirmInPage(dangerConfirmation(`Uninstall ${extensionName(item)}?`, 'Existing page blocks will remain as unavailable placeholders.', 'Uninstall'))) return;
+    if (!await confirmInPage(dangerConfirmation(t('site.extensions.uninstall_title', { name: extensionName(item) }), t('site.extensions.uninstall_body'), t('site.extensions.uninstall')))) return;
     beginAction();
     const response = await fetch(`/api/sites/${siteId}/extensions/${item.id}`, { method: 'DELETE' });
     const data = await response.json();
     setBusy(false);
-    if (!response.ok) return setFeedback({ kind: 'error', message: data.error ?? 'Uninstall failed' });
-    setFeedback({ kind: 'success', message: `${extensionName(item)} uninstalled.` });
+    if (!response.ok) return setFeedback({ kind: 'error', message: data.error ?? t('site.extensions.uninstall_failed') });
+    setFeedback({ kind: 'success', message: t('site.extensions.uninstalled', { name: extensionName(item) }) });
     await load();
   }
 
@@ -322,7 +333,7 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
       setCopied(key);
       window.setTimeout(() => setCopied((current) => current === key ? '' : current), 1800);
     } catch {
-      setFeedback({ kind: 'error', message: 'Could not copy automatically. Select and copy the value manually.' });
+      setFeedback({ kind: 'error', message: t('site.extensions.copy_failed') });
     }
   }
 
@@ -330,8 +341,8 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
     <div className="extensions__intro">
       <div className="extensions__intro-icon"><Blocks size={24} aria-hidden="true" /></div>
       <div>
-        <h2>Connect services and custom applications</h2>
-        <p>Extensions can add interactive blocks to your public site and secure tools to Typeroll admin. The application backend remains hosted and operated by its developer; premium Typeroll Apps are operated only by Typeroll.</p>
+        <h2>{t('site.extensions.intro_title')}</h2>
+        <p>{t('site.extensions.intro_body')}</p>
       </div>
     </div>
 
@@ -340,21 +351,21 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
         {feedback.kind === 'success' ? <CheckCircle2 size={19} aria-hidden="true" /> : <TriangleAlert size={19} aria-hidden="true" />}
         <span>{feedback.message}</span>
         {feedback.retryConnect && items.some((item) => item.id === feedback.retryConnect) && <button type="button" className="btn btn--secondary btn--sm" disabled={busy || !isOwner}
-          onClick={() => { const item = items.find((candidate) => candidate.id === feedback.retryConnect); if (item) void connectProvider(item); }}>Retry</button>}
-        <button type="button" className="extensions__notice-dismiss" aria-label="Dismiss message" onClick={() => setFeedback(null)}>×</button>
+          onClick={() => { const item = items.find((candidate) => candidate.id === feedback.retryConnect); if (item) void connectProvider(item); }}>{t('site.extensions.retry')}</button>}
+        <button type="button" className="extensions__notice-dismiss" aria-label={t('site.extensions.dismiss')} onClick={() => setFeedback(null)}>×</button>
       </div>}
     </div>
 
     {credential && <div className="extensions__credential">
       <KeyRound size={21} aria-hidden="true" />
       <div>
-        <strong>Copy the new credential now</strong>
-        <p>It is shown only once. Store it in the extension provider's secret manager.</p>
+        <strong>{t('site.extensions.credential_title')}</strong>
+        <p>{t('site.extensions.credential_body')}</p>
         <div className="extensions__code-row">
           <code>{credential}</code>
           <button type="button" className="btn btn--secondary btn--sm" onClick={() => copy(credential, 'credential')}>
             {copied === 'credential' ? <Check size={15} /> : <Copy size={15} />}
-            {copied === 'credential' ? 'Copied' : 'Copy'}
+            {copied === 'credential' ? t('site.common.copied') : t('site.common.copy')}
           </button>
         </div>
       </div>
@@ -362,17 +373,17 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
 
     {catalog.length > 0 && <section className="extensions__section">
       <div className="extensions__section-heading">
-        <div><span className="extensions__eyebrow">Reviewed for this Typeroll instance</span><h2>Extension catalog</h2></div>
+        <div><span className="extensions__eyebrow">{t('site.extensions.catalog_eyebrow')}</span><h2>{t('site.extensions.catalog_title')}</h2></div>
       </div>
       <div className="extensions__catalog">
         {catalog.map((entry) => <article className="extensions__catalog-card" key={`${entry.developer_org_id}:${entry.extension_id}`}>
           <div className="extensions__app-icon">{entry.name.slice(0, 1).toUpperCase()}</div>
           <div className="extensions__catalog-copy">
             <h3>{entry.name}</h3>
-            <p className="extensions__meta">By {entry.developer_name} · Version {entry.version}</p>
+            <p className="extensions__meta">{t('site.extensions.catalog_meta', { developer: entry.developer_name, version: entry.version })}</p>
             {entry.description && <p>{entry.description}</p>}
           </div>
-          <button type="button" className="btn btn--secondary" onClick={() => setSelectedCatalog(entry)}>Review and install</button>
+          <button type="button" className="btn btn--secondary" onClick={() => setSelectedCatalog(entry)}>{t('site.extensions.review_install')}</button>
         </article>)}
       </div>
     </section>}
@@ -380,34 +391,35 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
     {selectedCatalog && <section className="extensions__install-card">
       <div className="extensions__install-heading">
         <div className="extensions__app-icon extensions__app-icon--large">{selectedCatalog.name.slice(0, 1).toUpperCase()}</div>
-        <div><span className="extensions__eyebrow">Review installation</span><h2>Install {selectedCatalog.name}</h2><p>Check what the extension can access before adding it to this site.</p></div>
+        <div><span className="extensions__eyebrow">{t('site.extensions.review_eyebrow')}</span><h2>{t('site.extensions.install_named', { name: selectedCatalog.name })}</h2><p>{t('site.extensions.review_body')}</p></div>
       </div>
-      <InstallForm entry={selectedCatalog} asked={asked} busy={busy} onSubmit={install} onCancel={() => setSelectedCatalog(null)} />
+      <InstallForm t={t} labels={labels} entry={selectedCatalog} asked={asked} busy={busy} onSubmit={install} onCancel={() => setSelectedCatalog(null)} />
     </section>}
 
     {!selectedCatalog && <details className="extensions__manual" open={catalog.length === 0 && items.length === 0}>
       <summary>
         <span className="extensions__summary-icon"><PackagePlus size={20} aria-hidden="true" /></span>
-        <span><strong>Install a private or unlisted extension</strong><small>Use identifiers supplied by the extension developer.</small></span>
+        <span><strong>{t('site.extensions.manual_title')}</strong><small>{t('site.extensions.manual_hint')}</small></span>
         <ChevronDown className="extensions__chevron" size={19} aria-hidden="true" />
       </summary>
       <div className="extensions__manual-body">
         <div className="extensions__manual-intro">
           <ShieldCheck size={20} aria-hidden="true" />
-          <p>Private extensions must already be registered on this Typeroll instance or explicitly allowlisted for this site. Ask the developer for the three identifiers and the exact permissions below.</p>
+          <p>{t('site.extensions.manual_intro')}</p>
         </div>
-        <InstallForm asked={asked} busy={busy} onSubmit={install} />
+        <InstallForm t={t} labels={labels} asked={asked} busy={busy} onSubmit={install} />
       </div>
     </details>}
 
     <section className="extensions__section">
       <div className="extensions__section-heading">
-        <div><span className="extensions__eyebrow">This site</span><h2>Installed extensions</h2></div>
+        <div><span className="extensions__eyebrow">{t('site.extensions.installed_eyebrow')}</span><h2>{t('site.extensions.installed_title')}</h2></div>
         <span className="extensions__count">{items.length}</span>
       </div>
       <div className="extensions__installed">
         {items.map((item) => <InstalledExtension
           key={item.id}
+          t={t} labels={labels}
           item={item}
           siteId={siteId}
           busy={busy}
@@ -423,8 +435,9 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
         />)}
         {!items.length && <div className="extensions__empty">
           <Blocks size={28} aria-hidden="true" />
-          <h3>No extensions installed yet</h3>
-          <p>Choose one from the catalog or install a private extension above.</p>
+          <h3>{t('site.extensions.empty_title')}</h3>
+          {/* The catalog is named only when it lists something to choose. */}
+          <p>{catalog.length > 0 ? t('site.extensions.empty_catalog') : t('site.extensions.empty_private')}</p>
         </div>}
       </div>
     </section>
@@ -432,72 +445,74 @@ export default function ExtensionSettings({ siteId }: { siteId: string }) {
   </div>;
 }
 
-function InstallForm({ entry, asked, busy, onSubmit, onCancel }: {
+function InstallForm({ t, labels, entry, asked, busy, onSubmit, onCancel }: {
+  t: ClientTranslator;
+  labels?: Labels;
   entry?: CatalogEntry;
   asked: ExtensionObjectSchema | null;
   busy: boolean;
   onSubmit: (event: React.FormEvent<HTMLFormElement>, config: Record<string, unknown>) => void;
   onCancel?: () => void;
 }) {
-  const config = useConfig(asked ?? undefined);
+  const config = useConfig(t, asked ?? undefined);
   return <form key={entry?.extension_id ?? 'manual'} onSubmit={event => config.submit(event, onSubmit)} className="extensions__form">
     <div className="extensions__form-step">
       <span>1</span>
-      <div><strong>Identify the extension</strong><small>These values must match a registered, immutable version.</small></div>
+      <div><strong>{t('site.extensions.form.identify')}</strong><small>{t('site.extensions.form.identify_hint')}</small></div>
     </div>
     <div className="extensions__form-grid">
       <label className="field">
-        <span>Developer organization</span>
+        <span>{t('site.extensions.form.developer_org')}</span>
         <input name="developer_org_id" required defaultValue={entry?.developer_org_id} readOnly={Boolean(entry)} placeholder="vendor-organization" autoComplete="off" />
-        <small>The developer's Typeroll organization ID.</small>
+        <small>{t('site.extensions.form.developer_org_hint')}</small>
       </label>
       <label className="field">
-        <span>Extension ID</span>
+        <span>{t('site.extensions.form.extension_id')}</span>
         <input name="extension_id" required defaultValue={entry?.extension_id} readOnly={Boolean(entry)} placeholder="se.vendor.quote-generator" autoComplete="off" />
-        <small>A namespaced ID supplied by the developer.</small>
+        <small>{t('site.extensions.form.extension_id_hint')}</small>
       </label>
       <label className="field extensions__version-field">
-        <span>Version</span>
+        <span>{t('site.common.version')}</span>
         <input name="version" required defaultValue={entry?.version} readOnly={Boolean(entry)} placeholder="1.0.0" autoComplete="off" />
-        <small>The starting release. Compatible published releases are selected automatically after installation.</small>
+        <small>{t('site.extensions.form.version_hint')}</small>
       </label>
     </div>
 
     <div className="extensions__form-step">
       <span>2</span>
-      <div><strong>Approve permissions</strong><small>Only grant scopes the extension needs for this site.</small></div>
+      <div><strong>{t('site.extensions.form.approve')}</strong><small>{t('site.extensions.form.approve_hint')}</small></div>
     </div>
     {entry?.permissions.length ? <div className="extensions__permissions-review">
       {entry.permissions.map((permission) => <div key={permission.scope}>
         <ShieldCheck size={17} aria-hidden="true" />
-        <div><code>{permission.scope}</code>{permission.optional && <span className="extensions__tag">Optional</span>}<p>{permission.reason}</p>
-          {permission.optional && <p>Not part of the installation. You approve it afterwards, under the installed extension, when you want what it adds.</p>}</div>
+        <div><code>{permission.scope}</code>{permission.optional && <span className="extensions__tag">{t('site.common.optional')}</span>}<p>{permission.reason}</p>
+          {permission.optional && <p>{t('site.extensions.form.optional_note')}</p>}</div>
       </div>)}
       {entry.data_handling?.personal_data && <div className="extensions__data-note">
         <TriangleAlert size={17} aria-hidden="true" />
-        <p>This provider declares external personal-data processing{entry.data_handling.data_location ? ` in ${entry.data_handling.data_location}` : ''}.</p>
+        <p>{entry.data_handling.data_location ? t('site.extensions.form.personal_data_in', { location: entry.data_handling.data_location }) : t('site.extensions.form.personal_data')}</p>
       </div>}
     </div> : <label className="field">
-      <span>Granted scopes</span>
+      <span>{t('site.extensions.form.granted_scopes')}</span>
       <input name="scopes" placeholder="content:read forms:write" autoComplete="off" />
-      <small>Separate scopes with spaces or commas. Leave blank only when the extension requests none.</small>
+      <small>{t('site.extensions.form.granted_scopes_hint')}</small>
     </label>}
     {entry && <input type="hidden" name="scopes" value={entry.permissions.filter((permission) => !permission.optional).map((permission) => permission.scope).join(' ')} />}
 
     <div className="extensions__form-step">
       <span>3</span>
-      <div><strong>Settings</strong><small>{asked ? 'The app cannot start without these. Keys are encrypted and never shown again.' : 'If the app needs something to start, you are asked for it here. The rest is on its own page after the installation.'}</small></div>
+      <div><strong>{t('site.extensions.settings')}</strong><small>{asked ? t('site.extensions.form.settings_asked') : t('site.extensions.form.settings_hint')}</small></div>
     </div>
-    {asked && <ConfigSection config={config} />}
+    {asked && <ConfigSection config={config} labels={labels} />}
     <div className="extensions__form-actions">
-      <button className="btn" disabled={busy}>{busy ? 'Installing…' : 'Install extension'}</button>
-      {onCancel && <button type="button" className="btn btn--secondary" onClick={onCancel}>Cancel</button>}
+      <button className="btn" disabled={busy}>{busy ? t('site.extensions.form.installing') : t('site.extensions.form.install')}</button>
+      {onCancel && <button type="button" className="btn btn--secondary" onClick={onCancel}>{t('site.common.cancel')}</button>}
     </div>
   </form>;
 }
 
 /** The generated settings fields of one form, and what they send. */
-function useConfig(schema: ExtensionObjectSchema | undefined, stored: Record<string, unknown> = {}) {
+function useConfig(t: ClientTranslator, schema: ExtensionObjectSchema | undefined, stored: Record<string, unknown> = {}) {
   const fields = configFields(schema, stored), before = configValues(fields, stored);
   const [changed, setChanged] = useState<ConfigValues>({}), [errors, setErrors] = useState<Record<string, string>>({});
   return {
@@ -505,32 +520,34 @@ function useConfig(schema: ExtensionObjectSchema | undefined, stored: Record<str
     change: (name: string, value: string | boolean) => { setChanged(current => ({ ...current, [name]: value })); setErrors(({ [name]: _gone, ...rest }) => rest); },
     submit(event: React.FormEvent<HTMLFormElement>, send: (event: React.FormEvent<HTMLFormElement>, config: Record<string, unknown>) => void) {
       event.preventDefault();
-      const patch = configPatch(fields, { ...before, ...changed }, before);
+      const patch = configPatch(fields, { ...before, ...changed }, before, t);
       setErrors(patch.errors);
       if (!Object.keys(patch.errors).length) send(event, patch.config);
     },
   };
 }
-const ConfigSection = ({ config }: { config: ReturnType<typeof useConfig> }) => config.fields.length ? <div className="records-form"><AppConfigFields fields={config.fields} values={config.values} errors={config.errors} onChange={config.change} /></div> : null;
+const ConfigSection = ({ config, labels }: { config: ReturnType<typeof useConfig>; labels?: Labels }) => config.fields.length ? <div className="records-form"><AppConfigFields labels={labels} fields={config.fields} values={config.values} errors={config.errors} onChange={config.change} /></div> : null;
 
-function PermissionRow({ permission, children }: { permission: ReviewedPermission; children?: React.ReactNode }) {
+function PermissionRow({ t, permission, children }: { t: ClientTranslator; permission: ReviewedPermission; children?: React.ReactNode }) {
   return <li className="extensions__permission-row">
     <div className="extensions__permission-copy">
       <p className="extensions__permission-title">
         <code>{permission.scope}</code>
-        {permission.requested && <span className="extensions__tag">{permission.optional ? 'Optional' : 'Required'}</span>}
-        {permission.sensitive && <span className="extensions__tag extensions__tag--sensitive">Sensitive</span>}
+        {permission.requested && <span className="extensions__tag">{permission.optional ? t('site.common.optional') : t('site.common.required')}</span>}
+        {permission.sensitive && <span className="extensions__tag extensions__tag--sensitive">{t('site.extensions.perm.sensitive')}</span>}
       </p>
       {permission.description && <p>{permission.description}</p>}
       <p className="extensions__permission-reason">{permission.requested
-        ? <><strong>Why the app asks:</strong> {permission.reason || 'No reason supplied.'}</>
-        : 'The current release does not ask for this permission any more.'}</p>
+        ? <><strong>{t('site.extensions.perm.why')}</strong> {permission.reason || t('site.extensions.perm.no_reason')}</>
+        : t('site.extensions.perm.not_asked')}</p>
     </div>
     {children}
   </li>;
 }
 
-function InstalledExtension({ item, siteId, busy, isOwner, copied, onCopy, onApprove, onRevoke, onPair, onSetStatus, onActivate, onRotate, onConnect, onUninstall }: {
+function InstalledExtension({ t, labels, item, siteId, busy, isOwner, copied, onCopy, onApprove, onRevoke, onPair, onSetStatus, onActivate, onRotate, onConnect, onUninstall }: {
+  t: ClientTranslator;
+  labels?: Labels;
   item: Installation;
   siteId: string;
   busy: boolean;
@@ -547,11 +564,11 @@ function InstalledExtension({ item, siteId, busy, isOwner, copied, onCopy, onApp
   onUninstall: (item: Installation) => void;
 }) {
   const paired = item.issuer_trust?.status === 'trusted';
-  const pairedAt = formatPairedAt(item.issuer_trust?.paired_at);
+  const pairedAt = formatPairedAt(item.issuer_trust?.paired_at, labels?.language);
   const available = item.release_resolution !== 'no_compatible_release';
   const active = item.status === 'enabled' && available;
   const currentVersion = item.current_version ?? item.version;
-  const pending = useConfig(item.pending_activation_manifest?.config_schema, item.config);
+  const pending = useConfig(t, item.pending_activation_manifest?.config_schema, item.config);
   const name = extensionName(item);
   const permissions = reviewedPermissions(item);
   const waiting = permissions.filter((permission) => permission.requested && !permission.granted);
@@ -561,8 +578,8 @@ function InstalledExtension({ item, siteId, busy, isOwner, copied, onCopy, onApp
   const disconnected = active && (connection === 'failed' || connection === 'not_connected');
   const stale = active && connection === 'reconnect_needed';
   const missing = item.connection?.missing_scopes ?? [];
-  const status = !available ? { tone: 'danger', label: 'Unavailable' } : !active ? { tone: 'inactive', label: 'Disabled' }
-    : disconnected ? { tone: 'danger', label: 'Not connected' } : stale ? { tone: 'warning', label: 'Reconnect needed' } : { tone: 'active', label: 'Active' };
+  const status = !available ? { tone: 'danger', label: t('site.common.unavailable') } : !active ? { tone: 'inactive', label: t('site.common.disabled') }
+    : disconnected ? { tone: 'danger', label: t('site.extensions.status.not_connected') } : stale ? { tone: 'warning', label: t('site.extensions.status.reconnect_needed') } : { tone: 'active', label: t('site.extensions.status.active') };
 
   return <article className="extensions__installed-card">
     <header className="extensions__installed-header">
@@ -570,7 +587,7 @@ function InstalledExtension({ item, siteId, busy, isOwner, copied, onCopy, onApp
         <div className="extensions__app-icon extensions__app-icon--large">{extensionName(item).slice(0, 1).toUpperCase()}</div>
         <div>
           <h3>{extensionName(item)}</h3>
-          <p>{item.manifest?.developer.name || 'Unknown developer'} · Current release {currentVersion}</p>
+          <p>{t('site.extensions.card_meta', { developer: item.manifest?.developer.name || t('site.extensions.unknown_developer'), version: currentVersion })}</p>
         </div>
       </div>
       <span className={`extensions__status extensions__status--${status.tone}`}>
@@ -578,68 +595,68 @@ function InstalledExtension({ item, siteId, busy, isOwner, copied, onCopy, onApp
       </span>
     </header>
 
-    {(disconnected || stale) && <div className={`extensions__connection extensions__connection--${disconnected ? 'danger' : 'warning'}`} role="group" aria-label={`Connection of ${name}`}>
+    {(disconnected || stale) && <div className={`extensions__connection extensions__connection--${disconnected ? 'danger' : 'warning'}`} role="group" aria-label={t('site.extensions.connection_label', { name })}>
       <div><TriangleAlert size={21} aria-hidden="true" /><div>
-        <strong>{disconnected ? `${name} is not connected to its provider` : `${name} must be reconnected`}</strong>
+        <strong>{disconnected ? t('site.extensions.not_connected_title', { name }) : t('site.extensions.must_reconnect_title', { name })}</strong>
         <p>{disconnected
-          ? `${item.connection?.detail ?? 'The provider holds no working credential for this installation.'} The app cannot reach this site until it is connected.`
-          : `${missing.length ? `${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} approved, but the app was last connected without ${missing.length === 1 ? 'it' : 'them'} and cannot use ${missing.length === 1 ? 'it' : 'them'} yet.` : 'The app was last connected before its permissions changed.'}${item.connection?.detail ? ` The last attempt failed: ${item.connection.detail}` : ''}`}</p>
-        {!isOwner && <p>Only the organization that owns this site can reconnect it.</p>}
+          ? `${item.connection?.detail ?? t('site.extensions.no_credential')} ${t('site.extensions.cannot_reach')}`
+          : `${missing.length ? t('site.extensions.stale_missing', { count: missing.length, scopes: missing.join(', ') }) : t('site.extensions.stale_changed')}${item.connection?.detail ? ` ${t('site.extensions.last_attempt', { detail: item.connection.detail })}` : ''}`}</p>
+        {!isOwner && <p>{t('site.extensions.owner_only_reconnect')}</p>}
       </div></div>
-      {isOwner && <button type="button" className="btn" disabled={busy} onClick={() => onConnect(item)} aria-label={`Reconnect ${name}`}>Reconnect</button>}
+      {isOwner && <button type="button" className="btn" disabled={busy} onClick={() => onConnect(item)} aria-label={t('site.extensions.reconnect_named', { name })}>{t('site.extensions.reconnect')}</button>}
     </div>}
 
-    {item.version_status === 'deprecated' && <div className="extensions__inline-warning"><TriangleAlert size={18} />The current release is deprecated. Typeroll will select its compatible replacement automatically when one is published.</div>}
-    {!available && <div className="extensions__inline-error"><TriangleAlert size={18} />No compatible published release is currently available. This Extension is omitted, but it does not block the rest of the site from being built.</div>}
+    {item.version_status === 'deprecated' && <div className="extensions__inline-warning"><TriangleAlert size={18} />{t('site.extensions.deprecated')}</div>}
+    {!available && <div className="extensions__inline-error"><TriangleAlert size={18} />{t('site.extensions.no_compatible')}</div>}
 
     {item.pending_activation_version && <details className="extensions__details">
-      <summary><TriangleAlert size={17} /> Review update to {item.pending_activation_version} <ChevronDown size={17} /></summary>
+      <summary><TriangleAlert size={17} /> {t('site.extensions.review_update', { version: item.pending_activation_version })} <ChevronDown size={17} /></summary>
       <form className="extensions__details-body" onSubmit={(event) => pending.submit(event, (submitted, config) => { submitted.preventDefault(); onActivate(item, submitted.currentTarget, config); })}>
-        <p>This release requires activation for this site. Other sites keep their current release. Activation changes the app backend immediately; publish separately to update static pages.</p>
-        <p>Review the app's migration instructions and prepare its connection before activating.</p>
+        <p>{t('site.extensions.activation_note')}</p>
+        <p>{t('site.extensions.activation_prepare')}</p>
         {(item.pending_activation_manifest?.permissions ?? []).map(permission => <label className="extensions__permission" key={permission.scope}>
           <input type="checkbox" name="scope" value={permission.scope} defaultChecked={item.granted_scopes.includes(permission.scope)} />
           <span><strong>{permission.scope}</strong><small>{permission.reason}</small></span>
         </label>)}
-        <ConfigSection config={pending} />
-        <button className="btn" disabled={busy || item.status === 'revoked'}>Activate for this site</button>
+        <ConfigSection config={pending} labels={labels} />
+        <button className="btn" disabled={busy || item.status === 'revoked'}>{t('site.extensions.activate')}</button>
       </form>
     </details>}
 
     {waiting.length > 0 && item.status !== 'revoked' && <section className="extensions__requests" aria-labelledby={`extension-requests-${item.id}`}>
       <div className="extensions__subheading"><ShieldCheck size={18} aria-hidden="true" /><div>
-        <h4 id={`extension-requests-${item.id}`}>Permissions waiting for approval</h4>
-        <p>The current release of {name} asks for more than this site has approved. {waiting.some((permission) => !permission.optional)
-          ? 'A required permission is missing, so parts of the app may not work until it is approved.'
-          : 'The app works without an optional permission; approving it turns on what the app describes below.'}</p>
+        <h4 id={`extension-requests-${item.id}`}>{t('site.extensions.waiting_title')}</h4>
+        <p>{t('site.extensions.waiting_intro', { name })} {waiting.some((permission) => !permission.optional)
+          ? t('site.extensions.waiting_required')
+          : t('site.extensions.waiting_optional')}</p>
       </div></div>
       <ul className="extensions__permission-list">
-        {waiting.map((permission) => <PermissionRow key={permission.scope} permission={permission}>
-          {isOwner && <button type="button" className="btn" disabled={busy} aria-label={`Approve ${permission.scope} for ${name}`} onClick={() => onApprove(item, permission)}>Approve</button>}
+        {waiting.map((permission) => <PermissionRow t={t} key={permission.scope} permission={permission}>
+          {isOwner && <button type="button" className="btn" disabled={busy} aria-label={t('site.extensions.approve_named', { scope: permission.scope, name })} onClick={() => onApprove(item, permission)}>{t('site.extensions.approve')}</button>}
         </PermissionRow>)}
       </ul>
       <p className="extensions__muted">{isOwner
-        ? `Approving saves the permission and reconnects ${name} so it can use it.${waiting.some((permission) => permission.sensitive) ? ' A sensitive permission can change the site or reach private data: approve it only for an app you trust.' : ''}`
-        : 'Only the organization that owns this site can approve permissions.'}</p>
+        ? `${t('site.extensions.approving_note', { name })}${waiting.some((permission) => permission.sensitive) ? ` ${t('site.extensions.sensitive_note')}` : ''}`
+        : t('site.extensions.owner_only_approve')}</p>
     </section>}
 
-    {item.status !== 'revoked' && <p className="extensions__open"><a className={disconnected ? 'btn btn--secondary' : 'btn'} href={`/app/sites/${siteId}/settings/extensions/${encodeURIComponent(item.id)}`}>Open {name}{disconnected ? ' settings' : ''}</a></p>}
+    {item.status !== 'revoked' && <p className="extensions__open"><a className={disconnected ? 'btn btn--secondary' : 'btn'} href={`/app/sites/${siteId}/settings/extensions/${encodeURIComponent(item.id)}`}>{t(disconnected ? 'site.extensions.open_app_settings' : 'site.extensions.open_app', { name })}</a></p>}
 
     <div className="extensions__setup">
       <div className="extensions__setup-card">
         <span className="extensions__setup-number">1</span>
         <div className="extensions__setup-icon"><Blocks size={20} /></div>
-        <div><strong>Add it to a page</strong><p>Use the visual editor, or paste the component tag in HTML mode.</p></div>
+        <div><strong>{t('site.extensions.setup.add_title')}</strong><p>{t('site.extensions.setup.add_body')}</p></div>
       </div>
       <div className={`extensions__setup-card ${paired || !item.manifest?.auth?.pairing_url ? 'extensions__setup-card--done' : ''}`}>
         <span className="extensions__setup-number">2</span>
         <div className="extensions__setup-icon"><Link2 size={20} /></div>
-        <div><strong>{paired ? 'Secure connection ready' : item.manifest?.auth?.pairing_url ? 'Connect the provider' : 'No pairing required'}</strong><p>{paired ? `This Typeroll instance is trusted${pairedAt ? ` since ${pairedAt}` : ''}.` : item.manifest?.auth?.pairing_url ? 'Allow the provider to verify signed requests from this Typeroll instance.' : 'This extension does not require issuer pairing.'}</p></div>
+        <div><strong>{paired ? t('site.extensions.setup.secure_ready') : item.manifest?.auth?.pairing_url ? t('site.extensions.setup.connect_provider') : t('site.extensions.setup.no_pairing')}</strong><p>{paired ? pairedAt ? t('site.extensions.setup.trusted_since', { date: pairedAt }) : t('site.extensions.setup.trusted') : item.manifest?.auth?.pairing_url ? t('site.extensions.setup.allow_verify') : t('site.extensions.setup.no_issuer')}</p></div>
       </div>
     </div>
 
     {item.components?.length ? <section className="extensions__components">
-      <div className="extensions__subheading"><Code2 size={18} /><div><h4>Use on your site</h4><p>Each component is available in both editing modes.</p></div></div>
+      <div className="extensions__subheading"><Code2 size={18} /><div><h4>{t('site.extensions.use.title')}</h4><p>{t('site.extensions.use.body')}</p></div></div>
       <div className="extensions__component-list">
         {item.components.map((component) => {
           const snippet = `<x-extension block="${component.block_type_id}" />`;
@@ -647,50 +664,50 @@ function InstalledExtension({ item, siteId, busy, isOwner, copied, onCopy, onApp
           return <div className="extensions__component" key={component.id}>
             <div className="extensions__component-name"><strong>{component.label}</strong><code>{component.block_type_id}</code></div>
             <div className="extensions__use-options">
-              <div><span className="extensions__option-label"><Blocks size={15} /> Visual editor</span><p>Open a page, choose <strong>Add block</strong>, then select <strong>{component.label}</strong>.</p><a href={`/app/sites/${siteId}`}>Open pages <ExternalLink size={13} /></a></div>
-              <div><span className="extensions__option-label"><Code2 size={15} /> HTML mode</span><p>Paste this component tag where the application should appear.</p><div className="extensions__code-row"><code>{snippet}</code><button type="button" className="btn btn--secondary btn--sm" onClick={() => onCopy(snippet, copyKey)}>{copied === copyKey ? <Check size={14} /> : <Copy size={14} />}{copied === copyKey ? 'Copied' : 'Copy'}</button></div></div>
+              <div><span className="extensions__option-label"><Blocks size={15} /> {t('site.extensions.use.visual')}</span><p>{withParts(t('site.extensions.use.visual_body'), { add_block: <strong>{t('site.extensions.use.add_block')}</strong>, block: <strong>{component.label}</strong> })}</p><a href={`/app/sites/${siteId}`}>{t('site.extensions.use.open_pages')} <ExternalLink size={13} /></a></div>
+              <div><span className="extensions__option-label"><Code2 size={15} /> {t('site.extensions.use.html')}</span><p>{t('site.extensions.use.html_body')}</p><div className="extensions__code-row"><code>{snippet}</code><button type="button" className="btn btn--secondary btn--sm" onClick={() => onCopy(snippet, copyKey)}>{copied === copyKey ? <Check size={14} /> : <Copy size={14} />}{copied === copyKey ? t('site.common.copied') : t('site.common.copy')}</button></div></div>
             </div>
           </div>;
         })}
       </div>
-    </section> : <div className="extensions__no-components"><Settings2 size={18} /><p>This extension adds admin functionality but no frontend blocks.</p></div>}
+    </section> : <div className="extensions__no-components"><Settings2 size={18} /><p>{t('site.extensions.no_components')}</p></div>}
 
     {item.manifest?.auth?.pairing_url && !paired && <div className="extensions__pairing">
-      <div><ShieldCheck size={21} /><div><strong>Complete the secure connection</strong><p>This one-time handshake sends this Typeroll instance's public signing identity to the extension provider. No customer data or private keys are shared.</p></div></div>
-      <button type="button" className="btn" disabled={busy || item.status === 'revoked'} onClick={() => onPair(item)}>Trust this Typeroll instance</button>
+      <div><ShieldCheck size={21} /><div><strong>{t('site.extensions.pairing_title')}</strong><p>{t('site.extensions.pairing_body')}</p></div></div>
+      <button type="button" className="btn" disabled={busy || item.status === 'revoked'} onClick={() => onPair(item)}>{t('site.extensions.pairing_button')}</button>
     </div>}
 
     <details className="extensions__details">
-      <summary><Wrench size={17} /> Permissions and management <ChevronDown size={17} /></summary>
+      <summary><Wrench size={17} /> {t('site.extensions.manage')} <ChevronDown size={17} /></summary>
       <div className="extensions__details-body">
         <section>
-          <h4>Permissions</h4>
-          {granted.length ? <ul className="extensions__permission-list">{granted.map((permission) => <PermissionRow key={permission.scope} permission={permission}>
-            {(permission.optional || !permission.requested) && <button type="button" className="btn btn--secondary" disabled={busy || item.status === 'revoked'} aria-label={`Revoke ${permission.scope} from ${name}`} onClick={() => onRevoke(item, permission)}>Revoke</button>}
-          </PermissionRow>)}</ul> : <p className="extensions__muted">No Typeroll permissions granted.</p>}
+          <h4>{t('site.extensions.permissions')}</h4>
+          {granted.length ? <ul className="extensions__permission-list">{granted.map((permission) => <PermissionRow t={t} key={permission.scope} permission={permission}>
+            {(permission.optional || !permission.requested) && <button type="button" className="btn btn--secondary" disabled={busy || item.status === 'revoked'} aria-label={t('site.extensions.revoke_named', { scope: permission.scope, name })} onClick={() => onRevoke(item, permission)}>{t('site.extensions.revoke')}</button>}
+          </PermissionRow>)}</ul> : <p className="extensions__muted">{t('site.extensions.none_granted')}</p>}
         </section>
-        {item.manifest?.data_handling?.personal_data && <div className="extensions__data-warning"><TriangleAlert size={18} /><p><strong>External personal-data processing</strong><br />The provider declares that personal data is processed outside Typeroll{item.manifest.data_handling.data_location ? ` in ${item.manifest.data_handling.data_location}` : ''}.</p></div>}
+        {item.manifest?.data_handling?.personal_data && <div className="extensions__data-warning"><TriangleAlert size={18} /><p><strong>{t('site.extensions.personal_title')}</strong><br />{item.manifest.data_handling.data_location ? t('site.extensions.personal_body_in', { location: item.manifest.data_handling.data_location }) : t('site.extensions.personal_body')}</p></div>}
         <section>
-          <h4>Technical details</h4>
+          <h4>{t('site.extensions.technical')}</h4>
           <dl className="extensions__technical">
-            <div><dt>Installation ID</dt><dd><code>{item.id}</code></dd></div>
-            <div><dt>Extension ID</dt><dd><code>{item.extension_id}</code></dd></div>
-            <div><dt>Developer organization</dt><dd><code>{item.developer_org_id}</code></dd></div>
-            <div><dt>Initial release</dt><dd><code>{item.initial_version ?? item.version}</code></dd></div>
-            <div><dt>Current release</dt><dd><code>{item.current_version ?? 'Unavailable'}</code></dd></div>
-            <div><dt>Release policy</dt><dd>Automatic within approved permissions</dd></div>
+            <div><dt>{t('site.extensions.installation_id')}</dt><dd><code>{item.id}</code></dd></div>
+            <div><dt>{t('site.extensions.form.extension_id')}</dt><dd><code>{item.extension_id}</code></dd></div>
+            <div><dt>{t('site.extensions.form.developer_org')}</dt><dd><code>{item.developer_org_id}</code></dd></div>
+            <div><dt>{t('site.extensions.initial_release')}</dt><dd><code>{item.initial_version ?? item.version}</code></dd></div>
+            <div><dt>{t('site.extensions.current_release')}</dt><dd><code>{item.current_version ?? t('site.common.unavailable')}</code></dd></div>
+            <div><dt>{t('site.extensions.release_policy')}</dt><dd>{t('site.extensions.release_policy_value')}</dd></div>
           </dl>
         </section>
         <div className="extensions__management-actions">
-          {item.status === 'enabled' ? <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => onSetStatus(item, 'disabled')}>Disable extension</button> : item.status === 'disabled' ? <button type="button" className="btn" disabled={busy} onClick={() => onSetStatus(item, 'enabled')}>Enable extension</button> : null}
+          {item.status === 'enabled' ? <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => onSetStatus(item, 'disabled')}>{t('site.extensions.disable')}</button> : item.status === 'disabled' ? <button type="button" className="btn" disabled={busy} onClick={() => onSetStatus(item, 'enabled')}>{t('site.extensions.enable')}</button> : null}
           {item.manifest?.auth?.provisioning_url
-            ? <button type="button" className="btn btn--secondary" disabled={busy || !isOwner || item.status !== 'enabled'} onClick={() => onConnect(item)}>Reconnect provider</button>
-            : <button type="button" className="btn btn--secondary" disabled={busy || item.status === 'revoked'} onClick={() => onRotate(item)}>Rotate credential</button>}
-          <a className="btn btn--secondary" href={`/api/sites/${siteId}/extensions/${item.id}/diagnostics`} target="_blank" rel="noreferrer">Open diagnostics <ExternalLink size={14} /></a>
+            ? <button type="button" className="btn btn--secondary" disabled={busy || !isOwner || item.status !== 'enabled'} onClick={() => onConnect(item)}>{t('site.extensions.reconnect_provider')}</button>
+            : <button type="button" className="btn btn--secondary" disabled={busy || item.status === 'revoked'} onClick={() => onRotate(item)}>{t('site.extensions.rotate_credential')}</button>}
+          <a className="btn btn--secondary" href={`/api/sites/${siteId}/extensions/${item.id}/diagnostics`} target="_blank" rel="noreferrer">{t('site.extensions.open_diagnostics')} <ExternalLink size={14} /></a>
         </div>
         <div className="extensions__danger-zone">
-          <div><strong>Uninstall extension</strong><p>Existing page blocks remain as unavailable placeholders.</p></div>
-          <button type="button" className="btn btn--danger" disabled={busy || item.status === 'revoked'} onClick={() => onUninstall(item)}>Uninstall</button>
+          <div><strong>{t('site.extensions.uninstall_heading')}</strong><p>{t('site.extensions.uninstall_note')}</p></div>
+          <button type="button" className="btn btn--danger" disabled={busy || item.status === 'revoked'} onClick={() => onUninstall(item)}>{t('site.extensions.uninstall')}</button>
         </div>
       </div>
     </details>

@@ -22,6 +22,9 @@ import { ORGANIZATION_INVITE_PATH } from '../lib/invite';
 import { portalDestination } from '../lib/onboarding';
 import { hasSiteMemberships } from '../lib/site-member-access';
 import { organizationCreationOpen } from '../lib/organization-creation';
+import { corePage } from '../i18n/core-page';
+import { coreLabels } from '../i18n/core';
+import { around } from '../i18n/around';
 
 const next = safeReturnPath(Astro.url.searchParams.get('next'));
 // Invite links created before /join/organization pointed here.
@@ -50,43 +53,47 @@ const otherOrganizations = session.orgId ? [] : (await listOrganizations(session
 
 if (managed) Astro.response.headers.set('Cache-Control', 'no-store');
 const provider = managed ? await accessProviderDescription() : null;
-const providerName = provider?.name ?? 'your identity provider';
+const { language, t } = corePage(Astro);
+const providerName = provider?.name ?? t('core.onboarding.identity_provider');
 const oidc = managed && isAccountSignInConfigured() ? oidcSignInConfig() : null;
 // Someone who has an organization already has an account; a site member asks for one with `add`.
 const signUpPath = oidc?.signUp && !session.orgId
   ? `/signup/provider?${new URLSearchParams({ ...siteMember ? { add: '1' } : {}, ...next ? { next } : {} })}`.replace(/\?$/, '')
   : null;
-const signUpError = oidc ? oauthErrorMessage(Astro.url.searchParams.get('error'), { provider: oidc.name, passwordSignIn: false }) : null;
-const heading = session.orgId ? 'Join an organization' : otherOrganizations.length ? 'Choose an organization' : 'No Typeroll organization yet';
+const signUpError = oidc ? oauthErrorMessage(Astro.url.searchParams.get('error'), { provider: oidc.name, passwordSignIn: false, t }) : null;
+const heading = session.orgId ? t('core.onboarding.heading_join') : otherOrganizations.length ? t('core.onboarding.heading_choose') : t('core.onboarding.heading_none');
+const [beforeEmail, afterEmail] = around(t(managed && !session.orgId && !otherOrganizations.length ? 'core.onboarding.signed_in_not_shared' : 'core.onboarding.signed_in_as'), 'address');
+const formLabels = coreLabels(language, 'onboarding.form');
+const continueLabels = coreLabels(language, 'onboarding.continue');
 ---
-<MarketingLayout title={managed ? `${heading} — Typeroll` : 'Set up your organization — Typeroll'}>
+<MarketingLayout title={managed ? t('core.onboarding.managed_title', { heading }) : t('core.onboarding.title')}>
   <section class="container--narrow" style="padding: 4rem 1.5rem;">
     {managed ? (
     <div class="card stack" data-managed-onboarding>
       <div>
         <h1 style="font-size: 1.5rem; margin-bottom: 0.25rem;">{heading}</h1>
         <p class="muted" style="overflow-wrap: anywhere;">
-          You are signed in as <strong>{session.email}</strong>{!session.orgId && !otherOrganizations.length && ', but no Typeroll organization is shared with you'}.
+          {beforeEmail}<strong>{session.email}</strong>{afterEmail}
         </p>
       </div>
       {signUpError && <p role="alert">{signUpError}</p>}
-      {otherOrganizations.length > 0 && <OrganizationContinue client:load organizations={otherOrganizations} />}
+      {otherOrganizations.length > 0 && <OrganizationContinue client:load organizations={otherOrganizations} labels={continueLabels} />}
       <div class="stack-sm">
-        <h2 style="font-size: 1rem;">Joining a team?</h2>
-        <p>Ask an administrator to give you access in {providerName}, then sign in again.</p>
-        {provider?.manage_url && <p><a class="btn btn--secondary" href={provider.manage_url} rel="noopener">Open {providerName}</a></p>}
+        <h2 style="font-size: 1rem;">{t('core.onboarding.joining_team')}</h2>
+        <p>{t('core.onboarding.ask_admin', { provider: providerName })}</p>
+        {provider?.manage_url && <p><a class="btn btn--secondary" href={provider.manage_url} rel="noopener">{t('core.onboarding.open_provider', { provider: providerName })}</a></p>}
       </div>
       {signUpPath && (
         <div class="stack-sm">
-          <h2 style="font-size: 1rem;">Starting your own?</h2>
-          <p>If your {providerName} account already belongs to a team, choose to use another account there.</p>
-          <p><a class="btn" href={signUpPath} data-provider-sign-up>Create a Typeroll account</a></p>
+          <h2 style="font-size: 1rem;">{t('core.onboarding.starting_own')}</h2>
+          <p>{t('core.onboarding.other_account', { provider: providerName })}</p>
+          <p><a class="btn" href={signUpPath} data-provider-sign-up>{t('core.onboarding.create_account')}</a></p>
         </div>
       )}
       <div class="row" style="gap: 1rem; flex-wrap: wrap; border-top: 1px solid var(--color-border); padding-top: 1rem;">
-        {(session.orgId || siteMember) && <a href="/app">Back to dashboard</a>}
+        {(session.orgId || siteMember) && <a href="/app">{t('core.onboarding.back_to_dashboard')}</a>}
         <form method="POST" action="/api/auth/logout">
-          <button type="submit" class="btn btn--ghost">Sign out</button>
+          <button type="submit" class="btn btn--ghost">{t('core.common.sign_out')}</button>
         </form>
       </div>
     </div>
@@ -94,36 +101,36 @@ const heading = session.orgId ? 'Join an organization' : otherOrganizations.leng
     byInvitation ? (
     <div class="card stack" data-by-invitation>
       <div>
-        <h1 style="font-size: 1.5rem; margin-bottom: 0.25rem;">This installation is by invitation</h1>
+        <h1 style="font-size: 1.5rem; margin-bottom: 0.25rem;">{t('core.onboarding.invitation_heading')}</h1>
         <p class="muted text-sm">
-          New organizations cannot be created here. To get access, ask a member of an organization for an invite link or code, or for an invitation to a site.
+          {t('core.onboarding.invitation_body')}
         </p>
       </div>
-      <p class="muted text-sm" style="overflow-wrap: anywhere;" data-signed-in-as>You are signed in as <strong>{session.email}</strong>.</p>
-      {(session.orgId || siteMember) && <a href="/app">Back to dashboard</a>}
-      <OnboardingForm client:load next={next} joinOnly />
-      {otherOrganizations.length > 0 && <OrganizationContinue client:load organizations={otherOrganizations} />}
+      <p class="muted text-sm" style="overflow-wrap: anywhere;" data-signed-in-as>{beforeEmail}<strong>{session.email}</strong>{afterEmail}</p>
+      {(session.orgId || siteMember) && <a href="/app">{t('core.onboarding.back_to_dashboard')}</a>}
+      <OnboardingForm client:load next={next} joinOnly labels={formLabels} />
+      {otherOrganizations.length > 0 && <OrganizationContinue client:load organizations={otherOrganizations} labels={continueLabels} />}
       <form method="POST" action="/api/auth/logout" style="border-top: 1px solid var(--color-border); padding-top: 1rem; display: flex; gap: 0.75rem; align-items: center; justify-content: space-between; flex-wrap: wrap;">
-        <button type="submit" class="btn btn--ghost">Sign out</button>
-        {!session.orgId && !siteMember && session.authSource === 'account' && <a class="text-sm" href="/account/delete">Delete account</a>}
+        <button type="submit" class="btn btn--ghost">{t('core.common.sign_out')}</button>
+        {!session.orgId && !siteMember && session.authSource === 'account' && <a class="text-sm" href="/account/delete">{t('core.onboarding.delete_account')}</a>}
       </form>
     </div>
     ) : (
     <div class="card stack">
       <div>
-        <h1 style="font-size: 1.5rem; margin-bottom: 0.25rem;">Welcome to Typeroll</h1>
+        <h1 style="font-size: 1.5rem; margin-bottom: 0.25rem;">{t('core.login.welcome')}</h1>
         <p class="muted text-sm">
-          Create a new organization, or join one with an invite link or code. Your current memberships will be kept.
+          {t('core.onboarding.welcome_body')}
         </p>
       </div>
-      <p class="muted text-sm" style="overflow-wrap: anywhere;" data-signed-in-as>You are signed in as <strong>{session.email}</strong>.</p>
-      {(session.orgId || siteMember) && <a href="/app">Back to dashboard</a>}
-      {accessPolicy?.mode === 'free' ? <p class="text-sm">Build and preview with a free account for as long as you need. Activate a subscription when you are ready to publish. No payment card or automatic charge.</p> : accessPolicy && <p class="text-sm">New organizations get a {accessPolicy.initial_days}-day free trial. No payment card required and no automatic charge. Published static sites remain on your hosting account when the trial ends.</p>}
-      <OnboardingForm client:load next={next} />
-      {otherOrganizations.length > 0 && <OrganizationContinue client:load organizations={otherOrganizations} />}
+      <p class="muted text-sm" style="overflow-wrap: anywhere;" data-signed-in-as>{beforeEmail}<strong>{session.email}</strong>{afterEmail}</p>
+      {(session.orgId || siteMember) && <a href="/app">{t('core.onboarding.back_to_dashboard')}</a>}
+      {accessPolicy?.mode === 'free' ? <p class="text-sm">{t('core.onboarding.free_plan')}</p> : accessPolicy && <p class="text-sm">{t('core.onboarding.trial', { days: accessPolicy.initial_days ?? 0 })}</p>}
+      <OnboardingForm client:load next={next} labels={formLabels} />
+      {otherOrganizations.length > 0 && <OrganizationContinue client:load organizations={otherOrganizations} labels={continueLabels} />}
       <form method="POST" action="/api/auth/logout" style="border-top: 1px solid var(--color-border); padding-top: 1rem; display: flex; gap: 0.75rem; align-items: center; justify-content: space-between; flex-wrap: wrap;">
-        <button type="submit" class="btn btn--ghost">Sign out</button>
-        {!session.orgId && !siteMember && session.authSource === 'account' && <a class="text-sm" href="/account/delete">Delete account</a>}
+        <button type="submit" class="btn btn--ghost">{t('core.common.sign_out')}</button>
+        {!session.orgId && !siteMember && session.authSource === 'account' && <a class="text-sm" href="/account/delete">{t('core.onboarding.delete_account')}</a>}
       </form>
     </div>
     ))}

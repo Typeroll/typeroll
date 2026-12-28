@@ -2,6 +2,8 @@
 import AppLayout from '../../../../../layouts/AppLayout.astro';
 import { loadSiteContext } from '../../../../../lib/access';
 import IntegrationsSettings from '../../../../../components/IntegrationsSettings.tsx';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../lib/interface-language';
+import { labelsFor, translator } from '../../../../../i18n';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -10,23 +12,24 @@ const siteId = site.id;
 
 // Tools can add scripts to the live site and hold credentials — admins only.
 if (permission !== 'admin') return Astro.redirect(`/app/sites/${siteId}/settings`);
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
 ---
-<AppLayout title={`Integrations — ${site.name}`} siteId={siteId}>
+<AppLayout title={`${t('site.integrations.heading')} — ${site.name}`} siteId={siteId}>
   <div class="app-header">
     <div>
-      <h1>Integrations</h1>
+      <h1>{t('site.integrations.heading')}</h1>
       <p class="muted text-sm" style="max-width: 720px;">
-        Connect a tool once. A tool for pages shows on the site after the next publication. A tool for
-        forms can then be added to any form under its Actions tab.
+        {t('site.integrations.intro')}
       </p>
     </div>
   </div>
 
   <div style="max-width: 760px;">
-    <IntegrationsSettings client:load siteId={siteId} />
+    <IntegrationsSettings client:load siteId={siteId} labels={labelsFor(language, 'site.integrations.', 'site.conversions.', 'site.common.')} />
   </div>
 
   <p class="text-sm muted" style="margin-top: 1.5rem;">
-    <a href={`/app/sites/${siteId}/settings?section=integrations`}>← Back to site settings</a>
+    <a href={`/app/sites/${siteId}/settings?section=integrations`}>{t('site.sharing.back_to_settings')}</a>
   </p>
 </AppLayout>

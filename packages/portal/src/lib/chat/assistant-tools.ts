@@ -91,7 +91,7 @@ export const ASSISTANT_TOOLS: readonly EngineTool[] = [
   },
   {
     name: USE_VERSION,
-    description: 'Choose the version your tools work in: "main" for the site\'s main version, or the id of a branch (create_branch returns it). Use "main" for a small, precise change the user asks for while a larger one waits in a branch, and the branch id to go on with the larger one. It changes nothing on the site.',
+    description: 'Choose the version your tools work in: "main" for the site\'s main version, or the id of a branch (create_branch returns it). Use "main" for a small, precise change the user asks for while a larger one waits in a branch, and the branch id to go on with the larger one. It changes nothing on the site. A merged branch stays in the site\'s version list until it is deleted: list_versions (through call_tool) gives it last_merged_at, and the answer here does too.',
     parameters: {
       type: 'object', additionalProperties: false, required: ['version_id'],
       properties: { version_id: { type: 'string', minLength: 1, maxLength: 100 } },
@@ -168,7 +168,7 @@ export async function mergeBranch(client: TyperollClient, siteId: string, args: 
       text: JSON.stringify({
         merged: id, changes, working_in: 'main', ...(answer.visibility?.message ? { visibility: { message: answer.visibility.message } } : {}),
         note: changes
-          ? 'The branch is in the site\'s main version now. Nothing was published by this: tell the user that, what visitors see until then, and where they publish. Your tools work in the main version again.'
+          ? 'The branch is in the site\'s main version now. Nothing was published by this: tell the user that, what visitors see until then, and where they publish. Your tools work in the main version again. The branch itself stays in the version list, marked as merged (last_merged_at), until someone deletes it.'
           : 'Nothing was merged: the branch holds no saved change. An unsaved draft is not merged. Go back with use_version, save the change there (commit_working_copy) and merge again.',
       }),
       isError: false, wrote: changes > 0, ...(current?.id === id ? { working: null } : {}),
@@ -182,9 +182,10 @@ export async function useVersion(client: TyperollClient, siteId: string, args: R
   if (!id) return fail('version_id is required: "main" or the id of a branch.');
   if (id === 'main') return { text: JSON.stringify({ working_in: 'main', note: 'Your tools work in the site\'s main version now.' }), isError: false, wrote: false, working: null };
   try {
-    const answer = await client.get<{ version?: { name?: string; kind?: string } }>(siteId, `versions/${encodeURIComponent(id)}`);
+    const answer = await client.get<{ version?: { name?: string; kind?: string; last_merged_at?: string } }>(siteId, `versions/${encodeURIComponent(id)}`);
     if (!answer.version) return refusal(new ApiError(404, null), 'reading a branch');
-    return { text: JSON.stringify({ working_in: id, name: answer.version.name ?? id, note: 'Your tools work in this branch now; the site\'s main version is unchanged by what you do here.' }), isError: false, wrote: false, working: { id, name: answer.version.name ?? id } };
+    const merged = typeof answer.version.last_merged_at === 'string' && answer.version.last_merged_at ? { last_merged_at: answer.version.last_merged_at } : {};
+    return { text: JSON.stringify({ working_in: id, name: answer.version.name ?? id, ...merged, note: 'Your tools work in this branch now; the site\'s main version is unchanged by what you do here.' }), isError: false, wrote: false, working: { id, name: answer.version.name ?? id } };
   } catch (error) { return refusal(error, 'reading a branch'); }
 }
 
@@ -206,6 +207,9 @@ export async function showMedia(client: TyperollClient, siteId: string, args: Re
     isError: false, wrote: false, media: items,
   };
 }
+
+/** The provider whose key makes pictures. */
+export const IMAGE_PROVIDER = 'openai';
 
 export interface ImageUsage { model: string; input_tokens: number; output_tokens: number }
 export interface ImageGeneration {

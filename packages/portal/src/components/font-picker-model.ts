@@ -30,7 +30,14 @@ export interface FontOption {
   condensed?: boolean;
 }
 
+import { englishMediaWords, type MediaTranslator } from '../lib/media/media-words';
+import { words, type Words } from '../i18n/model-words';
+import { FONTS_ENGLISH } from '../i18n/shared/fonts';
+
 export const SYSTEM_FAMILY = 'system';
+/** A role's or a category's name in the person's language; the constants below are the English ones. */
+export const roleLabel = (role: SiteFontRole, t: MediaTranslator = englishMediaWords) => t(`media.fonts.role.${role}`);
+export const categoryLabel = (category: CatalogFont['category'], t: MediaTranslator = englishMediaWords) => t(`media.fonts.category.${category}`);
 export const ROLE_LABEL: Record<SiteFontRole, string> = { heading: 'Heading', body: 'Body', mono: 'Monospace', display: 'Display', accent: 'Accent' };
 export const CATEGORY_LABEL: Record<CatalogFont['category'], string> = { sans: 'Sans serif', serif: 'Serif', display: 'Display', handwriting: 'Handwriting', mono: 'Monospace' };
 export const PROVIDER_LABEL: Record<FontService['provider'], string> = { adobe: 'Adobe Fonts', bunny: 'Bunny Fonts', fontshare: 'Fontshare' };
@@ -99,18 +106,18 @@ export function describeFontValue(family: string, uploads?: readonly LibraryFile
 }
 
 /** Meta line for an option: category, weights, variable, italic. */
-export function describeWeights(option: FontOption): string {
+export function describeWeights(option: FontOption, t: MediaTranslator = englishMediaWords): string {
   const parts: string[] = [];
-  if (option.source === 'system') return 'The visitor’s device font, no download';
-  if (option.source === 'service') return `${PROVIDER_LABEL[option.provider ?? 'adobe']}, loads from its CDN`;
-  if (option.source === 'custom') return 'Google Fonts family by name, not in the catalog';
-  if (option.category) parts.push(CATEGORY_LABEL[option.category]);
-  if (option.variable) parts.push(`weights ${option.variable[0]}–${option.variable[1]}`, 'variable');
-  else if (option.weights.length === 1) parts.push(`weight ${option.weights[0]}`);
-  else if (option.weights.length) parts.push(`weights ${option.weights.join(', ')}`);
-  if (option.italic) parts.push('italic');
-  if (option.condensed) parts.push('condensed');
-  if (option.source === 'upload') parts.push('your font');
+  if (option.source === 'system') return t('media.fonts.meta.system');
+  if (option.source === 'service') return t('media.fonts.meta.service', { provider: PROVIDER_LABEL[option.provider ?? 'adobe'] });
+  if (option.source === 'custom') return t('media.fonts.meta.custom');
+  if (option.category) parts.push(categoryLabel(option.category, t));
+  if (option.variable) parts.push(t('media.fonts.meta.weights', { weights: `${option.variable[0]}–${option.variable[1]}` }), t('media.fonts.meta.variable'));
+  else if (option.weights.length === 1) parts.push(t('media.fonts.meta.weight', { weight: option.weights[0]! }));
+  else if (option.weights.length) parts.push(t('media.fonts.meta.weights', { weights: option.weights.join(', ') }));
+  if (option.italic) parts.push(t('media.fonts.meta.italic'));
+  if (option.condensed) parts.push(t('media.fonts.meta.condensed'));
+  if (option.source === 'upload') parts.push(t('media.fonts.meta.your_font'));
   return parts.join(' · ');
 }
 
@@ -147,26 +154,26 @@ export function fontPickerSections(input: {
   uploads?: readonly LibraryFile[] | null;
   services?: readonly FontService[] | null;
   limit?: number;
-}): FontPickerSection[] {
+}, t: MediaTranslator = englishMediaWords): FontPickerSection[] {
   const query = (input.query ?? '').trim().toLowerCase();
   const filters = input.filters ?? {};
   const filtered = !!(filters.category || filters.variable || filters.italic || filters.latin_ext);
   const sections: FontPickerSection[] = [];
   const uploads = uploadedFontOptions(input.uploads).filter(option => matchesQuery(option.family, query) && matchesFilters(option, filters));
-  if (uploads.length) sections.push({ id: 'uploads', label: 'Your fonts', options: uploads });
+  if (uploads.length) sections.push({ id: 'uploads', label: t('media.fonts.section.uploads'), options: uploads });
   // Service families have no category or weights the picker knows of.
   const services = filtered ? [] : serviceFontOptions(input.services).filter(option => matchesQuery(option.family, query));
-  if (services.length) sections.push({ id: 'services', label: 'Font services', options: services });
-  if (!filtered && (!query || 'system'.startsWith(query) || 'system font'.includes(query))) sections.push({ id: 'system', label: 'System', options: [SYSTEM_OPTION] });
+  if (services.length) sections.push({ id: 'services', label: t('media.fonts.section.services'), options: services });
+  if (!filtered && (!query || 'system'.startsWith(query) || 'system font'.includes(query))) sections.push({ id: 'system', label: t('media.fonts.section.system'), options: [SYSTEM_OPTION] });
   const catalog = searchFontCatalog({
     query, category: filters.category || undefined, variable: filters.variable || undefined, italic: filters.italic || undefined,
     latin_ext: filters.latin_ext || undefined, limit: input.limit ?? 250,
   }).map(catalogFontOption);
-  if (catalog.length) sections.push({ id: 'catalog', label: 'Catalog', options: catalog });
+  if (catalog.length) sections.push({ id: 'catalog', label: t('media.fonts.section.catalog'), options: catalog });
   const typed = (input.query ?? '').trim();
   const known = sections.some(section => section.options.some(option => sameName(option.family, typed)));
   if (typed && !known && FAMILY_PATTERN.test(typed) && !isSystemFont(typed)) {
-    sections.push({ id: 'custom', label: 'Another Google Fonts family', options: [{ family: typed, source: 'custom', weights: [], italic: false }] });
+    sections.push({ id: 'custom', label: t('media.fonts.section.custom'), options: [{ family: typed, source: 'custom', weights: [], italic: false }] });
   }
   return sections;
 }
@@ -188,7 +195,7 @@ export function moveActive(key: string, index: number, count: number): number | 
 
 // ── Role labels ───────────────────────────────────────────────────────────
 
-const familyLabel = (family: string | undefined) => !family ? '' : isSystemFont(family) ? 'system font' : family;
+const familyLabel = (family: string | undefined, t: MediaTranslator) => !family ? '' : isSystemFont(family) ? t('media.fonts.system_font_lower') : family;
 
 /** The family each role uses, with display and accent available only from render version 15. */
 export function effectiveRoleFamilies(fonts: SiteFonts | null | undefined, renderVersion: number | null = null) {
@@ -202,21 +209,21 @@ export function effectiveRoleFamilies(fonts: SiteFonts | null | undefined, rende
  * Display" or "Display — same as heading". Without the site's fonts the label
  * is the role alone.
  */
-export function roleOptionLabel(role: string, fonts?: SiteFonts | null, renderVersion: number | null = null): string {
-  if (role === 'inherit') return 'Inherit';
+export function roleOptionLabel(role: string, fonts?: SiteFonts | null, renderVersion: number | null = null, t: MediaTranslator = englishMediaWords): string {
+  if (role === 'inherit') return t('media.fonts.inherit');
   if (!(SITE_FONT_ROLES as readonly string[]).includes(role)) return role;
-  const name = ROLE_LABEL[role as SiteFontRole];
+  const name = roleLabel(role as SiteFontRole, t);
   const before15 = renderVersion !== null && renderVersion < FONT_PLAN_RENDER_VERSION;
-  if (!fonts) return (role === 'display' || role === 'accent') && renderVersion === null ? `${name} (render version 15)` : name;
+  if (!fonts) return (role === 'display' || role === 'accent') && renderVersion === null ? t('media.fonts.role_from_version', { name }) : name;
   const families = fontRoleFamilies(fonts);
-  if (role === 'mono') return `${name} — ${fonts.mono ? familyLabel(fonts.mono) : 'system monospace'}`;
+  if (role === 'mono') return `${name} — ${fonts.mono ? familyLabel(fonts.mono, t) : t('media.fonts.system_monospace_lower')}`;
   if (role === 'display' || role === 'accent') {
     const fallback = role === 'display' ? 'heading' : 'body';
     const own = role === 'display' ? fonts.display : fonts.accent;
-    if (before15) return `${name} — same as ${fallback} until render version 15`;
-    return own ? `${name} — ${familyLabel(own)}` : `${name} — same as ${fallback}`;
+    if (before15) return `${name} — ${t(`media.fonts.same_as_${fallback}_until`)}`;
+    return own ? `${name} — ${familyLabel(own, t)}` : `${name} — ${t(`media.fonts.same_as_${fallback}`)}`;
   }
-  return `${name} — ${familyLabel(families[role as 'heading' | 'body'])}`;
+  return `${name} — ${familyLabel(families[role as 'heading' | 'body'], t)}`;
 }
 
 export interface RoleChoice { value: string; label: string }
@@ -225,10 +232,10 @@ export interface RoleChoice { value: string; label: string }
  * Choices for a font role select (a style's font, a block's `font` field).
  * Display and accent are left out below render version 15 unless already chosen.
  */
-export function fontRoleChoices(options: readonly string[], fonts: SiteFonts | null | undefined, renderVersion: number | null, current?: string): RoleChoice[] {
+export function fontRoleChoices(options: readonly string[], fonts: SiteFonts | null | undefined, renderVersion: number | null, current?: string, t: MediaTranslator = englishMediaWords): RoleChoice[] {
   return options
     .filter(option => renderVersion === null || renderVersion >= FONT_PLAN_RENDER_VERSION || (option !== 'display' && option !== 'accent') || option === current)
-    .map(option => ({ value: option, label: roleOptionLabel(option, fonts, renderVersion) }));
+    .map(option => ({ value: option, label: roleOptionLabel(option, fonts, renderVersion, t) }));
 }
 
 /** A select field that chooses a font role (`font`, `title_font`, …). */
@@ -363,18 +370,18 @@ export type ServiceRequest = { provider: 'adobe'; kit: string } | { provider: 'b
  * project ID (or its use.typekit.net stylesheet), or a Bunny Fonts or
  * Fontshare stylesheet URL.
  */
-export function parseServiceInput(input: string): { request: ServiceRequest } | { error: string } {
+export function parseServiceInput(input: string, t: Words<typeof FONTS_ENGLISH> = words(FONTS_ENGLISH)): { request: ServiceRequest } | { error: string } {
   const value = input.trim();
-  if (!value) return { error: 'Enter an Adobe Fonts web project ID or a stylesheet URL.' };
+  if (!value) return { error: t('site.shared.fonts.service_required') };
   const typekit = /^https:\/\/use\.typekit\.net\/([a-z0-9]+)\.css$/i.exec(value);
   const kit = (typekit?.[1] ?? value).toLowerCase();
   if (typekit || ADOBE_KIT_PATTERN.test(value)) {
-    return ADOBE_KIT_PATTERN.test(kit) ? { request: { provider: 'adobe', kit } } : { error: 'An Adobe Fonts web project ID has 5–12 lowercase letters and digits.' };
+    return ADOBE_KIT_PATTERN.test(kit) ? { request: { provider: 'adobe', kit } } : { error: t('site.shared.fonts.kit_invalid') };
   }
   const provider = fontServiceProvider(value);
   if (provider) return { request: { provider, url: value } };
-  if (/^https?:\/\//i.test(value)) return { error: 'Use a stylesheet from https://fonts.bunny.net/css or https://api.fontshare.com/v2/css, or an Adobe Fonts web project ID.' };
-  return { error: 'An Adobe Fonts web project ID has 5–12 lowercase letters and digits, such as abc1def.' };
+  if (/^https?:\/\//i.test(value)) return { error: t('site.shared.fonts.url_unsupported') };
+  return { error: t('site.shared.fonts.kit_example') };
 }
 
 export const serviceKey = (service: ServiceRequest | FontService) => service.provider === 'adobe' ? `adobe:${service.kit}` : `${service.provider}:${service.url}`;

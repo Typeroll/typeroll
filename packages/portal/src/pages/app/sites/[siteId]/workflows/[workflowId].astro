@@ -6,11 +6,17 @@ import type { WorkflowRecord } from '../../../../../lib/workflows/types';
 import { workflows as registry } from '../../../../../lib/workflows/registry';
 import { loadSiteContext } from '../../../../../lib/access';
 import { readSiteWorkflow, workflowSummary } from '../../../../../lib/workflows/service';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../lib/interface-language';
+import { PORTAL_CATALOGS, labelsFor, translator, type MessageKey } from '../../../../../i18n';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
 const { session, site, owner_org_id: orgId } = ctx;
 const siteId = site.id;
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
+// A workflow's own words in the person's interface language; one an app or a later version adds reads as it is defined.
+const words = (key: string, fallback: string) => Object.hasOwn(PORTAL_CATALOGS.en, key) ? t(key as MessageKey) : fallback;
 const { workflowId } = Astro.params;
 if (!workflowId) return Astro.redirect('/app');
 
@@ -19,20 +25,20 @@ const wf = await readSiteWorkflow(orgId, siteId, workflowId);
 if (!wf) return Astro.redirect(`/app/sites/${siteId}/workflows`);
 
 const def = registry[wf.type];
-const stepNames = def?.steps.map((s) => ({ name: s.name, label: s.label })) ?? [];
+const stepNames = def?.steps.map((s) => ({ name: s.name, label: words(`forms.workflows.step.${wf.type}.${s.name}`, s.label) })) ?? [];
 // Props of a client:load island are serialized into the page HTML. Send the
 // same masked projection the polling endpoint returns: the raw record holds
 // credential config (the WordPress helper key) and internal step state that
 // read-only viewers must not receive.
 const initial = workflowSummary(wf) as unknown as WorkflowRecord;
 ---
-<AppLayout title={`Workflow — ${site.name}`} siteId={siteId}>
+<AppLayout title={t('forms.workflows.detail.page_title', { site: site.name })} siteId={siteId}>
   <div class="app-header">
     <div>
-      <h1>{def?.label ?? wf.type}</h1>
-      <p class="muted">Started {wf.started_at ? new Date(wf.started_at).toLocaleString() : '—'}</p>
+      <h1>{words(`forms.workflows.type.${wf.type}.label`, def?.label ?? wf.type)}</h1>
+      <p class="muted">{t('forms.workflows.detail.started', { date: wf.started_at ? new Date(wf.started_at).toLocaleString(language === 'en' ? undefined : language) : '—' })}</p>
     </div>
-    <a href={`/app/sites/${siteId}/workflows`} class="btn btn--secondary">← Back</a>
+    <a href={`/app/sites/${siteId}/workflows`} class="btn btn--secondary">{t('forms.workflows.detail.back')}</a>
   </div>
 
   <WorkflowDetail
@@ -41,5 +47,6 @@ const initial = workflowSummary(wf) as unknown as WorkflowRecord;
     workflowId={workflowId}
     initial={initial}
     stepNames={stepNames}
+    labels={labelsFor(language, 'forms.common.', 'forms.workflows.detail.', 'forms.workflows.status.')}
   />
 </AppLayout>

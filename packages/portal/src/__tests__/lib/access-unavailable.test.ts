@@ -96,9 +96,9 @@ describe('the page for an access provider that cannot answer', () => {
 
   it('uses the public layout, needs nobody’s access and does nothing by itself', () => {
     expect(page).toContain('<MarketingLayout');
-    expect([...page.matchAll(/from '([^']+)'/g)].map(match => match[1])).toEqual(['../layouts/MarketingLayout.astro', '../lib/access-provider/errors']);
+    expect([...page.matchAll(/from '([^']+)'/g)].map(match => match[1])).toEqual(['../layouts/MarketingLayout.astro', '../lib/access-provider/errors', '../i18n/core-page']);
     expect(page).toContain("if (!failure) return Astro.redirect('/app');");
-    expect(page).toContain('href={failure.retry}>Try again</a>');
+    expect(page).toContain("href={failure.retry}>{t('core.common.try_again')}</a>");
     expect(page).toContain('<form method="POST" action="/api/auth/logout">');
     expect(page).not.toMatch(/<script|http-equiv|client:/);
   });

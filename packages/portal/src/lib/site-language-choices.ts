@@ -15,24 +15,27 @@ function languageName(tag: string, inLanguage: string): string | undefined {
   } catch { return undefined; }
 }
 
-/** "Swedish (svenska)", or the tag itself when the runtime knows no name for it. */
-export function siteLanguageLabel(tag: string): string {
-  const english = languageName(tag, 'en');
-  if (!english) return tag;
+/**
+ * "Swedish (svenska)", or the tag itself when the runtime knows no name for it. `inLanguage` is the person's
+ * interface language: in Swedish the same choice reads "tyska (Deutsch)".
+ */
+export function siteLanguageLabel(tag: string, inLanguage = 'en'): string {
+  const named = languageName(tag, inLanguage) ?? languageName(tag, 'en');
+  if (!named) return tag;
   const own = languageName(tag, tag);
-  return own && own.toLowerCase() !== english.toLowerCase() ? `${english} (${own})` : english;
+  return own && own.toLowerCase() !== named.toLowerCase() ? `${named} (${own})` : named;
 }
 
 /**
- * The languages with built-in visitor texts, by English name. A current
+ * The languages with built-in visitor texts, by their name in the person's language (English by default). A current
  * value that is not one of them (`en-GB`, `de-CH`, a language without
  * built-in texts) stays listed so saving the form keeps it.
  */
-export function siteLanguageChoices(current?: string | null): SiteLanguageChoice[] {
-  const choices: SiteLanguageChoice[] = UI_LANGUAGES.map(tag => ({ tag: tag as string, label: siteLanguageLabel(tag) }))
-    .sort((a, b) => a.label.localeCompare(b.label, 'en'));
+export function siteLanguageChoices(current?: string | null, inLanguage = 'en'): SiteLanguageChoice[] {
+  const choices: SiteLanguageChoice[] = UI_LANGUAGES.map(tag => ({ tag: tag as string, label: siteLanguageLabel(tag, inLanguage) }))
+    .sort((a, b) => a.label.localeCompare(b.label, inLanguage));
   const tag = typeof current === 'string' ? current.trim() : '';
-  if (tag && !choices.some(choice => choice.tag === tag)) choices.unshift({ tag, label: `${siteLanguageLabel(tag)} · ${tag}` });
+  if (tag && !choices.some(choice => choice.tag === tag)) choices.unshift({ tag, label: `${siteLanguageLabel(tag, inLanguage)} · ${tag}` });
   return choices;
 }
 

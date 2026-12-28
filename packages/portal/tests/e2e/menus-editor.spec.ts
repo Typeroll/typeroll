@@ -9,12 +9,13 @@
  *     targets with Remove set apart; the list dates in the site's format
  */
 import { test, expect } from '@playwright/test';
+import { gotoReady } from './helpers/ready';
 
 test('build, save and delete a menu', async ({ page }, testInfo) => {
   const name = `E2E menu ${Date.now()}`;
   page.on('pageerror', (e) => console.log('[pageerror]', e.message));
 
-  await page.goto('/app/sites/default/menus');
+  await gotoReady(page, '/app/sites/default/menus');
   await expect(page.getByRole('heading', { name: 'Menus', level: 1 })).toBeVisible();
   await page.getByLabel('Menu name').fill(name);
   await page.getByRole('button', { name: '+ New menu' }).click();

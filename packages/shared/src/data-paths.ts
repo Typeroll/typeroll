@@ -20,6 +20,10 @@ export const paths = {
   // The Organization's own AI key and Site access (OrganizationAiSettings).
   // One unversioned doc; the key is encrypted and never returned.
   organizationAiSettings: (orgId: string) => `organizations/${orgId}/ai_settings/default`,
+  // What the Organization's own AI keys were used for: one document per day
+  // (UTC) and Site, and one per month that has any (portal lib/ai/usage-ledger.ts).
+  aiUsage: (orgId: string) => `organizations/${orgId}/ai_usage`,
+  aiUsageMonths: (orgId: string) => `organizations/${orgId}/ai_usage_months`,
   site: (orgId: string, siteId: string) => `organizations/${orgId}/sites/${siteId}`,
 
   // ─── Versions ─────────────────────────────────────────────────────────

@@ -7,12 +7,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { STYLE_TARGETS, sampleBlockData, type BlockPart, type BlockTypeProblem, type FieldDefinition } from '@typeroll/shared';
 import { Monitor, Smartphone, Tablet } from 'lucide-react';
 import FieldInput, { EditedBlockTypeContext } from './FieldInput';
+import { useContentT } from './content-i18n';
 
 type Width = 'mobile' | 'tablet' | 'desktop';
-const WIDTHS: Record<Width, { px: number; label: string; icon: typeof Monitor }> = {
-  mobile: { px: 390, label: 'Mobile', icon: Smartphone },
-  tablet: { px: 768, label: 'Tablet', icon: Tablet },
-  desktop: { px: 1280, label: 'Desktop', icon: Monitor },
+const WIDTHS: Record<Width, { px: number; label: 'content.block_types.preview.mobile' | 'content.block_types.preview.tablet' | 'content.block_types.preview.desktop'; icon: typeof Monitor }> = {
+  mobile: { px: 390, label: 'content.block_types.preview.mobile', icon: Smartphone },
+  tablet: { px: 768, label: 'content.block_types.preview.tablet', icon: Tablet },
+  desktop: { px: 1280, label: 'content.block_types.preview.desktop', icon: Monitor },
 };
 
 export interface PreviewResult { ok?: boolean; html: string; css: string; document?: string; problems: BlockTypeProblem[] }
@@ -60,6 +61,7 @@ export default function BlockTypePreview({ siteId, typeId, definition, schema, r
   schema: FieldDefinition[];
   renderVersion?: number;
 }) {
+  const t = useContentT();
   const [width, setWidth] = useState<Width>('desktop');
   const [data, setData] = useState<Record<string, unknown>>(() => sampleBlockData(schema));
   const lastSchema = useRef(schema);
@@ -88,7 +90,7 @@ export default function BlockTypePreview({ siteId, typeId, definition, schema, r
           body: JSON.stringify({ definition, data, ...(renderVersion ? { render_version: renderVersion } : {}) }),
         });
         const body = await res.json().catch(() => ({})) as Partial<PreviewResult> & { error?: string };
-        if (!res.ok) throw new Error(body.error ?? `Preview failed (${res.status})`);
+        if (!res.ok) throw new Error(body.error ?? t('content.block_types.preview.failed', { status: res.status }));
         setResult({ ok: body.ok, html: body.html ?? '', css: body.css ?? '', document: body.document, problems: body.problems ?? [] });
         setError(null);
       } catch (e) {
@@ -115,23 +117,23 @@ export default function BlockTypePreview({ siteId, typeId, definition, schema, r
   return (
     <div className="bb-preview">
       <div style={{ minWidth: 0 }}>
-        <div className="bb-widths" role="group" aria-label="Preview width">
+        <div className="bb-widths" role="group" aria-label={t('content.block_types.preview.width')}>
           {(Object.keys(WIDTHS) as Width[]).map(key => {
             const Icon = WIDTHS[key].icon;
             return <button key={key} type="button" aria-pressed={width === key} onClick={() => setWidth(key)}>
-              <Icon size={14} aria-hidden="true" /> {WIDTHS[key].label} <span className="bb-help" style={{ fontSize: '.72rem' }}>{WIDTHS[key].px}px</span>
+              <Icon size={14} aria-hidden="true" /> {t(WIDTHS[key].label)} <span className="bb-help" style={{ fontSize: '.72rem' }}>{WIDTHS[key].px}px</span>
             </button>;
           })}
         </div>
         {error && <p role="alert" className="bb-status bb-status--error">{error}</p>}
-        {errors.length > 0 && <p className="bb-status bb-status--error">The definition has {errors.length} {errors.length === 1 ? 'error' : 'errors'}. Fix {errors.length === 1 ? 'it' : 'them'} to see the preview.</p>}
+        {errors.length > 0 && <p className="bb-status bb-status--error">{t('content.block_types.preview.has_errors', { count: errors.length })}</p>}
         <div ref={frameBox} className="bb-frame" style={{ height: frameHeight * scale + 24 }}>
           <div className="bb-frame__scaler" style={{ width: px, transform: scale < 1 ? `scale(${scale})` : undefined }}>
             {/* A new frame for each document, so edits add no steps to the browser history. */}
             <iframe
               key={doc}
               ref={iframe}
-              title="Block type preview"
+              title={t('content.block_types.preview.frame_title')}
               srcDoc={doc}
               // No scripts run in the preview; same origin only lets the editor measure its height.
               sandbox="allow-same-origin"
@@ -144,17 +146,17 @@ export default function BlockTypePreview({ siteId, typeId, definition, schema, r
           </div>
         </div>
       </div>
-      <section className="bb-sample" aria-label="Sample content">
-        <h3>Sample content</h3>
-        <p className="bb-help" style={{ margin: '0 0 .75rem' }}>Only for this preview; nothing here is saved. Fill it in as an editor would on a page.</p>
-        {schema.length === 0 && <p className="bb-help">This block type has no fields.</p>}
+      <section className="bb-sample" aria-label={t('content.block_types.preview.sample')}>
+        <h3>{t('content.block_types.preview.sample')}</h3>
+        <p className="bb-help" style={{ margin: '0 0 .75rem' }}>{t('content.block_types.preview.sample_help')}</p>
+        {schema.length === 0 && <p className="bb-help">{t('content.block_types.preview.no_fields')}</p>}
         <EditedBlockTypeContext.Provider value={editedType}>
           {schema.map(field => (
             <FieldInput key={field.name} siteId={siteId} field={field} value={data[field.name]}
               onChange={value => setData(current => ({ ...current, [field.name]: value }))} />
           ))}
         </EditedBlockTypeContext.Provider>
-        <button type="button" className="bb-btn bb-btn--small" onClick={() => setData(sampleBlockData(schema))}>Reset sample content</button>
+        <button type="button" className="bb-btn bb-btn--small" onClick={() => setData(sampleBlockData(schema))}>{t('content.block_types.preview.reset')}</button>
       </section>
     </div>
   );

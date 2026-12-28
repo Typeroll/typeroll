@@ -8,13 +8,14 @@
 // (`acting_user_id`). A list that cannot be read is `unavailable`, never an
 // error page: the pages still say where people are managed.
 
-import { SITE_CAPABILITY_LABELS, SITE_ROLE_LABELS, ROLE_DESCRIPTIONS, ROLE_LABELS, ORGANIZATION_ROLES, isDemoSite, paths, roleCanManageOrganization, type Site } from '@typeroll/shared';
+import { ORGANIZATION_ROLES, isDemoSite, paths, roleCanManageOrganization, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { externalSiteGrant, internalSiteGrant } from './capabilities';
 import { AccessProviderFailure } from './errors';
 import { accessDecisions, type OrganizationPerson } from './index';
 import { groupOf, isContentLimited } from '../content-access-people';
 import { contentTypesFor } from '../site-content-access';
+import { organizationRoleDescription, organizationRoleName, roleWords, siteCapabilityName, siteRoleName, type RolesT } from '../../i18n/roles';
 
 export interface ManagedPerson {
   id: string;
@@ -41,30 +42,30 @@ export const MAX_LISTED_GROUPS = 60;
 const PARALLEL_GROUPS = 6;
 
 /** The people with a role in the Organization itself. */
-export function managedOrganizationMembers(orgId: string, viewerId: string): Promise<ManagedPeople> {
+export function managedOrganizationMembers(orgId: string, viewerId: string, t?: RolesT): Promise<ManagedPeople> {
   return listed(orgId, viewerId, async () => {
     const people = await accessDecisions().organizationPeople(orgId, { actingUserId: viewerId });
     return people.flatMap(person => person.role ? [{ person, role: person.role }] : [])
       .sort((a, b) => ORGANIZATION_ROLES.indexOf(a.role) - ORGANIZATION_ROLES.indexOf(b.role) || byName(a.person, b.person))
-      .map(({ person, role }) => ({ ...identity(person), access: ROLE_LABELS[role], detail: ROLE_DESCRIPTIONS[role] }));
+      .map(({ person, role }) => ({ ...identity(person, t), access: organizationRoleName(role, t), detail: organizationRoleDescription(role, t) }));
   });
 }
 
 /** The people who can open the Site: those with access in its access group. */
-export function managedSitePeople(orgId: string, site: Pick<Site, 'access_group'> & { id: string }, viewerId: string): Promise<ManagedPeople> {
+export function managedSitePeople(orgId: string, site: Pick<Site, 'access_group'> & { id: string }, viewerId: string, t?: RolesT): Promise<ManagedPeople> {
   return listed(orgId, viewerId, async () => {
     const people = await accessDecisions().organizationPeople(orgId, { group: groupOf(site), actingUserId: viewerId });
     const listed = await Promise.all([...people].sort(byName).map(async person => {
-      const access = siteAccess(person);
+      const access = siteAccess(person, t);
       if (!access) return [];
-      return [{ ...identity(person), access, ...(isContentLimited(person) ? { content_types: await contentTypesFor(orgId, site.id, person.user_id) ?? [] } : {}) }];
+      return [{ ...identity(person, t), access, ...(isContentLimited(person) ? { content_types: await contentTypesFor(orgId, site.id, person.user_id) ?? [] } : {}) }];
     }));
     return listed.flat();
   });
 }
 
 /** The people who reach single Sites without belonging to the Organization (external members of access groups). */
-export function managedSiteAccess(orgId: string, viewerId: string): Promise<ManagedPeople> {
+export function managedSiteAccess(orgId: string, viewerId: string, t?: RolesT): Promise<ManagedPeople> {
   return listed(orgId, viewerId, async () => {
     const decisions = accessDecisions();
     const sites = (await decisions.visibleOrganizationSites(viewerId, orgId, await getStore().listDocs<Site>(paths.sites(orgId))))
@@ -80,14 +81,14 @@ export function managedSiteAccess(orgId: string, viewerId: string): Promise<Mana
     const found = new Map<string, { person: OrganizationPerson; sites: NonNullable<ManagedPerson['sites']> }>();
     for (const site of sites) {
       for (const person of byGroup.get(groupOf(site)) ?? []) {
-        const access = person.group?.internal === false ? siteAccess(person) : null;
+        const access = person.group?.internal === false ? siteAccess(person, t) : null;
         if (!access) continue;
         const entry = found.get(person.user_id) ?? { person, sites: [] };
         entry.sites.push({ id: site.id, name: site.name || site.id, access });
         found.set(person.user_id, entry);
       }
     }
-    return [...found.values()].sort((a, b) => byName(a.person, b.person)).map(entry => ({ ...identity(entry.person), access: '', sites: entry.sites }));
+    return [...found.values()].sort((a, b) => byName(a.person, b.person)).map(entry => ({ ...identity(entry.person, t), access: '', sites: entry.sites }));
   });
 }
 
@@ -105,18 +106,19 @@ async function listed(orgId: string, viewerId: string, read: () => Promise<Manag
 const nameOf = (person: OrganizationPerson): string => person.display_name?.trim() || person.email || 'Name not known';
 const byName = (a: OrganizationPerson, b: OrganizationPerson): number => nameOf(a).localeCompare(nameOf(b));
 
-function identity(person: OrganizationPerson): { id: string; name: string; email: string | null } {
-  const name = nameOf(person);
+function identity(person: OrganizationPerson, t?: RolesT): { id: string; name: string; email: string | null } {
+  // The list is ordered by the English name (byName); only what is shown reads in the person's language.
+  const name = person.display_name?.trim() || person.email || (t ? t('core.roles.name_unknown') : nameOf(person));
   return { id: person.user_id, name, email: person.email === name ? null : person.email };
 }
 
 /** What a person of an access group may do on its Sites, e.g. "Editor · Publish"; null without access to them. */
-function siteAccess(person: OrganizationPerson): string | null {
+function siteAccess(person: OrganizationPerson, t?: RolesT): string | null {
   const { internal = false, capabilities = [] } = person.group ?? {};
   const grant = internal ? internalSiteGrant(capabilities) : externalSiteGrant(capabilities);
   if (!grant) return null;
-  const level = grant.permission === 'admin' ? ROLE_LABELS.admin
-    : grant.content_limited ? `${SITE_ROLE_LABELS.editor} of chosen content`
-    : SITE_ROLE_LABELS[grant.permission === 'read' ? 'viewer' : grant.design ? 'builder' : 'editor'];
-  return [level, ...grant.capabilities.map(capability => SITE_CAPABILITY_LABELS[capability])].join(' · ');
+  const level = grant.permission === 'admin' ? organizationRoleName('admin', t)
+    : grant.content_limited ? (t ?? roleWords())('core.roles.site.editor_of_chosen', { role: siteRoleName('editor', t) })
+    : siteRoleName(grant.permission === 'read' ? 'viewer' : grant.design ? 'builder' : 'editor', t);
+  return [level, ...grant.capabilities.map(capability => siteCapabilityName(capability, t))].join(' · ');
 }

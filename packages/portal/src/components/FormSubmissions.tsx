@@ -14,6 +14,7 @@ import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 import {
   submissionsExportFileName, submissionsExportPartName, submissionsExportSummary, submissionsExportUrl, type SubmissionsExportFormat,
 } from './form-submissions-export-model';
+import { dateLocale, formsTranslator, hasFormsText, type Labels } from './forms-i18n';
 
 interface SubmissionRow {
   id: string;
@@ -34,9 +35,9 @@ interface SubmissionRow {
 
 interface SubmissionField { name: string; label: string; type: string }
 
-interface Props { siteId: string; formId: string; canWrite: boolean; showWebhookStatus: boolean; canReviewSpam?: boolean }
+interface Props { siteId: string; formId: string; canWrite: boolean; showWebhookStatus: boolean; canReviewSpam?: boolean; /** The component's words in the person's interface language; English when left out. */ labels?: Labels }
 
-/** Why the spam checks held a submission back, in words. */
+/** Why the spam checks held a submission back, in words (English; the catalog's `forms.submissions.spam_reason.*` carry every language). */
 export const SPAM_REASON_LABELS: Record<string, string> = {
   honeypot: 'filled in the hidden field',
   turnstile_missing: 'no Turnstile answer',
@@ -71,7 +72,9 @@ function saveBlob(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
-export default function FormSubmissions({ siteId, formId, canWrite, showWebhookStatus, canReviewSpam = false }: Props) {
+export default function FormSubmissions({ siteId, formId, canWrite, showWebhookStatus, canReviewSpam = false, labels }: Props) {
+  const t = formsTranslator(labels);
+  const spamReason = (reason: string) => hasFormsText(`forms.submissions.spam_reason.${reason}`) ? t(`forms.submissions.spam_reason.${reason}`) : SPAM_REASON_LABELS[reason] ?? reason;
   const [view, setView] = useState<View>('inbox');
   const [spamCount, setSpamCount] = useState<number | null>(null);
   const [rows, setRows] = useState<SubmissionRow[]>([]);
@@ -95,14 +98,14 @@ export default function FormSubmissions({ siteId, formId, canWrite, showWebhookS
       if (which === 'spam') url.searchParams.set('spam', 'only');
       const res = await fetch(url.toString());
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? `Load failed (${res.status})`);
+      if (!res.ok) throw new Error(data.error ?? t('forms.submissions.load_failed_status', { status: res.status }));
       setRows((r) => (after ? [...r, ...data.submissions] : data.submissions));
       if (Array.isArray(data.fields)) setFields(data.fields);
       if (typeof data.spam_count === 'number') setSpamCount(data.spam_count);
       setCursor(data.next_cursor);
       setCanExport(true);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Load failed');
+      setError(e instanceof Error ? e.message : t('forms.submissions.load_failed'));
     } finally {
       setLoading(false);
     }
@@ -130,7 +133,7 @@ export default function FormSubmissions({ siteId, formId, canWrite, showWebhookS
         const res: Response = await fetch(submissionsExportUrl(window.location.origin, siteId, formId, format, view, next));
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
-          throw new Error(data.error ?? `Export failed (${res.status})`);
+          throw new Error(data.error ?? t('forms.submissions.export_failed_status', { status: res.status }));
         }
         const count = Number(res.headers.get('Typeroll-Export-Rows') ?? 0);
         next = res.headers.get('Typeroll-Export-Next-Cursor');
@@ -140,9 +143,9 @@ export default function FormSubmissions({ siteId, formId, canWrite, showWebhookS
           saveBlob(await res.blob(), submissionsExportPartName(submissionsExportFileName(res.headers.get('Content-Disposition'), `submissions.${format}`), files));
         }
       } while (next);
-      setExportNote({ ok: true, text: submissionsExportSummary(total, files) });
+      setExportNote({ ok: true, text: submissionsExportSummary(total, files, t) });
     } catch (e) {
-      setExportNote({ ok: false, text: e instanceof Error ? e.message : 'Export failed' });
+      setExportNote({ ok: false, text: e instanceof Error ? e.message : t('forms.submissions.export_failed') });
     } finally {
       setExporting(null);
     }
@@ -155,54 +158,54 @@ export default function FormSubmissions({ siteId, formId, canWrite, showWebhookS
         method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ spam }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? `Update failed (${res.status})`);
+      if (!res.ok) throw new Error(data.error ?? t('forms.submissions.update_failed_status', { status: res.status }));
       setRows((r) => r.filter((x) => x.id !== id));
       setSpamCount((n) => (n === null ? n : Math.max(0, n + (spam ? 1 : -1))));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Update failed');
+      setError(e instanceof Error ? e.message : t('forms.submissions.update_failed'));
     }
   }
 
   async function remove(id: string) {
-    if (!await confirmInPage(dangerConfirmation('Delete this submission?', 'It is removed at once and cannot be restored.', 'Delete submission'))) return;
+    if (!await confirmInPage({ ...dangerConfirmation(t('forms.submissions.delete_title'), t('forms.submissions.delete_body'), t('forms.submissions.delete_confirm')), cancelLabel: t('forms.common.cancel') })) return;
     try {
       const res = await fetch(`/api/sites/${siteId}/forms/${encodeURIComponent(formId)}/submissions/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error(`Delete failed (${res.status})`);
+      if (!res.ok) throw new Error(t('forms.common.delete_failed_status', { status: res.status }));
       setRows((r) => r.filter((x) => x.id !== id));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Delete failed');
+      setError(e instanceof Error ? e.message : t('forms.common.delete_failed'));
     }
   }
 
   const tabs = canReviewSpam ? (
-    <div className="row" role="group" aria-label="Submissions view">
-      <button type="button" className={view === 'inbox' ? 'btn' : 'btn btn--secondary'} aria-pressed={view === 'inbox'} onClick={() => show('inbox')}>Inbox</button>
+    <div className="row" role="group" aria-label={t('forms.submissions.view_aria')}>
+      <button type="button" className={view === 'inbox' ? 'btn' : 'btn btn--secondary'} aria-pressed={view === 'inbox'} onClick={() => show('inbox')}>{t('forms.submissions.inbox')}</button>
       <button type="button" className={view === 'spam' ? 'btn' : 'btn btn--secondary'} aria-pressed={view === 'spam'} onClick={() => show('spam')}>
-        Spam{spamCount ? ` (${spamCount})` : ''}
+        {spamCount ? t('forms.submissions.spam_count', { count: spamCount }) : t('forms.submissions.spam')}
       </button>
     </div>
   ) : null;
   const exportControl = canExport ? (
-    <div className="row" role="group" aria-label="Export submissions" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
-      <span className="text-sm muted">Export {view === 'spam' ? 'spam' : 'the inbox'}:</span>
+    <div className="row" role="group" aria-label={t('forms.submissions.export_aria')} style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
+      <span className="text-sm muted">{t(view === 'spam' ? 'forms.submissions.export_spam' : 'forms.submissions.export_inbox')}</span>
       <button type="button" className="btn btn--secondary btn--sm" disabled={exporting !== null} onClick={() => exportAs('csv')}
-        title="For spreadsheets. A value that starts with =, +, - or @ gets a single quote in front, so it is never run as a formula.">
-        {exporting === 'csv' ? 'Exporting…' : 'CSV'}
+        title={t('forms.submissions.export_csv_title')}>
+        {exporting === 'csv' ? t('forms.submissions.exporting') : 'CSV'}
       </button>
       <button type="button" className="btn btn--secondary btn--sm" disabled={exporting !== null} onClick={() => exportAs('json')}
-        title="The values exactly as they were submitted.">
-        {exporting === 'json' ? 'Exporting…' : 'JSON'}
+        title={t('forms.submissions.export_json_title')}>
+        {exporting === 'json' ? t('forms.submissions.exporting') : 'JSON'}
       </button>
       {exportNote && <span className="text-sm" role="status" style={exportNote.ok ? undefined : { color: 'var(--color-danger)' }}>{exportNote.text}</span>}
     </div>
   ) : null;
   const spamNote = view === 'spam'
-    ? <p className="text-sm muted">Held back by the spam checks: not in the inbox, and no notifications, webhooks or app actions have run. Not spam moves a submission to the inbox and runs them. Spam is deleted after 30 days.</p>
+    ? <p className="text-sm muted">{t('forms.submissions.spam_note')}</p>
     : null;
 
-  if (loading && rows.length === 0) return <div className="stack-sm">{tabs}<p className="muted">Loading…</p></div>;
+  if (loading && rows.length === 0) return <div className="stack-sm">{tabs}<p className="muted">{t('forms.common.loading')}</p></div>;
   if (error) return <div className="stack-sm">{tabs}<p style={{ color: 'var(--color-danger)' }}>{error}</p></div>;
-  if (rows.length === 0) return <div className="stack-sm">{tabs}{spamNote}<p className="muted">{view === 'spam' ? 'No spam.' : 'No submissions yet.'}</p></div>;
+  if (rows.length === 0) return <div className="stack-sm">{tabs}{spamNote}<p className="muted">{t(view === 'spam' ? 'forms.submissions.no_spam' : 'forms.submissions.empty')}</p></div>;
 
   const fieldByName = new Map(fields.map((field) => [field.name, field]));
 
@@ -228,30 +231,30 @@ export default function FormSubmissions({ siteId, formId, canWrite, showWebhookS
               >
                 <ChevronDown className="submission-card__toggle-icon" size={18} aria-hidden />
                 <span className="submission-card__summary">
-                  <span className="submission-card__label">Submission {s.status === 'partial' && <em className="muted">(partial)</em>}</span>
-                  <time className="submission-card__time" dateTime={s.created_at}>{new Date(s.created_at).toLocaleString()}</time>
+                  <span className="submission-card__label">{t('forms.submissions.item')} {s.status === 'partial' && <em className="muted">{t('forms.submissions.partial')}</em>}</span>
+                  <time className="submission-card__time" dateTime={s.created_at}>{new Date(s.created_at).toLocaleString(dateLocale(labels))}</time>
                   {preview && <span className="submission-card__preview">{preview}</span>}
-                  {view === 'spam' && s.spam && <span className="text-sm muted submission-card__spam">{s.spam.reasons.map((reason) => SPAM_REASON_LABELS[reason] ?? reason).join(', ')}</span>}
+                  {view === 'spam' && s.spam && <span className="text-sm muted submission-card__spam">{s.spam.reasons.map(spamReason).join(', ')}</span>}
                 </span>
               </button>
               <div className="submission-card__actions">
                 {s.action_status && <span className={`text-sm submission-card__status submission-card__status--${s.action_status === 'done' ? 'delivered' : s.action_status === 'failed' ? 'failed' : 'pending'}`}>
-                  App actions: {{ pending: 'waiting', running: 'processing', failed: 'needs attention', notifying: 'completed; sending notifications', done: 'completed' }[s.action_status]}
+                  {t('forms.submissions.app_actions', { status: hasFormsText(`forms.submissions.action_status.${s.action_status}`) ? t(`forms.submissions.action_status.${s.action_status}`) : s.action_status })}
                 </span>}
                 {showWebhookStatus && s.webhook_deliveries?.map((delivery, index) => (
                   <span
                     key={`${delivery.webhook_id}-${index}`}
                     className={`text-sm submission-card__status submission-card__status--${delivery.status ?? 'pending'}`}
-                    title={delivery.last_error ?? `HTTP ${delivery.response_status ?? 'pending'}`}
+                    title={delivery.last_error ?? `HTTP ${delivery.response_status ?? t('forms.submissions.webhook_status.pending')}`}
                   >
-                    webhook: {delivery.status}
+                    {t('forms.submissions.webhook', { status: delivery.status ? (hasFormsText(`forms.submissions.webhook_status.${delivery.status}`) ? t(`forms.submissions.webhook_status.${delivery.status}`) : delivery.status) : '' })}
                   </span>
                 ))}
                 {canReviewSpam && (view === 'spam'
-                  ? <button type="button" className="btn btn--secondary" onClick={() => setSpam(s.id, false)}>Not spam</button>
-                  : <button type="button" className="btn btn--secondary" onClick={() => setSpam(s.id, true)}>Mark as spam</button>)}
+                  ? <button type="button" className="btn btn--secondary" onClick={() => setSpam(s.id, false)}>{t('forms.submissions.not_spam')}</button>
+                  : <button type="button" className="btn btn--secondary" onClick={() => setSpam(s.id, true)}>{t('forms.submissions.mark_spam')}</button>)}
                 {canWrite && (
-                  <button type="button" className="btn-icon" aria-label="Delete submission" onClick={() => remove(s.id)}>
+                  <button type="button" className="btn-icon" aria-label={t('forms.submissions.delete_confirm')} onClick={() => remove(s.id)}>
                     <Trash2 size={16} aria-hidden />
                   </button>
                 )}
@@ -264,16 +267,16 @@ export default function FormSubmissions({ siteId, formId, canWrite, showWebhookS
                   const consent = s.consents?.[key];
                   // A consent checkbox's label is its whole text; the row says
                   // "Consent" and shows the wording the visitor agreed to below.
-                  const label = consent || field?.type === 'gdpr_consent' ? 'Consent' : field?.label || key;
+                  const label = consent || field?.type === 'gdpr_consent' ? t('forms.submissions.consent') : field?.label || key;
                   return (
                     <div className="submission-data__row" key={key} data-field={key}>
-                      <dt title={`Field name: ${key}`}>
+                      <dt title={t('forms.submissions.field_name_title', { name: key })}>
                         {label}
                         {label !== key && <span className="muted text-sm submission-data__name" style={{ display: 'block', fontWeight: 400 }}>{key}</span>}
                       </dt>
                       <dd>
                         {formatSubmissionValue(value)}
-                        {consent && <span className="text-sm submission-data__consent" style={{ display: 'block', marginTop: '0.25rem' }} title="The consent text on the saved form when this answer arrived. A form changed but not yet published shows visitors its previous text.">Consent text on the saved form: “{consent.text}”</span>}
+                        {consent && <span className="text-sm submission-data__consent" style={{ display: 'block', marginTop: '0.25rem' }} title={t('forms.submissions.consent_title')}>{t('forms.submissions.consent_text', { text: consent.text })}</span>}
                       </dd>
                     </div>
                   );
@@ -283,7 +286,7 @@ export default function FormSubmissions({ siteId, formId, canWrite, showWebhookS
           </div>
         );
       })}
-      {cursor && <button className="btn" onClick={() => load(cursor, view)} disabled={loading}>{loading ? 'Loading…' : 'Load more'}</button>}
+      {cursor && <button className="btn" onClick={() => load(cursor, view)} disabled={loading}>{loading ? t('forms.common.loading') : t('forms.submissions.load_more')}</button>}
     </div>
   );
 }

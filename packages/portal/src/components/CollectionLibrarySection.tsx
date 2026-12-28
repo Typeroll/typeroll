@@ -8,10 +8,12 @@
 
 import { useEffect, useState } from 'react';
 import {
-  COLLECTION_KIND_LABELS, canInsertIntoPage, collectionApi, collectionPageHref, filterEntries, groupEntries, insertedLine, publisherOf,
+  canInsertIntoPage, collectionApi, collectionKindLabel, collectionPageHref, filterEntries, groupEntries, insertedLine, publisherOf, shownEntry,
   type CollectionEntryView, type CollectionInsertResult, type SaveKind,
 } from './collection-model';
 import { packageApiError, postWithScriptConsent } from './package-import-model';
+import { usePackageWords } from './package-words';
+import { useContentT } from './content-i18n';
 
 export interface EditorCollection {
   /** The entries, or null while loading or when the collection is not available. */
@@ -25,6 +27,7 @@ export interface EditorCollection {
 
 /** Load the collection once for the editor; `entries` stays null on 404 or failure. */
 export function useEditorCollection(siteId: string): EditorCollection {
+  const pt = usePackageWords();
   const [entries, setEntries] = useState<CollectionEntryView[] | null>(null);
   const api = collectionApi(siteId);
   useEffect(() => {
@@ -47,7 +50,7 @@ export function useEditorCollection(siteId: string): EditorCollection {
         body: JSON.stringify({ kind, id, ...Object.fromEntries(Object.entries(fields).filter(([, value]) => typeof value === 'string' && value.trim()).map(([key, value]) => [key, value!.trim()])) }),
       });
       const body = await response.json().catch(() => null) as { entry?: CollectionEntryView } | null;
-      if (!response.ok || !body?.entry) throw new Error(packageApiError(body, response.status, 'Saving to the collection').message);
+      if (!response.ok || !body?.entry) throw new Error(packageApiError(body, response.status, 'Saving to the collection', pt).message);
       const entry = body.entry;
       setEntries(list => list ? [...list.filter(item => item.id !== entry.id), entry] : list);
       return entry;
@@ -55,10 +58,10 @@ export function useEditorCollection(siteId: string): EditorCollection {
     async insertIntoPage(entryId, pageId, place) {
       // JavaScript in the entry is shown and allowed first (package_scripts_confirmation_required).
       const sent = await postWithScriptConsent(`${api}/${encodeURIComponent(entryId)}/insert`,
-        { target: 'page', page_id: pageId, ...(typeof place === 'string' ? { after_block_id: place } : place ? placeFields(place) : {}) });
+        { target: 'page', page_id: pageId, ...(typeof place === 'string' ? { after_block_id: place } : place ? placeFields(place) : {}) }, { words: pt });
       const response = sent.response;
       const body = sent.body as CollectionInsertResult | null;
-      if (!response.ok || !body?.report) throw new Error(packageApiError(body, response.status, 'Inserting').message);
+      if (!response.ok || !body?.report) throw new Error(packageApiError(body, response.status, 'Inserting', pt).message);
       return body;
     },
   };
@@ -122,10 +125,12 @@ interface SectionProps {
 
 /** The block library's Collection section. Renders nothing without entries to place. */
 export function CollectionLibrarySection({ siteId, entries, filter, onInsert, headingStyle, twinNotes }: SectionProps) {
+  const t = useContentT();
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
   if (!entries) return null;
-  const placeable = filterEntries(entries.filter(canInsertIntoPage), { query: filter, source: 'all' });
+  // Typeroll's built-ins are named in the person's language; what is inserted is the entry itself, by its id.
+  const placeable = filterEntries(entries.filter(canInsertIntoPage).map(entry => shownEntry(entry, t)), { query: filter, source: 'all' }, t);
   if (!placeable.length && !message) return null;
 
   async function insert(entry: CollectionEntryView) {
@@ -133,21 +138,21 @@ export function CollectionLibrarySection({ siteId, entries, filter, onInsert, he
     setMessage(null);
     try {
       const result = await onInsert(entry);
-      setMessage({ text: insertedLine(entry.name, result.report) });
+      setMessage({ text: insertedLine(entry.name, result.report, t) });
     } catch (caught) {
-      setMessage({ text: caught instanceof Error ? caught.message : 'Inserting failed.', error: true });
+      setMessage({ text: caught instanceof Error ? caught.message : t('content.collection.error.insert'), error: true });
     } finally { setBusy(null); }
   }
 
   return (
     <div style={{ marginTop: '1rem' }} data-library-group="collection">
-      <h4 style={headingStyle}>Collection</h4>
+      <h4 style={headingStyle}>{t('content.collection.library.title')}</h4>
       <p className="block-library__hint">
-        Shared by your organization. Inserts a copy at the Insert place and creates the styles it uses (never mapped to the nearest style).
-        {' '}<a href={collectionPageHref(siteId)} style={{ color: 'inherit' }}>Open the collection</a>
+        {t('content.collection.library.hint')}
+        {' '}<a href={collectionPageHref(siteId)} style={{ color: 'inherit' }}>{t('content.collection.library.open')}</a>
       </p>
       {message && <p className="block-library__hint" role={message.error ? 'alert' : 'status'} style={message.error ? { color: '#fca5a5' } : undefined}>{message.text}</p>}
-      {groupEntries(placeable).map(group => group.categories.map(category => (
+      {groupEntries(placeable, t).map(group => group.categories.map(category => (
         <div key={`${group.kind}:${category.category ?? ''}`} className="block-library__reusable">
           <span className="block-library__category">{group.label}{category.category ? ` · ${category.category}` : ''}</span>
           {category.entries.map(entry => {
@@ -155,11 +160,11 @@ export function CollectionLibrarySection({ siteId, entries, filter, onInsert, he
             return (
               <button key={entry.id} type="button" className="block-library__item" disabled={Boolean(busy)} onClick={() => void insert(entry)} title={entry.description}>
                 {entry.preview_url && <img src={entry.preview_url} alt="" loading="lazy" />}
-                <strong>{entry.name}<em className="block-library__kind">{COLLECTION_KIND_LABELS[entry.kind].one}</em></strong>
+                <strong>{entry.name}<em className="block-library__kind">{collectionKindLabel(entry.kind, 'one', t)}</em></strong>
                 {entry.description && <span>{entry.description}</span>}
                 {publisher && <span>{publisher.name}{publisher.verified ? ' ✓' : ''}</span>}
-                {twinNotes?.get(entry.id) && <span className="block-library__twin">{twinNotes.get(entry.id)}</span>}
-                {busy === entry.id && <span>Inserting…</span>}
+                {twinNotes?.get(entry.id) && <span className="block-library__twin">{siteListOf(entry.kind) === 'global_blocks' ? t('content.collection.library.twin_global_blocks') : siteListOf(entry.kind) === 'templates' ? t('content.collection.library.twin_templates') : twinNotes.get(entry.id)}</span>}
+                {busy === entry.id && <span>{t('content.collection.inserting')}</span>}
               </button>
             );
           })}

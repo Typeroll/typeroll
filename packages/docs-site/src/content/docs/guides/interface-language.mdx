@@ -1,0 +1,80 @@
+---
+title: Interface language
+description: Which languages Typeroll's portal, built-in assistant, e-mail and API answers are offered in, how a person chooses theirs, and how it differs from the language of a Site.
+---
+
+Typeroll's interface is offered in **English, Swedish, Spanish, German, French
+and Dutch**. Two languages are kept apart:
+
+- **Your interface language** decides the words in the portal and the
+  built-in assistant. Each person chooses their own.
+- **The Site's language** decides what visitors read: form messages, the
+  default texts of a new form, and pages an outside person opens through a
+  link. It is set in the Site's settings.
+
+A Swedish editor can therefore work in Swedish on a French Site. The editor's
+menus are Swedish; the Site's visitors read French.
+
+## Choose your language
+
+Open the user menu and choose a language under **Language**. The choice is
+stored on your account and follows you to other devices. Until you choose,
+Typeroll uses the first language your browser asks for that it offers, and
+English otherwise.
+
+The whole portal follows the choice, including the names, fields and help of
+the built-in block types. Three things stay as they are written:
+
+- content, and the names people gave to Sites, pages, block types and fields;
+- names from other products, such as Cloudflare's and GitHub's own menu words;
+- technical details meant for a developer or support, such as diagnostics.
+
+When you turn a block into a block type of your own, its field labels are
+stored in your language. They are yours to rename afterwards.
+
+## With a shared account
+
+A Typeroll installation can use another service for sign-in and access, as
+Typeroll Cloud does with Pulsello. The language then belongs to that account
+and is shared with the service's other apps: choose it in either place and
+both follow. Typeroll takes the account's language when you sign in and
+follows a later change on the next page you open. When the shared bar at the
+top has **Language** in its account menu, you choose it there, and the user
+menu has no selector of its own.
+
+If the account service cannot be reached when you choose, Typeroll keeps your
+choice in that browser and saves it to the account once the service answers.
+[Self-hosting](../self-hosting/#the-persons-interface-language-optional)
+describes the contract.
+
+## E-mail
+
+E-mail to a person is written in that person's language. When the recipient
+has not chosen one, a message about a Site uses the Site's language, and
+other messages use English.
+
+## API and MCP
+
+API answers are English unless the request says otherwise. Send
+`Accept-Language` with the person's language and the texts a person reads are
+given in the first language of it that Typeroll offers:
+
+- `error`, `message`, `warning` and `reason`;
+- the entries of `errors`, `warnings`, `problems`, `blockers`, `issues` and
+  `notes`;
+- `visibility.message` of a write.
+
+`code` and every other field are the same in all languages, so decide on
+`code`, never on the text. Errors about the request itself (an unknown field,
+a wrong type), diagnostics and MCP tool texts are always English. The
+assistant's conversations are described under
+[Assistant conversations](../../technical/assistant-conversations/#language).
+
+## The words
+
+One term list per language keeps the words the same across the portal, the
+app, the assistant and e-mail: a Site is always "sajt" in Swedish and a form
+response always "svar". The lists are in `packages/shared/src/i18n/terms/`
+and the portal's texts in `packages/portal/src/i18n/catalogs/`. A check in the
+test suite fails when a text uses another word for a listed term, misses a
+translation or drops a placeholder.

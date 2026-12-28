@@ -31,12 +31,13 @@ test('a new site asks for its language, starting from the browser language', asy
     const page = await context.newPage();
     await gotoReady(page, '/app/sites/new');
     const scratch = page.locator('form[action="/api/sites/create"]:not(#demo)');
-    const language = scratch.getByLabel('Site language', { exact: true });
+    // The labels follow the interface language, which the person may have chosen in another spec.
+    const language = scratch.locator('select[name="language"]');
     await expect(language).toBeVisible();
     // The default organization's sites decide first; Swedish wins only without them.
     expect(await language.inputValue()).toMatch(/^[a-z]{2}/);
-    await expect(language.locator('option[value="sv"]')).toHaveText('Swedish (svenska)');
-    await expect(scratch.getByText('cookie banner, the 404 page, form messages')).toBeVisible();
+    await expect(language.locator('option[value="sv"]')).toHaveText(/svenska/);
+    await expect(scratch.locator('#language-help')).toHaveText(/404/);
   } finally { await context.close(); }
 });
 

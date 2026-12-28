@@ -10,7 +10,10 @@ import SiteInviteAccept from '../../components/SiteInviteAccept.tsx';
 import { externalAccessActive } from '../../lib/access-provider';
 import { getSessionIdentity } from '../../lib/auth';
 import { describeSiteInvite, siteInviteTokenFromInput } from '../../lib/site-members';
-import { SITE_CAPABILITY_LABELS, SITE_ROLE_DESCRIPTIONS, SITE_ROLE_LABELS } from '@typeroll/shared';
+import { siteCapabilityName, siteRoleDescription, siteRoleName } from '../../i18n/roles';
+import { corePage } from '../../i18n/core-page';
+import { coreLabels } from '../../i18n/core';
+import { around } from '../../i18n/around';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 // Not no-referrer: the browser then sends `Origin: null` with the sign-out form, which the origin check refuses.
@@ -21,50 +24,52 @@ const invite = token && !managed ? await describeSiteInvite(token) : null;
 const here = `/join/site?invite=${encodeURIComponent(token)}`;
 const identity = await getSessionIdentity(Astro.cookies);
 if (!managed && identity && !identity.emailVerified) return Astro.redirect(`/verify-email?next=${encodeURIComponent(here)}`);
+const { language, t } = corePage(Astro);
+const [beforeInvited, afterInvited] = around(invite ? t('core.join.site.body', { organization: invite.organization_name }) : '', 'address');
 const emailMatches = identity && invite ? identity.email.trim().toLowerCase() === invite.email : false;
 ---
-<MarketingLayout title="Site invitation — Typeroll">
+<MarketingLayout title={t('core.join.site.title')}>
   {managed ? <ManagedInvitation signedIn={!!identity?.emailVerified} /> : <section class="container--narrow" style="padding: 4rem 1.5rem;">
     <div class="card stack" data-site-invite>
       {!invite ? (
         <>
-          <h1 style="font-size: 1.5rem;">This invitation is not valid</h1>
-          <p class="muted">Check that you opened the whole link from the email, or ask the person who invited you for a new invitation.</p>
+          <h1 style="font-size: 1.5rem;">{t('core.join.invalid')}</h1>
+          <p class="muted">{t('core.join.site.invalid_body')}</p>
         </>
       ) : invite.state !== 'active' ? (
         <>
-          <h1 style="font-size: 1.5rem;">{invite.state === 'used' ? 'This invitation has been used' : invite.state === 'expired' ? 'This invitation has expired' : 'This invitation was withdrawn'}</h1>
-          <p class="muted">{invite.state === 'used' ? 'Sign in to open the site.' : `Ask ${invite.organization_name} for a new invitation to ${invite.site_name}.`}</p>
-          {invite.state === 'used' && <a class="btn" href="/app">Go to your sites</a>}
+          <h1 style="font-size: 1.5rem;">{invite.state === 'used' ? t('core.join.used') : invite.state === 'expired' ? t('core.join.expired') : t('core.join.withdrawn')}</h1>
+          <p class="muted">{invite.state === 'used' ? t('core.join.site.used_body') : t('core.join.site.ask_new', { organization: invite.organization_name, site: invite.site_name })}</p>
+          {invite.state === 'used' && <a class="btn" href="/app">{t('core.join.site.your_sites')}</a>}
         </>
       ) : (
         <>
           <div>
-            <h1 style="font-size: 1.5rem; margin-bottom: 0.25rem;">You are invited to {invite.site_name}</h1>
-            <p class="muted">{invite.organization_name} invited <strong>{invite.email}</strong> to work on this site in Typeroll. You get access to this site only, not to the organization’s other sites or settings.</p>
+            <h1 style="font-size: 1.5rem; margin-bottom: 0.25rem;">{t('core.join.site.heading', { site: invite.site_name })}</h1>
+            <p class="muted">{beforeInvited}<strong>{invite.email}</strong>{afterInvited}</p>
           </div>
           <dl class="site-invite__terms">
-            <dt>Role</dt>
-            <dd><strong>{SITE_ROLE_LABELS[invite.role]}</strong> — {SITE_ROLE_DESCRIPTIONS[invite.role]}</dd>
-            {invite.content_types && <><dt>Can change</dt><dd>{invite.content_types.map(type => type.label).join(', ') || 'Nothing yet'}. Everything else on the site is read-only.</dd></>}
-            {invite.capabilities.length > 0 && <><dt>Also</dt><dd>{invite.capabilities.map(capability => SITE_CAPABILITY_LABELS[capability]).join(', ')}</dd></>}
+            <dt>{t('core.join.role')}</dt>
+            <dd><strong>{siteRoleName(invite.role, t)}</strong> — {siteRoleDescription(invite.role, t)}</dd>
+            {invite.content_types && <><dt>{t('core.join.site.can_change')}</dt><dd>{t('core.join.site.can_change_value', { types: invite.content_types.map(type => type.label).join(', ') || t('core.join.site.nothing_yet') })}</dd></>}
+            {invite.capabilities.length > 0 && <><dt>{t('core.join.site.also')}</dt><dd>{invite.capabilities.map(capability => siteCapabilityName(capability, t)).join(', ')}</dd></>}
           </dl>
           {!identity ? (
             <div class="stack">
-              <a class="btn" href={`/login?mode=signup&next=${encodeURIComponent(here)}`} style="justify-content: center;">Create an account</a>
-              <a class="btn btn--secondary" href={`/login?next=${encodeURIComponent(here)}`} style="justify-content: center;">Sign in</a>
-              <p class="muted text-sm">Use {invite.email}. The invitation works only for that address.</p>
+              <a class="btn" href={`/login?mode=signup&next=${encodeURIComponent(here)}`} style="justify-content: center;">{t('core.join.create_account')}</a>
+              <a class="btn btn--secondary" href={`/login?next=${encodeURIComponent(here)}`} style="justify-content: center;">{t('core.common.sign_in')}</a>
+              <p class="muted text-sm">{t('core.join.use_address', { address: invite.email })}</p>
             </div>
           ) : !emailMatches ? (
             <div class="stack">
-              <p role="alert">You are signed in as {identity.email}. This invitation is for {invite.email}. Sign out to continue with {invite.email}; you come back to this invitation.</p>
+              <p role="alert">{t('core.join.wrong_account', { current: identity.email, invited: invite.email })}</p>
               <form method="POST" action="/api/auth/logout">
                 <input type="hidden" name="next" value={here} />
-                <button type="submit" class="btn btn--secondary">Sign out and continue</button>
+                <button type="submit" class="btn btn--secondary">{t('core.join.sign_out_continue')}</button>
               </form>
             </div>
           ) : (
-            <SiteInviteAccept client:load token={token} siteName={invite.site_name} />
+            <SiteInviteAccept client:load token={token} siteName={invite.site_name} labels={coreLabels(language, 'join')} />
           )}
         </>
       )}

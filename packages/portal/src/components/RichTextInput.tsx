@@ -2,6 +2,7 @@ import { useContext, useEffect, useRef, useState } from 'react';
 import { Bold, Italic, Link as LinkIcon, List, ListOrdered, Unlink } from 'lucide-react';
 import { QUOTE_STYLE_IDS, quoteElements, STYLE_ID_PATTERN, styleClassName, stylesForTarget } from '@typeroll/shared';
 import { SiteStylesContext } from './editor-context';
+import { useContentT } from './content-i18n';
 import { cleanPasted, insertClean, liftFromQuote, pastedPlainText, quoteSelection, unquoteSelection } from '../lib/rich-text-dom';
 
 const STYLED_TAGS = new Set(['P', 'H2', 'H3', 'H4', 'LI', 'UL', 'OL', 'BLOCKQUOTE']);
@@ -41,6 +42,7 @@ export function editableHtml(html: string): string {
 }
 
 export default function RichTextInput({ id, label, required, value, onChange }: { id: string; label: string; required?: boolean; value: string; onChange: (html: string) => void }) {
+  const t = useContentT();
   const editor = useRef<HTMLDivElement>(null);
   const selection = useRef<Range | null>(null);
   const [linkOpen, setLinkOpen] = useState(false);
@@ -124,38 +126,38 @@ export default function RichTextInput({ id, label, required, value, onChange }: 
     emit();
   };
   if (sourceMode) return <div>
-    <p style={{ fontSize: '0.875rem' }}>This text uses HTML the visual editor cannot keep, such as custom classes, images or tables, so it is edited as source. To make it editable, rebuild it with headings, text, image and button blocks.</p>
+    <p style={{ fontSize: '0.875rem' }}>{t('content.fields.rich_text.source_note')}</p>
     <textarea id={id} aria-label={label} aria-required={required || undefined} value={value} onChange={event => onChange(event.target.value)} rows={10} style={{ width: '100%', minWidth: 0, boxSizing: 'border-box', fontFamily: 'monospace', padding: 12, background: '#19191f', color: '#eee', border: '1px solid #3a3a42', borderRadius: 6 }} />
   </div>;
   const keepSelection = (event: { preventDefault: () => void }) => event.preventDefault();
   return <div className="rich-text-input">
-    <div role="toolbar" aria-label="Text formatting" className="rich-text-input__toolbar">
-      <select aria-label="Paragraph style" value={blockStyle} onMouseDown={() => {
+    <div role="toolbar" aria-label={t('content.fields.rich_text.toolbar')} className="rich-text-input__toolbar">
+      <select aria-label={t('content.fields.rich_text.paragraph_style')} value={blockStyle} onMouseDown={() => {
         const current = window.getSelection();
         if (current?.rangeCount && editor.current?.contains(current.anchorNode)) selection.current = current.getRangeAt(0).cloneRange();
       }} onChange={e => {
         if (selection.current) { editor.current?.focus(); const current = window.getSelection(); current?.removeAllRanges(); current?.addRange(selection.current); }
         applyBlockStyle(e.target.value);
       }} className="rich-text-input__style">
-        <option value="p">Paragraph</option>
-        <option value="h2">Heading 2</option>
-        <option value="h3">Heading 3</option>
-        <option value="h4">Heading 4</option>
-        <option value="quote">Quote</option>
-        {textStyles.length > 0 && <optgroup label="Text styles">
+        <option value="p">{t('content.fields.rich_text.paragraph')}</option>
+        <option value="h2">{t('content.fields.shared.heading', { level: 2 })}</option>
+        <option value="h3">{t('content.fields.shared.heading', { level: 3 })}</option>
+        <option value="h4">{t('content.fields.shared.heading', { level: 4 })}</option>
+        <option value="quote">{t('content.fields.rich_text.quote')}</option>
+        {textStyles.length > 0 && <optgroup label={t('content.fields.rich_text.text_styles')}>
           {textStyles.map(style => <option key={style.id} value={`style:${style.id}`}>{style.name}</option>)}
         </optgroup>}
-        {blockStyle.startsWith('style:') && !textStyles.some(style => `style:${style.id}` === blockStyle) && <option value={blockStyle}>Missing style ({blockStyle.slice(6)})</option>}
+        {blockStyle.startsWith('style:') && !textStyles.some(style => `style:${style.id}` === blockStyle) && <option value={blockStyle}>{t('content.fields.rich_text.missing_style', { id: blockStyle.slice(6) })}</option>}
       </select>
       {/* Compact icon buttons, named for assistive technology and shown as a
           tooltip. They stay together on one row; a narrow panel puts the
           paragraph style above them. */}
       <span className="rich-text-input__actions">
         {FORMAT_ACTIONS.map(({ label: name, hint, action, Icon }) =>
-          <button key={action} type="button" className="rich-text-input__button" aria-label={name} title={hint} onMouseDown={keepSelection} onClick={() => command(action)}>
+          <button key={action} type="button" className="rich-text-input__button" aria-label={t(name)} title={t(hint)} onMouseDown={keepSelection} onClick={() => command(action)}>
             <Icon size={16} aria-hidden="true" />
           </button>)}
-        <button type="button" className="rich-text-input__button" aria-label="Link" title="Link" aria-expanded={linkOpen} onMouseDown={keepSelection} onClick={() => {
+        <button type="button" className="rich-text-input__button" aria-label={t('content.fields.rich_text.link')} title={t('content.fields.rich_text.link')} aria-expanded={linkOpen} onMouseDown={keepSelection} onClick={() => {
           const current = window.getSelection();
           selection.current = current?.rangeCount && editor.current?.contains(current.anchorNode) ? current.getRangeAt(0).cloneRange() : null;
           // Editing an existing link starts from its address.
@@ -166,12 +168,12 @@ export default function RichTextInput({ id, label, required, value, onChange }: 
         }}><LinkIcon size={16} aria-hidden="true" /></button>
       </span>
     </div>
-    {linkOpen && <div className="rich-text-input__link"><input aria-label="Link URL" placeholder="https:// or /page" value={href} onChange={e => setHref(e.target.value)} /><button type="button" onClick={() => {
+    {linkOpen && <div className="rich-text-input__link"><input aria-label={t('content.fields.rich_text.link_url')} placeholder={t('content.fields.rich_text.link_placeholder')} value={href} onChange={e => setHref(e.target.value)} /><button type="button" onClick={() => {
       if (!/^(https?:|mailto:|tel:|\/|#)/i.test(href) || href.startsWith('//')) return;
       editor.current?.focus();
       if (selection.current) { const current = window.getSelection(); current?.removeAllRanges(); current?.addRange(selection.current); }
       command('createLink', href); setLinkOpen(false); setHref('');
-    }}>Apply</button><button type="button" aria-label="Remove link" title="Remove link" onClick={() => {
+    }}>{t('content.common.apply')}</button><button type="button" aria-label={t('content.fields.rich_text.remove_link')} title={t('content.fields.rich_text.remove_link')} onClick={() => {
       editor.current?.focus();
       const range = selection.current;
       // A caret inside a link removes that whole link.
@@ -180,7 +182,7 @@ export default function RichTextInput({ id, label, required, value, onChange }: 
       if (range && node instanceof HTMLAnchorElement) range.selectNode(node);
       if (range) { const current = window.getSelection(); current?.removeAllRanges(); current?.addRange(range); }
       command('unlink'); setLinkOpen(false); setHref('');
-    }}><Unlink size={16} aria-hidden="true" /></button><button type="button" onClick={() => setLinkOpen(false)}>Cancel</button></div>}
+    }}><Unlink size={16} aria-hidden="true" /></button><button type="button" onClick={() => setLinkOpen(false)}>{t('content.common.cancel')}</button></div>}
 
     <div id={id} className="rich-text-editor" aria-label={label} aria-required={required || undefined} ref={editor} contentEditable suppressContentEditableWarning role="textbox" aria-multiline="true"
       onInput={() => { dirty.current = true; emit(); }} onBlur={emit}
@@ -211,11 +213,12 @@ export default function RichTextInput({ id, label, required, value, onChange }: 
   </div>;
 }
 
+// Each action's name and tooltip, as keys of the content catalog.
 const FORMAT_ACTIONS = [
-  { label: 'Bold', hint: 'Bold (⌘B / Ctrl+B)', action: 'bold', Icon: Bold },
-  { label: 'Italic', hint: 'Italic (⌘I / Ctrl+I)', action: 'italic', Icon: Italic },
-  { label: 'Bulleted list', hint: 'Bulleted list', action: 'insertUnorderedList', Icon: List },
-  { label: 'Numbered list', hint: 'Numbered list', action: 'insertOrderedList', Icon: ListOrdered },
+  { label: 'content.fields.rich_text.bold', hint: 'content.fields.rich_text.bold_hint', action: 'bold', Icon: Bold },
+  { label: 'content.fields.rich_text.italic', hint: 'content.fields.rich_text.italic_hint', action: 'italic', Icon: Italic },
+  { label: 'content.fields.rich_text.bulleted_list', hint: 'content.fields.rich_text.bulleted_list', action: 'insertUnorderedList', Icon: List },
+  { label: 'content.fields.rich_text.numbered_list', hint: 'content.fields.rich_text.numbered_list', action: 'insertOrderedList', Icon: ListOrdered },
 ] as const;
 
 // The editable text matches the inspector's other inputs; touch screens get

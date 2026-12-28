@@ -16,7 +16,9 @@
 // whether their DNS change has landed yet. The component fetches GET /domain
 // on mount and re-fetches after every mutation.
 
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
+import { clientTranslator, type ClientTranslator, type Labels } from '../i18n/client';
 import { classifyHostname, pickCanonical } from '../lib/domain-pair';
 import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 
@@ -57,12 +59,23 @@ interface Props {
   fallbackUrl?: string;
   /** Whether this person may publish the site. Without it the domain is set without publishing (auto_deploy: false). */
   canPublish?: boolean;
+  /** The component's words in the person's interface language (labelsFor(language, 'site.domains.', 'site.common.')); English when left out. */
+  labels?: Labels;
+}
+
+/** A translated sentence with elements in place of its {name} markers. */
+function rich(text: string, parts: Record<string, ReactNode>): ReactNode[] {
+  return text.split(/(\{\w+\})/).map((piece, index) => {
+    const name = /^\{(\w+)\}$/.exec(piece)?.[1];
+    return name && name in parts ? <Fragment key={index}>{parts[name]}</Fragment> : piece;
+  });
 }
 
 /** Shown instead of Remove domain to an administrator who may not publish: removal changes what is live. */
-export const DOMAIN_REMOVAL_NO_PUBLISH_TEXT = 'Removing the domain changes what visitors reach there, which needs the publish permission. Ask someone who can publish this site.';
+export const DOMAIN_REMOVAL_NO_PUBLISH_TEXT = english['site.domains.remove_needs_publish'];
 
-export default function DomainManager({ siteId, fallbackUrl, canPublish = true }: Props) {
+export default function DomainManager({ siteId, fallbackUrl, canPublish = true, labels }: Props) {
+  const t = useMemo(() => clientTranslator(english, labels), [labels]);
   const [state, setState] = useState<DomainState | null | undefined>(undefined);  // undefined = loading
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,7 +114,7 @@ export default function DomainManager({ siteId, fallbackUrl, canPublish = true }
     setError(null);
     try {
       const res = await fetch(`/api/sites/${siteId}/domain`);
-      if (!res.ok) throw new Error(`Failed to load domain (${res.status})`);
+      if (!res.ok) throw new Error(t('site.domains.load_failed', { status: res.status }));
       const body = await res.json() as { domain: DomainState | null };
       setState(body.domain);
     } catch (e) {
@@ -156,7 +169,7 @@ export default function DomainManager({ siteId, fallbackUrl, canPublish = true }
 
   // Loading state
   if (state === undefined) {
-    return <div style={{ color: 'var(--color-text-light)', fontSize: '0.9rem' }}>Loading domain status…</div>;
+    return <div style={{ color: 'var(--color-text-light)', fontSize: '0.9rem' }}>{t('site.domains.loading')}</div>;
   }
 
   // No domain configured — the "Add a custom domain" entry point.
@@ -165,47 +178,38 @@ export default function DomainManager({ siteId, fallbackUrl, canPublish = true }
       <div className="stack">
         {fallbackUrl && (
           <p className="muted text-sm">
-            You're developing on{' '}
-            <a href={fallbackUrl} target="_blank" rel="noopener"><code>{fallbackUrl}</code></a>{' '}
-            — an internal address that's kept out of Google. When you're ready to go
-            public, enter your real domain below.
+            {rich(t('site.domains.developing_on'), { url: <a href={fallbackUrl} target="_blank" rel="noopener"><code>{fallbackUrl}</code></a> })}
           </p>
         )}
         <div className="text-sm" style={{
           padding: '0.6rem 0.85rem', background: 'var(--color-surface)',
           border: '1px solid var(--color-border)', borderRadius: '0.5rem',
         }}>
-          <strong>How going live works</strong>
+          <strong>{t('site.domains.how_title')}</strong>
           <ol style={{ margin: '0.35rem 0 0', paddingLeft: '1.25rem' }}>
-            <li>Enter your domain here — we instantly republish your site with it as
-              the canonical address (sitemap, links, social cards all use it).</li>
-            <li><strong>Then</strong> point your domain's DNS at us (we'll show the exact
-              record). Doing DNS last means your published site already has the right
-              address baked in — visitors and Google never see the internal one.</li>
+            <li>{t('site.domains.how_step_1')}</li>
+            <li>{rich(t('site.domains.how_step_2'), { then: <strong>{t('site.domains.how_then')}</strong> })}</li>
           </ol>
         </div>
         <form onSubmit={onAdd} className="stack">
           <div className="field">
-            <label>Your domain</label>
+            <label>{t('site.domains.your_domain')}</label>
             <input
               name="hostname"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="example.com or www.example.com"
+              placeholder={t('site.domains.placeholder')}
               autoComplete="off"
               disabled={busy}
               required
             />
             <p className="muted text-sm">
-              Type either the apex (<code>example.com</code>) or the www variant
-              (<code>www.example.com</code>) — we'll register <strong>both</strong> with
-              Cloudflare Pages so neither variant returns a 522 error. You don't need
-              DNS in place yet; that's the last step.
+              {rich(t('site.domains.input_help'), { apex: <code>example.com</code>, www: <code>www.example.com</code>, both: <strong>{t('site.domains.both')}</strong> })}
             </p>
           </div>
 
           {inputPick && inputPick.alias && (
-            <RegisterPreview pick={inputPick} prefer={prefer} setPrefer={setPrefer} />
+            <RegisterPreview pick={inputPick} prefer={prefer} setPrefer={setPrefer} t={t} />
           )}
 
           {inputPick && !inputPick.alias && (
@@ -215,12 +219,11 @@ export default function DomainManager({ siteId, fallbackUrl, canPublish = true }
               borderRadius: '0.375rem',
               border: '1px solid var(--color-border)',
             }}>
-              ℹ <code>{inputPick.canonical}</code> looks like a subdomain. We'll register it
-              as-is — no apex/www pair. (Type the apex if you want the pair flow.)
+              {rich(t('site.domains.subdomain_note'), { hostname: <code>{inputPick.canonical}</code> })}
             </p>
           )}
 
-          {!canPublish && <p className="muted text-sm">The domain is set without publishing. Someone who can publish this site publishes it with the new address.</p>}
+          {!canPublish && <p className="muted text-sm">{t('site.domains.no_publish_note')}</p>}
           {canPublish && <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-start', cursor: 'pointer' }}>
             <input
               type="checkbox"
@@ -230,12 +233,10 @@ export default function DomainManager({ siteId, fallbackUrl, canPublish = true }
               disabled={busy}
             />
             <span className="text-sm">
-              <strong>Publish now</strong> <span className="muted">(recommended)</span>
+              <strong>{t('site.domains.publish_now')}</strong> <span className="muted">{t('site.domains.recommended')}</span>
               <br />
               <span className="muted text-sm">
-                Republish immediately so the new domain is baked into your live site as
-                the canonical address. Uncheck only if you have unpublished drafts you
-                don't want to ship yet — you can publish later from the deploy panel.
+                {t('site.domains.publish_now_help')}
               </span>
             </span>
           </label>}
@@ -243,7 +244,7 @@ export default function DomainManager({ siteId, fallbackUrl, canPublish = true }
           {error && <p className="text-sm" style={{ color: 'var(--color-danger)' }}>⚠ {error}</p>}
           <div>
             <button className="btn btn-primary" type="submit" disabled={busy || !input.trim()}>
-              {busy ? (autoDeploy ? 'Setting up + publishing…' : 'Setting up…') : (autoDeploy ? 'Use this domain + publish' : 'Use this domain')}
+              {busy ? t(autoDeploy ? 'site.domains.setting_up_publishing' : 'site.domains.setting_up') : t(autoDeploy ? 'site.domains.use_publish' : 'site.domains.use')}
             </button>
           </div>
         </form>
@@ -257,10 +258,10 @@ export default function DomainManager({ siteId, fallbackUrl, canPublish = true }
   const dnsOk = state.status === 'verified' || state.status === 'live';
   return (
     <div className="stack">
-      <DomainBadge status={state.status} />
+      <DomainBadge status={state.status} t={t} />
 
       <p className="text-sm">
-        <strong>Domain:</strong> <code>{state.hostname}</code>
+        <strong>{t('site.domains.domain_label')}</strong> <code>{state.hostname}</code>
         {state.alias && (
           <>
             {' '}<span className="muted">+</span> <code>{state.alias.hostname}</code>{' '}
@@ -272,23 +273,18 @@ export default function DomainManager({ siteId, fallbackUrl, canPublish = true }
       </p>
 
       <p className="muted text-sm">
-        This is your site's canonical address — it's baked into your published
-        sitemap, page links, and social cards.{' '}
-        {dnsOk
-          ? 'DNS is verified, so it\'s serving live.'
-          : 'It goes live for visitors as soon as your DNS points at us (below).'}
+        {t('site.domains.canonical_note')}{' '}
+        {t(dnsOk ? 'site.domains.dns_verified' : 'site.domains.goes_live')}
       </p>
 
       {deployJob?.job_id && (
         <p className="muted text-sm">
-          ↻ Republish queued (job <code>{deployJob.job_id}</code>) so the canonical
-          URLs + sitemap reflect this domain.
+          {rich(t('site.domains.republish_queued'), { job: <code>{deployJob.job_id}</code> })}
         </p>
       )}
       {deployJob?.error && (
         <p className="text-sm" style={{ color: 'var(--color-danger)' }}>
-          ⚠ Republish failed to enqueue: {deployJob.error}. Trigger a deploy
-          manually from the deploy panel to refresh canonical URLs.
+          {t('site.domains.republish_failed', { error: deployJob.error })}
         </p>
       )}
 
@@ -299,35 +295,31 @@ export default function DomainManager({ siteId, fallbackUrl, canPublish = true }
           borderRadius: '0.375rem',
           padding: '0.5rem 0.75rem',
         }}>
-          <strong>Sister hostname status:</strong> {state.alias.hostname} is{' '}
-          <strong>{state.alias.status}</strong>.
+          <strong>{t('site.domains.sister_label')}</strong>{' '}
+          {rich(t('site.domains.sister_status', { hostname: state.alias.hostname }), { status: <strong>{t(`site.domains.status.${state.alias.status}`)}</strong> })}
           {state.alias.failure_reason && (
             <span style={{ color: 'var(--color-danger)' }}> {state.alias.failure_reason}</span>
           )}
           {state.alias.status === 'pending' && (state.alias.requirements?.length ? (
-            <span className="muted"> Add the DNS records listed below for this hostname too.</span>
+            <span className="muted"> {t('site.domains.sister_records')}</span>
           ) : (
-            <span className="muted"> Point a CNAME at <code>{state.dns_target}</code> for this
-            hostname too — until it resolves, visitors who type it get a 522.</span>
+            <span className="muted"> {rich(t('site.domains.sister_cname'), { target: <code>{state.dns_target}</code> })}</span>
           ))}
         </p>
       )}
 
       {!dnsOk && state.status !== 'failed' && (
-        <PendingInstructions state={state} fallbackUrl={fallbackUrl} />
+        <PendingInstructions state={state} fallbackUrl={fallbackUrl} t={t} />
       )}
 
       {dnsOk && (
         <p className="text-sm">
-          ✓ Serving at{' '}
-          <a href={`https://${state.hostname}`} target="_blank" rel="noopener">
-            https://{state.hostname}
-          </a>.
+          {rich(t('site.domains.serving_at'), { url: <a href={`https://${state.hostname}`} target="_blank" rel="noopener">https://{state.hostname}</a> })}
         </p>
       )}
 
       {state.status === 'failed' && (
-        <FailedInstructions reason={state.failure_reason} />
+        <FailedInstructions reason={state.failure_reason} t={t} />
       )}
 
       {error && <p className="text-sm" style={{ color: 'var(--color-danger)' }}>⚠ {error}</p>}
@@ -340,30 +332,31 @@ export default function DomainManager({ siteId, fallbackUrl, canPublish = true }
             onClick={() => void callApi('/poll')}
             disabled={busy}
           >
-            {busy ? 'Checking…' : 'Check DNS status'}
+            {busy ? t('site.domains.checking') : t('site.domains.check_dns')}
           </button>
         )}
         {canPublish && <button
           className="btn btn-ghost"
           type="button"
           onClick={async () => {
-            if (await confirmInPage(dangerConfirmation(`Remove ${state.hostname}?`, 'Your live URL will revert to the fallback.', 'Remove domain'))) {
+            if (await confirmInPage(dangerConfirmation(t('site.domains.remove_title', { hostname: state.hostname }), t('site.domains.remove_body'), t('site.domains.remove_domain')))) {
               void callApi('', { method: 'DELETE' });
             }
           }}
           disabled={busy}
         >
-          Remove domain
+          {t('site.domains.remove_domain')}
         </button>}
       </div>
-      {!canPublish && <p className="muted text-sm" role="note">{DOMAIN_REMOVAL_NO_PUBLISH_TEXT}</p>}
+      {!canPublish && <p className="muted text-sm" role="note">{t('site.domains.remove_needs_publish')}</p>}
     </div>
   );
 }
 
 function RegisterPreview({
-  pick, prefer, setPrefer,
+  pick, prefer, setPrefer, t,
 }: {
+  t: ClientTranslator;
   pick: { canonical: string; alias: string | null; registrations: string[] };
   prefer: 'apex' | 'www';
   setPrefer: (v: 'apex' | 'www') => void;
@@ -380,17 +373,17 @@ function RegisterPreview({
       gap: '0.5rem',
     }}>
       <div className="text-sm">
-        <strong>Both will be registered on Cloudflare Pages:</strong>
+        <strong>{t('site.domains.both_registered')}</strong>
         <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.25rem' }}>
-          <li><code>{pick.canonical}</code> <span className="muted">(canonical)</span></li>
-          <li><code>{pick.alias}</code> <span className="muted">(301 redirects to canonical)</span></li>
+          <li><code>{pick.canonical}</code> <span className="muted">{t('site.domains.canonical_tag')}</span></li>
+          <li><code>{pick.alias}</code> <span className="muted">{t('site.domains.redirect_tag')}</span></li>
         </ul>
       </div>
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-        <span className="text-sm muted">Canonical:</span>
+        <span className="text-sm muted">{t('site.domains.canonical_label')}</span>
         <label style={{ display: 'inline-flex', gap: '0.25rem', alignItems: 'center', cursor: 'pointer' }}>
           <input type="radio" name="prefer" checked={prefer === 'apex'} onChange={() => setPrefer('apex')} />
-          <span className="text-sm">Apex <span className="muted">(recommended)</span></span>
+          <span className="text-sm">{t('site.domains.apex')} <span className="muted">{t('site.domains.recommended')}</span></span>
         </label>
         <label style={{ display: 'inline-flex', gap: '0.25rem', alignItems: 'center', cursor: 'pointer' }}>
           <input type="radio" name="prefer" checked={prefer === 'www'} onChange={() => setPrefer('www')} />
@@ -401,12 +394,12 @@ function RegisterPreview({
   );
 }
 
-function DomainBadge({ status }: { status: DomainState['status'] }) {
-  const styles: Record<DomainState['status'], { bg: string; fg: string; label: string }> = {
-    pending:  { bg: '#fffbeb', fg: '#7c2d12', label: '⏳ Point your DNS' },
-    verified: { bg: '#dcfce7', fg: '#14532d', label: '● Live — DNS verified' },
-    live:     { bg: '#dcfce7', fg: '#14532d', label: '● Live' },
-    failed:   { bg: '#fee2e2', fg: '#7f1d1d', label: '⚠ DNS error' },
+function DomainBadge({ status, t }: { status: DomainState['status']; t: ClientTranslator }) {
+  const styles: Record<DomainState['status'], { bg: string; fg: string }> = {
+    pending:  { bg: '#fffbeb', fg: '#7c2d12' },
+    verified: { bg: '#dcfce7', fg: '#14532d' },
+    live:     { bg: '#dcfce7', fg: '#14532d' },
+    failed:   { bg: '#fee2e2', fg: '#7f1d1d' },
   };
   const s = styles[status];
   return (
@@ -414,23 +407,23 @@ function DomainBadge({ status }: { status: DomainState['status'] }) {
       background: s.bg, color: s.fg, padding: '0.25rem 0.6rem',
       borderRadius: '0.375rem', fontSize: '0.85rem', fontWeight: 500,
       display: 'inline-block', alignSelf: 'flex-start',
-    }}>{s.label}</span>
+    }}>{t(`site.domains.badge.${status}`)}</span>
   );
 }
 
-function PendingInstructions({ state, fallbackUrl }: { state: DomainState; fallbackUrl?: string }) {
+function PendingInstructions({ state, fallbackUrl, t }: { state: DomainState; fallbackUrl?: string; t: ClientTranslator }) {
+  const check = <strong>{t('site.domains.check_dns')}</strong>;
   // Two DNS records when a pair is registered — one for canonical, one
   // for alias. Both must resolve at the same CNAME/A target before CF
   // verifies either of them.
   const hostnames = state.alias ? [state.hostname, state.alias.hostname] : [state.hostname];
   const records = [...state.requirements ?? [], ...state.alias?.requirements ?? []];
-  if (records.length) return <RecordInstructions state={state} records={records} fallbackUrl={fallbackUrl} />;
+  if (records.length) return <RecordInstructions state={state} records={records} fallbackUrl={fallbackUrl} t={t} />;
   return (
     <div className="stack" style={{ gap: '0.5rem' }}>
       <p className="text-sm">
-        <strong>Last step — point your DNS.</strong> Add{' '}
-        {hostnames.length === 2 ? 'these DNS records' : 'this DNS record'} at your
-        registrar to send your domain to Typeroll:
+        <strong>{t('site.domains.last_step_point')}</strong>{' '}
+        {t('site.domains.pending_intro', { count: hostnames.length })}
       </p>
       {state.dns_target ? (
         <>
@@ -439,11 +432,7 @@ function PendingInstructions({ state, fallbackUrl }: { state: DomainState; fallb
             borderRadius: '0.375rem', fontSize: '0.85rem', overflow: 'auto',
           }}>{hostnames.map((h) => `CNAME  ${asLabel(h)}  →  ${state.dns_target}`).join('\n')}</pre>
           <p className="muted text-sm">
-            For the apex (no subdomain) you'll need <strong>A</strong>/<strong>AAAA</strong>{' '}
-            records or a CNAME-flattening provider. Once DNS resolves for{' '}
-            {hostnames.length === 2 ? 'both records' : 'this record'}, Cloudflare issues
-            the SSL cert automatically — typically within 1–10 min. Click <strong>Check
-            DNS status</strong> below to refresh.
+            {rich(t('site.domains.apex_note', { count: hostnames.length }), { a: <strong>A</strong>, aaaa: <strong>AAAA</strong>, check })}
           </p>
         </>
       ) : (
@@ -454,25 +443,19 @@ function PendingInstructions({ state, fallbackUrl }: { state: DomainState; fallb
           background: 'var(--color-surface)', border: '1px solid var(--color-border)',
           borderRadius: '0.375rem', padding: '0.6rem 0.85rem',
         }}>
-          ⏳ We're finalising the exact DNS target for{' '}
-          {hostnames.length === 2 ? 'these hostnames' : <code>{state.hostname}</code>}.
-          Click <strong>Check DNS status</strong> below — the CNAME target will
-          appear here.
+          {hostnames.length === 2
+            ? rich(t('site.domains.finalising_hosts'), { check })
+            : rich(t('site.domains.finalising_host'), { hostname: <code>{state.hostname}</code>, check })}
         </p>
       )}
       {state.alias && (
         <p className="muted text-sm">
-          <strong>Both records must resolve</strong> — otherwise one variant returns
-          522 to visitors who type it. The status above tracks each separately.
+          {rich(t('site.domains.both_must_resolve'), { lead: <strong>{t('site.domains.both_must_resolve_lead')}</strong> })}
         </p>
       )}
       {fallbackUrl && (
         <p className="muted text-sm">
-          Your published site already uses <code>{state.hostname}</code> as its canonical
-          address — it just isn't reachable there until DNS resolves. While you wait you
-          can preview at{' '}
-          <a href={fallbackUrl} target="_blank" rel="noopener"><code>{fallbackUrl}</code></a>{' '}
-          (kept out of search engines).
+          {rich(t('site.domains.already_canonical'), { hostname: <code>{state.hostname}</code>, url: <a href={fallbackUrl} target="_blank" rel="noopener"><code>{fallbackUrl}</code></a> })}
         </p>
       )}
     </div>
@@ -480,25 +463,25 @@ function PendingInstructions({ state, fallbackUrl }: { state: DomainState; fallb
 }
 
 /** The DNS records the domain status lists, such as an ownership TXT record and the traffic record. */
-function RecordInstructions({ state, records, fallbackUrl }: { state: DomainState; records: DnsRecord[]; fallbackUrl?: string }) {
+function RecordInstructions({ state, records, fallbackUrl, t }: { state: DomainState; records: DnsRecord[]; fallbackUrl?: string; t: ClientTranslator }) {
   const required = records.filter(record => record.status === 'required');
   const notes = [...new Set([...state.notes ?? [], ...state.alias?.notes ?? []])];
   return (
     <div className="stack" style={{ gap: '0.5rem' }}>
       <p className="text-sm">
-        <strong>Last step — add {required.length === 1 ? 'this DNS record' : 'these DNS records'}.</strong>{' '}
-        Add {required.length === 1 ? 'it' : 'them'} at your DNS provider, then click <strong>Check DNS status</strong>.
-        {required.length === 0 && ' All records are in place; the hostname is waiting for its certificate.'}
+        <strong>{t(required.length === 1 ? 'site.domains.records_lead.one' : 'site.domains.records_lead.other')}</strong>{' '}
+        {rich(t(required.length === 1 ? 'site.domains.records_add.one' : 'site.domains.records_add.other'), { check: <strong>{t('site.domains.check_dns')}</strong> })}
+        {required.length === 0 && ` ${t('site.domains.records_all_set')}`}
       </p>
       <table className="text-sm">
-        <thead><tr><th align="left">Type</th><th align="left">Name</th><th align="left">Value</th><th align="left">Status</th></tr></thead>
+        <thead><tr><th align="left">{t('site.common.type')}</th><th align="left">{t('site.common.name')}</th><th align="left">{t('site.common.value')}</th><th align="left">{t('site.common.status')}</th></tr></thead>
         <tbody>
           {records.map(record => (
             <tr key={`${record.type} ${record.name} ${record.content}`}>
               <td><code>{record.type}</code></td>
               <td><code>{record.name}</code></td>
               <td><code style={{ wordBreak: 'break-all' }}>{record.content}</code></td>
-              <td>{record.status === 'configured' ? '✓ Found' : record.phase === 'validation' ? 'Add (proves ownership)' : 'Add'}</td>
+              <td>{record.status === 'configured' ? t('site.domains.record_found') : record.phase === 'validation' ? t('site.domains.record_add_proof') : t('site.common.add')}</td>
             </tr>
           ))}
         </tbody>
@@ -510,25 +493,21 @@ function RecordInstructions({ state, records, fallbackUrl }: { state: DomainStat
       )}
       {fallbackUrl && (
         <p className="muted text-sm">
-          While you wait you can preview at{' '}
-          <a href={fallbackUrl} target="_blank" rel="noopener"><code>{fallbackUrl}</code></a>{' '}
-          (kept out of search engines).
+          {rich(t('site.domains.preview_wait'), { url: <a href={fallbackUrl} target="_blank" rel="noopener"><code>{fallbackUrl}</code></a> })}
         </p>
       )}
     </div>
   );
 }
 
-function FailedInstructions({ reason }: { reason: string | null }) {
+function FailedInstructions({ reason, t }: { reason: string | null; t: ClientTranslator }) {
   return (
     <div className="stack" style={{ gap: '0.5rem' }}>
       <p className="text-sm" style={{ color: 'var(--color-danger)' }}>
-        {reason ?? 'Cloudflare reported an error verifying this domain.'}
+        {reason ?? t('site.domains.failed_default')}
       </p>
       <p className="muted text-sm">
-        Common fixes: double-check the CNAME target, remove conflicting A/AAAA
-        records, or wait a few minutes for DNS propagation. Click <strong>Check
-        status</strong> after correcting to retry.
+        {rich(t('site.domains.failed_help'), { check: <strong>{t('site.domains.check_status')}</strong> })}
       </p>
     </div>
   );

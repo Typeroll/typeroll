@@ -7,6 +7,13 @@
 // with a "Site deleted" notice. Closing the page stops nothing that is done:
 // starting the action again continues where it stopped.
 
+import { scriptLabels, words, type Words } from '../i18n/model-words';
+import { DELETION_ENGLISH } from '../i18n/shared/deletion';
+
+/** The words of the dialog's script and its messages; the settings page writes them as `data-labels` on the card. */
+export type DeletionT = Words<typeof DELETION_ENGLISH>;
+const ENGLISH: DeletionT = words(DELETION_ENGLISH);
+
 export interface DeletionSummary {
   site: string;
   name: string;
@@ -42,25 +49,24 @@ export function siteDeletedNotice(value: string | null): string | null {
   return value === '1' ? 'Site deleted. The site and its content have been permanently removed.' : null;
 }
 
-const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
 /** The first lines of the dialog: what is deleted from Typeroll. */
-export function deletionContentLine(summary: DeletionSummary): string {
-  const parts = [plural(summary.pages, 'page'), plural(summary.versions, 'version'), plural(summary.media_records, 'media file'),
-    plural(summary.forms, 'form'), plural(summary.submissions, 'form submission')];
-  return `${parts.join(', ')}, and everything else stored for the site (${plural(summary.documents, 'record')} in all).`;
+export function deletionContentLine(summary: DeletionSummary, t: DeletionT = ENGLISH): string {
+  const parts = [t('site.shared.deletion.pages', { count: summary.pages }), t('site.shared.deletion.versions', { count: summary.versions }), t('site.shared.deletion.media', { count: summary.media_records }),
+    t('site.shared.deletion.forms', { count: summary.forms }), t('site.shared.deletion.submissions', { count: summary.submissions })];
+  return t('site.shared.deletion.content_line', { parts: parts.join(', '), records: t('site.shared.deletion.records', { count: summary.documents }) });
 }
 
 /** What happens first, in order, so nothing in the progress line is a surprise. */
-export function deletionStepsLine(summary: DeletionSummary): string {
+export function deletionStepsLine(summary: DeletionSummary, t: DeletionT = ENGLISH): string {
   const steps = [
-    ...(summary.archived ? [] : ['archives the site']),
-    ...(summary.media_records ? ['removes its media from your organization\'s storage'] : []),
-    ...(summary.api_keys ? ['revokes its API keys'] : []),
-    'deletes its content',
+    ...(summary.archived ? [] : [t('site.shared.deletion.step.archive')]),
+    ...(summary.media_records ? [t('site.shared.deletion.step.media')] : []),
+    ...(summary.api_keys ? [t('site.shared.deletion.step.keys')] : []),
+    t('site.shared.deletion.step.content'),
   ];
   const last = steps.pop()!;
-  return `Typeroll ${steps.length ? `${steps.join(', ')} and ${last}` : last}. This cannot be undone. If it stops half way, start it again here to finish.`;
+  return t('site.shared.deletion.steps_line', { steps: steps.length ? t('site.shared.deletion.and', { list: steps.join(', '), last }) : last });
 }
 
 function bodyError(body: unknown): string {
@@ -68,30 +74,30 @@ function bodyError(body: unknown): string {
 }
 
 /** A readable sentence for a refused or failed step, from the route's answer. */
-export function deletionFailureMessage(status: number, body: unknown): string {
+export function deletionFailureMessage(status: number, body: unknown, t: DeletionT = ENGLISH): string {
   const error = bodyError(body);
   const code = body && typeof body === 'object' ? (body as { code?: unknown }).code : undefined;
-  if (status === 401) return 'Your session has ended. Sign in again and start the deletion again; it continues where it stopped.';
-  if (status === 403) return 'Only an owner of the organization that owns this site can delete it.';
+  if (status === 401) return t('site.shared.deletion.session_ended');
+  if (status === 403) return t('site.shared.deletion.owner_only');
   if (code === 'site_deletion_blocked') {
     const blockers = (body as { blockers?: Array<{ message?: string }> }).blockers ?? [];
-    return [error || 'This site cannot be deleted yet.', ...blockers.map(blocker => blocker.message).filter(Boolean)].join(' ');
+    return [error || t('site.shared.deletion.blocked'), ...blockers.map(blocker => blocker.message).filter(Boolean)].join(' ');
   }
-  if (status === 404) return 'The site no longer exists. Open the dashboard to see your sites.';
-  if (status === 503) return `${error || 'A service did not answer.'} Nothing more was deleted. Try Delete site again in a moment; it continues where it stopped.`;
-  return error || `The site could not be deleted (${status || 'network error'}). Try again; the deletion continues where it stopped.`;
+  if (status === 404) return t('site.shared.deletion.gone');
+  if (status === 503) return t('site.shared.deletion.nothing_more', { error: error || t('site.shared.deletion.no_answer') });
+  return error || t('site.shared.deletion.failed', { status: status || t('site.shared.deletion.network_error') });
 }
 
 /** The progress line for a 202 answer. */
-export function deletionProgressText(body: unknown): string {
+export function deletionProgressText(body: unknown, t: DeletionT = ENGLISH): string {
   const step = body && typeof body === 'object' ? (body as { step?: unknown }).step : undefined;
   const message = body && typeof body === 'object' && typeof (body as { message?: unknown }).message === 'string' ? (body as { message: string }).message : '';
-  if (step === 'purging_media') return message || 'Removing media…';
+  if (step === 'purging_media') return message || t('site.shared.deletion.removing_media');
   if (step === 'deleting') {
     const remaining = (body as { remaining_documents?: unknown }).remaining_documents;
-    return typeof remaining === 'number' ? `Deleting content: ${plural(remaining, 'record')} to go…` : 'Deleting content…';
+    return typeof remaining === 'number' ? t('site.shared.deletion.records_to_go', { count: remaining }) : t('site.shared.deletion.deleting_content');
   }
-  return message || 'Deleting…';
+  return message || t('site.shared.deletion.deleting');
 }
 
 export type DeletionRunResult = { ok: true; body: Record<string, unknown> } | { ok: false; message: string };
@@ -106,7 +112,9 @@ export async function runDeletion(input: {
   fetchImpl?: typeof fetch;
   onProgress?: (text: string) => void;
   wait?: (ms: number) => Promise<void>;
+  t?: DeletionT;
 }): Promise<DeletionRunResult> {
+  const t = input.t ?? ENGLISH;
   const fetchImpl = input.fetchImpl ?? fetch;
   const wait = input.wait ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
   let next: unknown = undefined;
@@ -122,7 +130,7 @@ export async function runDeletion(input: {
       });
       body = await response.json().catch(() => null);
     } catch {
-      if (++failures > DELETION_RETRIES) return { ok: false, message: deletionFailureMessage(0, null) };
+      if (++failures > DELETION_RETRIES) return { ok: false, message: deletionFailureMessage(0, null, t) };
       await wait(1000 * failures);
       continue;
     }
@@ -130,20 +138,20 @@ export async function runDeletion(input: {
     if (response.status === 202) {
       failures = 0;
       next = body?.next ?? undefined;
-      input.onProgress?.(deletionProgressText(body));
+      input.onProgress?.(deletionProgressText(body, t));
       // Media that could not be removed is retried after a pause, not at once.
       const attempt = (next as { purge?: { attempt?: unknown } } | undefined)?.purge?.attempt;
       if (typeof attempt === 'number' && attempt > 0) await wait(1500 * attempt);
       continue;
     }
     if (response.status === 503 && ++failures <= DELETION_RETRIES) {
-      input.onProgress?.('A service did not answer. Trying again…');
+      input.onProgress?.(t('site.shared.deletion.retrying'));
       await wait(1000 * failures);
       continue;
     }
-    return { ok: false, message: deletionFailureMessage(response.status, body) };
+    return { ok: false, message: deletionFailureMessage(response.status, body, t) };
   }
-  return { ok: false, message: 'The deletion is taking unusually long. Start it again to continue where it stopped.' };
+  return { ok: false, message: t('site.shared.deletion.too_long') };
 }
 
 function list(element: HTMLElement | null, items: Array<{ name?: string; message: string }>): void {
@@ -167,6 +175,7 @@ export function initializeSiteDeletion(root: ParentNode = document): void {
   const container = root.querySelector<HTMLElement>('[data-site-deletion]');
   if (!container) return;
   const url = container.dataset.deletionUrl ?? '';
+  const t = words(DELETION_ENGLISH, scriptLabels(container));
   const open = container.querySelector<HTMLButtonElement>('[data-deletion-open]');
   const dialog = container.querySelector<HTMLDialogElement>('dialog');
   if (!open || !dialog) return;
@@ -194,11 +203,11 @@ export function initializeSiteDeletion(root: ParentNode = document): void {
     if (loading) loading.hidden = true;
     if (details) details.hidden = false;
     const content = find<HTMLElement>('[data-deletion-content]');
-    if (content) content.textContent = deletionContentLine(data);
+    if (content) content.textContent = deletionContentLine(data, t);
     const steps = find<HTMLElement>('[data-deletion-steps]');
     if (steps) steps.textContent = data.status === 'in_progress'
-      ? 'A deletion of this site was started and has not finished. Confirm to finish it; the site cannot be restored.'
-      : deletionStepsLine(data);
+      ? t('site.shared.deletion.in_progress')
+      : deletionStepsLine(data, t);
     list(find('[data-deletion-removed]'), data.removed);
     list(find('[data-deletion-untouched]'), data.untouched);
     list(find('[data-deletion-blockers]'), data.blockers);
@@ -211,7 +220,7 @@ export function initializeSiteDeletion(root: ParentNode = document): void {
   open.addEventListener('click', async () => {
     summary = null;
     show('');
-    if (loading) { loading.hidden = false; loading.textContent = 'Reading what will be deleted…'; }
+    if (loading) { loading.hidden = false; loading.textContent = t('site.shared.deletion.reading'); }
     if (details) details.hidden = true;
     if (input) input.value = '';
     refresh();
@@ -219,11 +228,11 @@ export function initializeSiteDeletion(root: ParentNode = document): void {
     try {
       const response = await fetch(url, { headers: { accept: 'application/json' } });
       const body = await response.json().catch(() => null);
-      if (!response.ok) throw Object.assign(new Error(deletionFailureMessage(response.status, body)), { handled: true });
+      if (!response.ok) throw Object.assign(new Error(deletionFailureMessage(response.status, body, t)), { handled: true });
       render(body as DeletionSummary);
     } catch (error) {
       if (loading) loading.hidden = true;
-      show((error as { handled?: boolean }).handled ? (error as Error).message : deletionFailureMessage(0, null), true);
+      show((error as { handled?: boolean }).handled ? (error as Error).message : deletionFailureMessage(0, null, t), true);
     }
   });
   input?.addEventListener('input', refresh);
@@ -237,8 +246,8 @@ export function initializeSiteDeletion(root: ParentNode = document): void {
     refresh();
     if (input) input.disabled = true;
     if (cancelButton) cancelButton.disabled = true;
-    show('Deleting…');
-    const result = await runDeletion({ url, name: summary.name, onProgress: text => show(text) });
+    show(t('site.shared.deletion.deleting'));
+    const result = await runDeletion({ url, name: summary.name, onProgress: text => show(text), t });
     if (result.ok) {
       location.assign(siteDeletedUrl());
       return;

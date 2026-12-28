@@ -5,6 +5,7 @@
 
 import { useState } from 'react';
 import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
+import { dateLocale, formsTranslator, rich, type FormsTranslator, type Labels } from './forms-i18n';
 
 export interface SpamProtectionState {
   mode: 'own_widget' | 'platform' | 'server_only';
@@ -28,6 +29,8 @@ interface Props {
   siteId: string;
   initial: SpamProtectionState;
   formNames: Record<string, string>;
+  /** The component's words in the person's interface language; English when left out. */
+  labels?: Labels;
 }
 
 const PROTECTION_RENDER_VERSION = 35;
@@ -37,18 +40,21 @@ const PROTECTION_RENDER_VERSION = 35;
  * ticket and the Turnstile check with its first publication, after an upgrade only when it is on an earlier
  * render version. Null: the live pages have them.
  */
-export function spamUpgradeNote(state: Pick<SpamProtectionState, 'live_pages_published' | 'site_render_version' | 'live_render_version' | 'live_pages_have_ticket'>): string | null {
+export function spamUpgradeNote(state: Pick<SpamProtectionState, 'live_pages_published' | 'site_render_version' | 'live_render_version' | 'live_pages_have_ticket'>, t: FormsTranslator = formsTranslator()): string | null {
   if (state.live_pages_have_ticket) return null;
-  const adds = 'the page-view ticket and the Turnstile check';
+  const version = PROTECTION_RENDER_VERSION;
   if (state.live_pages_published === false) {
     return (state.site_render_version ?? PROTECTION_RENDER_VERSION) >= PROTECTION_RENDER_VERSION
-      ? `This site has not been published yet. Its forms get ${adds} when you publish it.`
-      : `This site has not been published yet. Upgrade it to render version ${PROTECTION_RENDER_VERSION} before you publish it to add ${adds} to its forms.`;
+      ? t('forms.spam.note.unpublished')
+      : t('forms.spam.note.unpublished_upgrade', { version });
   }
-  return `${state.live_render_version === null ? 'The live pages were published before Typeroll recorded their render version.' : `The live pages use render version ${state.live_render_version}.`} Upgrade the site to render version ${PROTECTION_RENDER_VERSION} and publish it to add ${adds} to its forms.`;
+  return state.live_render_version === null
+    ? t('forms.spam.note.live_unrecorded', { version })
+    : t('forms.spam.note.live_version', { live: state.live_render_version, version });
 }
 
-export default function FormSpamProtection({ siteId, initial, formNames }: Props) {
+export default function FormSpamProtection({ siteId, initial, formNames, labels }: Props) {
+  const t = formsTranslator(labels);
   const [state, setState] = useState(initial);
   const [siteKey, setSiteKey] = useState(initial.site_key ?? '');
   const [secretKey, setSecretKey] = useState('');
@@ -62,13 +68,13 @@ export default function FormSpamProtection({ siteId, initial, formNames }: Props
     try {
       const res = await fetch(endpoint, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? `Request failed (${res.status})`);
+      if (!res.ok) throw new Error(data.error ?? t('forms.spam.request_failed_status', { status: res.status }));
       setState(data);
       setSiteKey(data.site_key ?? '');
       setSecretKey('');
       return true;
     } catch (err) {
-      setMessage({ ok: false, text: err instanceof Error ? err.message : 'Request failed' });
+      setMessage({ ok: false, text: err instanceof Error ? err.message : t('forms.spam.request_failed') });
       return false;
     } finally {
       setBusy(false);
@@ -79,72 +85,67 @@ export default function FormSpamProtection({ siteId, initial, formNames }: Props
     e.preventDefault();
     const keepSecret = state.site_key === siteKey.trim() && !secretKey.trim();
     if (await call('PUT', { provider: 'turnstile', site_key: siteKey.trim(), ...(keepSecret ? {} : { secret_key: secretKey.trim() }) })) {
-      setMessage({ ok: true, text: 'Saved. Forms on render version 35 use the widget from their next page view; publish the site for pages on earlier versions.' });
+      setMessage({ ok: true, text: t('forms.spam.saved') });
     }
   }
 
   async function remove() {
-    if (!await confirmInPage(dangerConfirmation('Remove this site’s own Turnstile widget?', 'Its forms keep the standard protection.', 'Remove widget'))) return;
-    if (await call('DELETE')) setMessage({ ok: true, text: 'Removed. Publish the site to remove the widget from pages on render versions before 35.' });
+    if (!await confirmInPage({ ...dangerConfirmation(t('forms.spam.remove_title'), t('forms.spam.remove_body'), t('forms.spam.remove_widget')), cancelLabel: t('forms.common.cancel') })) return;
+    if (await call('DELETE')) setMessage({ ok: true, text: t('forms.spam.removed') });
   }
 
   async function setContentFilter(on: boolean) {
     if (await call('PUT', { content_filter: on ? 'standard' : 'off' })) {
-      setMessage({ ok: true, text: on ? 'The content filter is on.' : 'The content filter is off. The other checks stay on.' });
+      setMessage({ ok: true, text: t(on ? 'forms.spam.filter_on' : 'forms.spam.filter_off') });
     }
   }
 
   const ownWidget = state.provider === 'turnstile';
-  const upgradeNote = spamUpgradeNote(state);
-  const turnstile = state.mode === 'own_widget'
-    ? 'Cloudflare Turnstile with this site’s own widget'
+  const upgradeNote = spamUpgradeNote(state, t);
+  const turnstile = t(state.mode === 'own_widget'
+    ? 'forms.spam.turnstile.own_widget'
     : state.mode === 'platform'
-      ? 'Cloudflare Turnstile, with no setup needed'
-      : 'no Turnstile check (this server has none set up)';
+      ? 'forms.spam.turnstile.platform'
+      : 'forms.spam.turnstile.server_only');
   return (
     <section className="card stack" aria-labelledby="form-spam-heading">
-      <h2 id="form-spam-heading" style={{ fontSize: '1rem' }}>Spam protection</h2>
+      <h2 id="form-spam-heading" style={{ fontSize: '1rem' }}>{t('forms.spam.heading')}</h2>
       <p className="text-sm muted">
-        Every form on this site is protected: a hidden field that only bots fill in, checks of every answer, a single-use
-        ticket for each page view, {turnstile}, and a content filter. Suspected spam goes to each form’s
-        <strong> Spam</strong> view instead of the inbox, and no notifications or webhooks run for it until you release it.
+        {rich(t('forms.spam.intro'), { turnstile, spam: <strong>{t('forms.spam.view_name')}</strong> })}
       </p>
       {upgradeNote && <p className="text-sm" role="note" data-testid="spam-upgrade-note">{upgradeNote}</p>}
       <label className="row text-sm" style={{ alignItems: 'flex-start', gap: '0.5rem' }}>
         <input type="checkbox" checked={state.content_filter !== 'off'} disabled={busy} onChange={(e) => setContentFilter(e.target.checked)} />
         <span>
-          <strong>Content filter.</strong> Keep messages with several links, HTML or link markup, spam terms or known spam templates
-          out of the inbox. Turn it off if it catches real enquiries; the other checks stay on, and an answer with script markup
-          (a script tag, a tag with an event handler, a javascript: address in an attribute) is kept as spam either way.
+          {rich(t('forms.spam.content_filter'), { name: <strong>{t('forms.spam.content_filter_name')}</strong> })}
         </span>
       </label>
       {message && <p className="text-sm" role="status" style={message.ok ? undefined : { color: 'var(--color-danger)' }}>{message.text}</p>}
       <details open={ownWidget}>
-        <summary className="text-sm">Use this site’s own Turnstile widget</summary>
+        <summary className="text-sm">{t('forms.spam.own_widget_summary')}</summary>
         <form onSubmit={save} className="stack" style={{ marginTop: '0.75rem' }}>
           <p className="text-sm muted">
-            Optional. In your Cloudflare dashboard, open <strong>Turnstile → Add widget</strong>, choose <strong>Managed</strong>,
-            add every domain this site is served on, and paste the widget’s keys here. It replaces Typeroll’s check for this site.
+            {rich(t('forms.spam.own_widget_help'), { path: <strong>Turnstile → Add widget</strong>, mode: <strong>Managed</strong> })}
           </p>
-          {!state.crypto_configured && <p className="text-sm" role="alert" style={{ color: 'var(--color-danger)' }}>This server cannot store secrets yet. Ask its operator to configure secret encryption.</p>}
+          {!state.crypto_configured && <p className="text-sm" role="alert" style={{ color: 'var(--color-danger)' }}>{t('forms.spam.no_crypto')}</p>}
           <label className="field">
-            <span>Site key</span>
+            <span>{t('forms.spam.site_key')}</span>
             <input value={siteKey} onChange={(e) => setSiteKey(e.target.value)} autoCapitalize="none" spellCheck={false} placeholder="0x4AAAAAAA…" required />
           </label>
           <label className="field">
-            <span>Secret key</span>
+            <span>{t('forms.spam.secret_key')}</span>
             <input type="password" value={secretKey} onChange={(e) => setSecretKey(e.target.value)} autoComplete="off" spellCheck={false}
-              placeholder={ownWidget && state.site_key === siteKey.trim() ? 'Stored — leave empty to keep it' : '0x4AAAAAAA…'} required={!(ownWidget && state.site_key === siteKey.trim())} />
+              placeholder={ownWidget && state.site_key === siteKey.trim() ? t('forms.spam.secret_stored') : '0x4AAAAAAA…'} required={!(ownWidget && state.site_key === siteKey.trim())} />
           </label>
           {ownWidget && (
             <p className="text-sm muted">
-              {`In use${state.updated_at ? ` since ${new Date(state.updated_at).toLocaleDateString()}` : ''}.`}
-              {state.enforced_forms.length > 0 && ` Required on older pages of: ${state.enforced_forms.map(entry => formNames[entry.form_id] ?? entry.form_id).join(', ')}.`}
+              {state.updated_at ? t('forms.spam.in_use_since', { date: new Date(state.updated_at).toLocaleDateString(dateLocale(labels)) }) : t('forms.spam.in_use')}
+              {state.enforced_forms.length > 0 && ` ${t('forms.spam.required_on', { forms: state.enforced_forms.map(entry => formNames[entry.form_id] ?? entry.form_id).join(', ') })}`}
             </p>
           )}
           <div className="row">
-            <button type="submit" className="btn" disabled={busy || !state.crypto_configured}>Save Turnstile keys</button>
-            {ownWidget && <button type="button" className="btn btn--secondary" disabled={busy} onClick={remove}>Remove widget</button>}
+            <button type="submit" className="btn" disabled={busy || !state.crypto_configured}>{t('forms.spam.save_keys')}</button>
+            {ownWidget && <button type="button" className="btn btn--secondary" disabled={busy} onClick={remove}>{t('forms.spam.remove_widget')}</button>}
           </div>
         </form>
       </details>

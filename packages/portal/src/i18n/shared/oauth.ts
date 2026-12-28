@@ -1,0 +1,28 @@
+// English for the oauth words, shared across areas so a model or page script does not bundle a whole
+// catalog. The catalogs hold the same keys in every language; a test keeps this table equal to the English catalog.
+export const OAUTH_ENGLISH = {
+  "core.shared.oauth.interrupted": "This sign-in has expired or was already used, for example in another tab. Please sign in again.",
+  "core.shared.oauth.unfinished": "Signing in with {provider} did not finish. Please sign in again.",
+  "core.shared.oauth.access_sign_in_required": "Sign in again to continue: your access could not be checked with your current sign-in.",
+  "core.shared.oauth.access_provider_unavailable": "Your access cannot be checked right now. Please try again in a moment.",
+  "core.shared.oauth.not_linked_github": "An account already uses this email address, and GitHub has not verified it. Verify the address in your GitHub email settings, or sign in with your email and password.",
+  "core.shared.oauth.not_linked_github_retry": "An account already uses this email address, and GitHub has not verified it. Verify the address in your GitHub email settings and try again.",
+  "core.shared.oauth.not_linked": "An account already uses this email address, and {provider} has not confirmed that the address is verified. Verify it with {provider}, or sign in with your email and password.",
+  "core.shared.oauth.not_linked_retry": "An account already uses this email address, and {provider} has not confirmed that the address is verified. Verify it with {provider} and try again.",
+  "core.shared.oauth.address_taken": "Your email address already belongs to another Typeroll account, with a different {provider} account. If that was yours, sign in with it. Otherwise ask whoever runs this Typeroll to free the address.",
+  "core.shared.oauth.email_not_verified": "{provider} has not verified your email address, so no account was created. Verify the address with {provider} and try again.",
+  "core.shared.oauth.already_linked": "This {provider} account is already linked to another Typeroll account.",
+  "core.shared.oauth.email_not_found_github": "GitHub did not share an email address. Add a verified email address on GitHub and try again.",
+  "core.shared.oauth.email_not_found": "{provider} did not share an email address. Try again, and allow access to your email address.",
+  "core.shared.oauth.cancelled": "{provider} sign-in was cancelled.",
+  "core.shared.oauth.start_failed": "Sign-in with {provider} could not be started. Please try again in a moment.",
+  "core.shared.oauth.managed_externally": "Sign in with {provider}. Other ways to sign in are turned off here.",
+  "core.shared.oauth.not_completed": "Signing in with {provider} did not complete here. Check that your browser allows cookies for this site, then try again.",
+  "core.shared.oauth.not_configured": "Sign-in is currently unavailable. Please try again later.",
+  "core.shared.oauth.sign_up_failed": "Account creation with {provider} could not be started. Please try again in a moment.",
+  "core.shared.oauth.failed": "Could not sign in with {provider}. Please try again or use your email and password.",
+  "core.shared.oauth.failed_retry": "Could not sign in with {provider}. Please try again.",
+  "core.shared.oauth.need_provider": "You need to sign in with {provider} to continue.",
+  "core.shared.oauth.continue_with": "Continue with {provider}",
+  "core.shared.oauth.sign_in_again": "Sign in again",
+} as const;

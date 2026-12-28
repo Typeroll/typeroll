@@ -9,6 +9,8 @@ import { externalAccessActive } from '../../../../../../lib/access-provider';
 import { listContentAccess } from '../../../../../../lib/content-access-people';
 import { sessionContentAccessActor } from '../../../../../../lib/site-member-routes';
 import { SiteMemberError } from '../../../../../../lib/site-members';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../../lib/interface-language';
+import { labelsFor, translator } from '../../../../../../i18n';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 const ctx = await loadSiteContext(Astro);
@@ -25,16 +27,19 @@ catch (error) {
 }
 const person = access.people.find(entry => entry.user_id === Astro.params.userId);
 if (!person) return Astro.redirect(backHref);
-const name = person.name ?? 'this person';
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
+const name = person.name ?? t('site.people.this_person');
+const heading = t('site.people.content_for', { name });
 ---
-<AppLayout title={`Content for ${name} — ${ctx.site.name}`} siteId={siteId}>
+<AppLayout title={`${heading} — ${ctx.site.name}`} siteId={siteId}>
   <div style="max-width: 640px;">
     <div class="app-header">
       <div>
-        <p class="text-sm" style="margin: 0;"><a href={backHref}>← People</a></p>
-        <h1>Content for {name}</h1>
+        <p class="text-sm" style="margin: 0;"><a href={backHref}>{t('site.people.back')}</a></p>
+        <h1>{heading}</h1>
       </div>
     </div>
-    <ContentAccessForm client:load siteId={siteId} userId={person.user_id} options={access.content_types} initial={person.content_types} backHref={backHref} />
+    <ContentAccessForm client:load siteId={siteId} userId={person.user_id} options={access.content_types} initial={person.content_types} backHref={backHref} labels={labelsFor(language, 'site.people.', 'site.common.')} />
   </div>
 </AppLayout>

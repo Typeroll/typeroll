@@ -7,6 +7,9 @@ import { DocStatus } from './EditorStatus';
 import PublishMenu, { SIMPLE_STATUS_OPTIONS } from './PublishMenu';
 import { saveLabel } from '../lib/visibility';
 import BlockUsage from './BlockUsage';
+import { useContentT, withContentLabels } from './content-i18n';
+import { usePublishWords } from './publish-words';
+import { rich } from './template-rich-text';
 
 interface Props {
   siteId: string;
@@ -23,7 +26,8 @@ export function partialPreviewDocument(html: string): string {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:1rem;font-family:system-ui,-apple-system,sans-serif}</style></head><body>${html}</body></html>`;
 }
 
-export default function PartialEditor({ siteId, partial, workingCopy, lastDeployedAt: initialDeployedAt }: Props) {
+function PartialEditor({ siteId, partial, workingCopy, lastDeployedAt: initialDeployedAt }: Props) {
+  const t = useContentT(), words = usePublishWords();
   const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
   const [draft, setDraft] = useState<PartialDoc>(
     { ...partial, ...(workingCopy?.fields ?? {}) } as PartialDoc,
@@ -70,13 +74,13 @@ export default function PartialEditor({ siteId, partial, workingCopy, lastDeploy
         body: JSON.stringify({ fields: contentFields(draft) }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? 'Autosave failed');
+      if (!res.ok) throw new Error(data.error ?? t('content.partials.editor.autosave_failed'));
       lastSaved.current = JSON.stringify(draft);
       setHasWc(true);
       setStatus('saved');
       window.setTimeout(() => setStatus('idle'), 1200);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Autosave failed');
+      setError(e instanceof Error ? e.message : t('content.partials.editor.autosave_failed'));
       setStatus('error');
     }
   }
@@ -97,11 +101,11 @@ export default function PartialEditor({ siteId, partial, workingCopy, lastDeploy
       });
       if (!flush.ok) {
         const j = await flush.json().catch(() => ({})) as { error?: string };
-        throw new Error(j.error ?? 'Save failed');
+        throw new Error(j.error ?? t('content.common.save_failed'));
       }
       const res = await fetch(wcUrl, { method: 'POST' });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? 'Save failed');
+      if (!res.ok) throw new Error(data.error ?? t('content.common.save_failed'));
       setHasWc(false);
       // Stamp + move the dirty baseline atomically so the stamp doesn't
       // re-dirty the draft and recreate the working copy via autosave.
@@ -115,7 +119,7 @@ export default function PartialEditor({ siteId, partial, workingCopy, lastDeploy
       window.setTimeout(() => setStatus('idle'), 1200);
       return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Save failed');
+      setError(e instanceof Error ? e.message : t('content.common.save_failed'));
       setStatus('error');
       return false;
     }
@@ -139,7 +143,7 @@ export default function PartialEditor({ siteId, partial, workingCopy, lastDeploy
         body: JSON.stringify({ status: next }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? 'Status change failed');
+      if (!res.ok) throw new Error(data.error ?? t('content.partials.editor.status_failed'));
       setDraft((d) => {
         const updated = { ...d, status: next as PartialDoc['status'], date_updated: new Date().toISOString() };
         lastSaved.current = JSON.stringify(updated);
@@ -149,7 +153,7 @@ export default function PartialEditor({ siteId, partial, workingCopy, lastDeploy
       setStatus('saved');
       window.setTimeout(() => setStatus('idle'), 1200);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Status change failed');
+      setError(e instanceof Error ? e.message : t('content.partials.editor.status_failed'));
       setStatus('error');
     }
   }
@@ -177,7 +181,7 @@ export default function PartialEditor({ siteId, partial, workingCopy, lastDeploy
               siteId={siteId}
               pubStatus={draft.status}
               statusOptions={SIMPLE_STATUS_OPTIONS}
-              saveText={saveLabel({ status: draft.status, live: false }).full}
+              saveText={saveLabel({ status: draft.status, live: false }, words.visibility).full}
               hasUnsaved={dirty || hasWc}
               saving={status === 'saving'}
               onSave={saveAll}
@@ -191,7 +195,7 @@ export default function PartialEditor({ siteId, partial, workingCopy, lastDeploy
         </div>
 
         <div className="field">
-          <label>Name</label>
+          <label>{t('content.common.name')}</label>
           <input value={draft.name} onChange={(e) => update('name', e.target.value)} />
         </div>
 
@@ -199,8 +203,8 @@ export default function PartialEditor({ siteId, partial, workingCopy, lastDeploy
 
         <div className="tabs">
           <button onClick={() => setTab('edit')} className={tab === 'edit' ? 'is-active' : ''}>HTML</button>
-          <button onClick={() => setTab('preview')} className={tab === 'preview' ? 'is-active' : ''}>Preview</button>
-          <button onClick={() => setTab('history')} className={tab === 'history' ? 'is-active' : ''}>History</button>
+          <button onClick={() => setTab('preview')} className={tab === 'preview' ? 'is-active' : ''}>{t('content.common.preview')}</button>
+          <button onClick={() => setTab('history')} className={tab === 'history' ? 'is-active' : ''}>{t('content.partials.editor.history')}</button>
         </div>
 
         {tab === 'history' ? (
@@ -216,22 +220,16 @@ export default function PartialEditor({ siteId, partial, workingCopy, lastDeploy
               placeholder={'<nav>\n  <a href="/">Home</a>\n  <a href="/about">About</a>\n</nav>'}
             />
             <p className="muted text-sm" style={{ marginTop: 4 }}>
-              {draft.kind === 'header' && 'The site\'s main navigation lives here. Inline styles or CSS variables (var(--color-primary), var(--spacing-md)) both work.'}
-              {draft.kind === 'footer' && 'Site-wide footer content. Inline styles or CSS variables work.'}
-              {draft.kind === 'free' && (
-                <>
-                  Insert this block into any page with{' '}
-                  <code style={{ background: 'var(--color-bg)', padding: '1px 5px', borderRadius: 4 }}>
-                    {`<x-include name="${draft.id}" />`}
-                  </code>
-                  . Inline styles or CSS variables both work.
-                </>
-              )}
+              {draft.kind === 'header' && t('content.partials.editor.hint_header')}
+              {draft.kind === 'footer' && t('content.partials.editor.hint_footer')}
+              {draft.kind === 'free' && rich(t('content.partials.editor.hint_free', { code: `<x-include name="${draft.id}" />` }), {
+                c: children => <code style={{ background: 'var(--color-bg)', padding: '1px 5px', borderRadius: 4 }}>{children}</code>,
+              })}
             </p>
           </div>
         ) : (
           <iframe
-            title="Partial preview"
+            title={t('content.partials.editor.preview_title')}
             // Draft HTML is authored by anyone with write access. An empty
             // sandbox gives it an opaque origin with no scripts, forms or
             // navigation of the portal.
@@ -254,3 +252,5 @@ export default function PartialEditor({ siteId, partial, workingCopy, lastDeploy
     </div>
   );
 }
+
+export default withContentLabels(PartialEditor);

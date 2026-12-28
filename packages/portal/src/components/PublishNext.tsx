@@ -1,4 +1,5 @@
 import type { DeployProgress } from './useDeployProgress';
+import { useContentT } from './content-i18n';
 
 /**
  * While a publication runs: publish what was saved after it started. The next
@@ -7,11 +8,12 @@ import type { DeployProgress } from './useDeployProgress';
 export default function PublishNext({ job, ready, className, onPublish }: {
   job: DeployProgress | null; ready: boolean; className: string; onPublish: (control: HTMLElement) => void;
 }) {
+  const t = useContentT();
   if (job?.status !== 'running') return null;
   return (
     <button type="button" className={className} disabled={!ready} onClick={event => onPublish(event.currentTarget)}
-      title="Publishes what was saved after the running publication started, as soon as it has finished">
-      Publish later changes too
+      title={t('content.publish.next.title')}>
+      {t('content.publish.next.label')}
     </button>
   );
 }

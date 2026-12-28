@@ -177,6 +177,21 @@ describe('chatActionFor', () => {
         .toMatchObject({ state: 'draft', in_next_publication: false });
     });
 
+    it('keeps the write’s facts, without its sentences, so the message can be said in the reader’s language', () => {
+      const at = '2026-12-01T10:00:00.000Z';
+      const facts = {
+        state: 'waiting', visible_since: null, shown_in: [], waits_for_publication: [{ kind: 'own_page', id: 'about', title: 'About', address: '/about' }],
+        earlier_version_visible: true, live_on_save: false, unsaved_changes: false, settled: true, problem: null, scheduled: null,
+        record: { status: 'published', has_own_page: true, deleted: false }, site: { published_at: at, publishing_now: false, version: null },
+      };
+      const answer = { ...facts, message: waiting.message, something_else: 'not kept' };
+      const kept = act('update_page', { page_id: 'about' }, { page: { id: 'about' }, visibility: answer }).visibility!;
+      expect(kept).toEqual({ state: 'waiting', message: waiting.message, in_next_publication: true, unsaved_changes: false, facts });
+      // An answer that names very many places is kept by its state only: a conversation is stored whole.
+      const many = { ...answer, waits_for_publication: Array.from({ length: 400 }, (_, index) => ({ kind: 'page', id: `page-${index}`, title: `Page number ${index}`, address: `/pages/${index}` })) };
+      expect(act('update_page', { page_id: 'about' }, { visibility: many }).visibility).toEqual({ state: 'waiting', message: waiting.message, in_next_publication: true, unsaved_changes: false });
+    });
+
     it('is left out when the write did not say: a block edit, a batch, a merge, an answer without a state', () => {
       expect(act('update_block', { page_id: 'home', block_id: 'b1' }, { block: { id: 'b1' }, has_unsaved_changes: true })).not.toHaveProperty('visibility');
       expect(act('batch_update_pages', { updates: [] }, { results: [{ page_id: 'a', ok: true, visibility: waiting }] })).not.toHaveProperty('visibility');

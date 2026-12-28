@@ -11,6 +11,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { breakpointPreviewWidth, resolveBreakpointWidths, type Breakpoint, type ResponsiveBreakpoints } from '@typeroll/shared';
 import { editorCanvasSandbox } from '../lib/editor-canvas-frame';
+import { useContentT } from './content-i18n';
 
 interface Props {
   /** The editor preview route of the page (lib/site-urls pagePreviewUrl). */
@@ -47,6 +48,7 @@ export function previewFrameLoaded(frames: PreviewFrames, revision: number): Pre
 }
 
 export default function EditorPreviewFrame({ previewUrl, previewOrigin, title, activeBp, responsiveBreakpoints, revision }: Props) {
+  const t = useContentT();
   const panelRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [frames, setFrames] = useState<PreviewFrames>({ shown: revision, pending: null, shownLoaded: false });
@@ -71,7 +73,7 @@ export default function EditorPreviewFrame({ previewUrl, previewOrigin, title, a
 
   return (
     <div ref={panelRef} className="editor-preview-frame">
-      {loading && <p className="block-editor__canvas-status" aria-hidden="true">{frames.shownLoaded ? 'Updating preview…' : 'Loading preview…'}</p>}
+      {loading && <p className="block-editor__canvas-status" aria-hidden="true">{t(frames.shownLoaded ? 'content.editor.canvas.updating' : 'content.editor.canvas.loading')}</p>}
       <div className="editor-preview-frame__page" style={{
         width: frameWidth, height: frameHeight,
         transform: scale < 1 ? `scale(${scale})` : undefined,
@@ -83,7 +85,7 @@ export default function EditorPreviewFrame({ previewUrl, previewOrigin, title, a
           return <iframe
             key={frameRevision}
             src={editorPreviewSrc(previewUrl)}
-            title={onScreen ? title : `${title} (updating)`}
+            title={onScreen ? title : t('content.editor.canvas.frame_updating', { title })}
             sandbox={editorCanvasSandbox(previewOrigin)}
             aria-busy={loading}
             aria-hidden={onScreen ? undefined : true}

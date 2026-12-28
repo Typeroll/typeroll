@@ -7,6 +7,7 @@
  * formats at once and see whether their title/description/image actually
  * present well.
  */
+import { useContentT } from './content-i18n';
 
 interface Props {
   title: string;
@@ -20,29 +21,30 @@ interface Props {
 }
 
 export default function OgPreview({ title, description, image, host, imageAlt }: Props) {
+  const t = useContentT();
   const trimmedTitle = title.length > 90 ? title.slice(0, 87) + '…' : title;
   const trimmedDesc = description.length > 200 ? description.slice(0, 197) + '…' : description;
   const isSvg = !!image && /\.svg(\?|#|$)/i.test(image);
 
   return (
     <div className="og">
-      <div className="og__label">Social share preview (Facebook / LinkedIn)</div>
+      <div className="og__label">{t('content.fields.og.label')}</div>
       <div className="og__card">
         <div className="og__image">
           {image ? (
             <img src={image} alt={imageAlt ?? ''} loading="lazy" />
           ) : (
-            <div className="og__placeholder">No image. Most platforms require a 1200×630 raster image.</div>
+            <div className="og__placeholder">{t('content.fields.og.no_image')}</div>
           )}
           {isSvg && (
             <div className="og__warning">
-              SVG won't preview correctly on most social platforms. Set a raster default_og_image in site settings.
+              {t('content.fields.og.svg_warning')}
             </div>
           )}
         </div>
         <div className="og__body">
           <div className="og__host">{host.toUpperCase()}</div>
-          <div className="og__title">{trimmedTitle || 'Untitled page'}</div>
+          <div className="og__title">{trimmedTitle || t('content.fields.shared.untitled_page')}</div>
           {trimmedDesc && <div className="og__desc">{trimmedDesc}</div>}
         </div>
       </div>

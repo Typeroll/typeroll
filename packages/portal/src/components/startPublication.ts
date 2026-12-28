@@ -2,6 +2,7 @@ import { postDeploy } from './liveDomainConfirmation';
 import { publicationConfirmation, unsavedConfirmation } from './publishConfirmation';
 import { confirmInPage } from '../lib/confirm-dialog';
 import type { PublishingSetup } from './usePublishingReadiness';
+import { ENGLISH, type CoreT } from './publishing-text';
 
 export type StartedPublication =
   | { jobId: string }
@@ -13,6 +14,8 @@ export interface StartPublicationOptions {
   onConfirmed?: () => void;
   /** The control that asked; focus returns there when the question closes. */
   returnFocus?: HTMLElement | null;
+  /** The questions in the reader's language (`core.publish.`, `core.common.`); English without it. */
+  t?: CoreT;
 }
 
 let asking = false;
@@ -33,21 +36,22 @@ export async function startPublication(siteId: string, setup: PublishingSetup, o
 }
 
 async function askAndStart(siteId: string, setup: PublishingSetup, options: StartPublicationOptions): Promise<StartedPublication> {
-  const confirmed = await confirmInPage(publicationConfirmation(setup.publication), options.returnFocus);
+  const t = options.t ?? ENGLISH;
+  const confirmed = await confirmInPage(publicationConfirmation(setup.publication, t), options.returnFocus);
   if (!confirmed) return { cancelled: true };
   const live = setup.publication?.production ? setup.publication : null;
   options.onConfirmed?.();
   const body = { environment: 'production' as const, ...(live ? { confirm_live_domains: true } : {}) };
-  const confirmLive = (targets: Parameters<typeof publicationConfirmation>[0]) => confirmInPage(publicationConfirmation(targets), options.returnFocus);
+  const confirmLive = (targets: Parameters<typeof publicationConfirmation>[0]) => confirmInPage(publicationConfirmation(targets, t), options.returnFocus);
   let { res, data, cancelled } = await postDeploy(siteId, body, confirmLive);
   if (cancelled) return { cancelled: true };
   if (!res.ok && data.code === 'unsaved_content') {
-    if (!await confirmInPage(unsavedConfirmation(Array.isArray(data.unsaved) ? data.unsaved : []), options.returnFocus)) return { cancelled: true };
+    if (!await confirmInPage(unsavedConfirmation(Array.isArray(data.unsaved) ? data.unsaved : [], t), options.returnFocus)) return { cancelled: true };
     ({ res, data, cancelled } = await postDeploy(siteId, { ...body, allow_unsaved: true }, confirmLive));
     if (cancelled) return { cancelled: true };
   }
   if (!res.ok && data.code === 'publishing_setup_required') return { setupRequired: true };
   const jobId = (data.jobId ?? data.job_id) as string | undefined;
-  if (!res.ok || !jobId) throw new Error(data.error ?? 'Failed to start deploy');
+  if (!res.ok || !jobId) throw new Error(data.error ?? t('core.publish.start_failed'));
   return { jobId };
 }

@@ -5,13 +5,16 @@
 // The choice is stored with the person and mirrored in a cookie, so a page
 // needs no read to know it and the sign-in page can already follow it. Without
 // a choice the browser's language decides, and English when none is offered.
+//
+// With an external access provider whose account owns the language, the
+// stored choice and the cookie mirror that account (./account-language.ts).
 import type { AstroCookies } from 'astro';
 import { DEFAULT_INTERFACE_LANGUAGE, interfaceLanguage, interfaceLanguageFromHeader, isInterfaceLanguage, type InterfaceLanguage } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { logSkipped } from './runtime/error-log';
 
 export const LANGUAGE_COOKIE = 'typeroll_language';
-const COOKIE_MAX_AGE_SECONDS = 400 * 24 * 60 * 60;
+export const LANGUAGE_COOKIE_MAX_AGE_SECONDS = 400 * 24 * 60 * 60;
 
 const preferencePath = (userId: string) => `account_preferences/${encodeURIComponent(userId)}`;
 interface AccountPreferences { language?: string; updated_at?: string }
@@ -27,7 +30,7 @@ export async function saveInterfaceLanguage(userId: string, language: InterfaceL
 
 export function rememberInterfaceLanguage(cookies: AstroCookies, language: InterfaceLanguage, secure: boolean): void {
   // Readable by the page's own scripts: it names a language, nothing else.
-  cookies.set(LANGUAGE_COOKIE, language, { path: '/', maxAge: COOKIE_MAX_AGE_SECONDS, sameSite: 'lax', secure, httpOnly: false });
+  cookies.set(LANGUAGE_COOKIE, language, { path: '/', maxAge: LANGUAGE_COOKIE_MAX_AGE_SECONDS, sameSite: 'lax', secure, httpOnly: false });
 }
 
 /** The language of a request that carries no stored choice: the cookie, then the browser's languages. */

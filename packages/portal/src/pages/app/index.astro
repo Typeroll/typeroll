@@ -6,20 +6,25 @@ import SiteDeletedNotice from '../../components/SiteDeletedNotice.astro';
 import { getSession } from '../../lib/auth';
 import { getStore } from '../../lib/datastore';
 import { hydrateSharedSites, listPendingShares } from '../../lib/shares';
-import { siteOwnerLink } from '../../lib/access';
-import { paths, isArchivedSite, isDemoSite, SITE_ROLE_LABELS, SITE_CAPABILITY_LABELS } from '@typeroll/shared';
+import { SITE_UNAVAILABLE_PARAM, siteOwnerLink } from '../../lib/access';
+import { paths, isArchivedSite, isDemoSite } from '@typeroll/shared';
+import { permissionName, siteCapabilityName, siteRoleName } from '../../i18n/roles';
 import { listSiteMemberships } from '../../lib/site-member-access';
 import { pageNavigation } from '../../lib/access-provider/navigation';
 import { currentAccessGroup, preferredAccessGroup, sitesInCurrentGroup } from '../../lib/access-provider/current-group';
 import { titled } from '../../lib/access-provider/group-words';
-import { domainState, DOMAIN_STATE_LABEL } from '../../lib/site-public-urls';
+import { domainState } from '../../lib/site-public-urls';
 import type { Site } from '@typeroll/shared';
 import { siteDisplayHost } from '../../lib/site-urls';
 import { publicationTargets } from '../../lib/publishing/publication-targets';
 import { dashboardDemoEntries, dashboardView, demoSitesPage, demoSitesUrl, splitSitesByKind } from '../../lib/site-list';
+import { corePage } from '../../i18n/core-page';
+import { around } from '../../i18n/around';
 
 const session = await getSession(Astro.cookies);
 if (!session) return Astro.redirect('/login');
+// The page's own words in the person's interface language; names of Sites and Organizations stay as given.
+const { t } = corePage(Astro);
 const orgId = session.orgId ?? '';
 // The layout's shared navigation (lib/access-provider/navigation.ts) for this page, started now so the
 // provider answers while the Sites below are read. Only with an organization: without one the page may
@@ -93,7 +98,7 @@ async function addressLine(ownerOrgId: string, site: Site & { id: string }): Pro
   if (host) return host.host;
   const targets = await publicationTargets(ownerOrgId, site.id).catch(fallBack('app/index/addressLine/publicationTargets', null));
   const test = targets && !targets.production ? targets.targets[0] : null;
-  return test ? `Test address: ${test.replace(/^https?:\/\//, '')}` : 'No domain yet';
+  return test ? t('core.dashboard.test_address', { address: test.replace(/^https?:\/\//, '') }) : t('core.dashboard.no_domain_yet');
 }
 const addresses = new Map(await Promise.all([
   ...(view === 'demos'
@@ -106,35 +111,50 @@ const addresses = new Map(await Promise.all([
 // the person chooses here. Only sites this page already lists are offered.
 const ambiguousSite = Astro.url.searchParams.get('ambiguous_site')?.slice(0, 128) ?? '';
 const ambiguousChoices = ambiguousSite ? reachedById.get(ambiguousSite) ?? [] : [];
+// A Site address that opened nothing: the Site does not exist, or none of the person's Organizations reaches it (lib/access.ts).
+const unavailableSite = Astro.url.searchParams.get(SITE_UNAVAILABLE_PARAM)?.slice(0, 128) ?? '';
 const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
+// The domain's state, as the switcher names it; "live" keeps its lower case here.
+const domainLabel = (site: Site) => { const state = domainState(site); return state === 'live' ? t('core.dashboard.domain_live') : state === 'none' ? t('core.switcher.no_domain') : t(`core.switcher.status.${state}`); };
+// The level's name: the portal's word for a workspace, another provider's word as given.
+const groupLabel = accessGroup ? (accessGroup.words.singular.toLowerCase() === 'workspace' ? t('switcher.workspace') : titled(accessGroup.words.singular)) : '';
+const [unavailableBefore, unavailableAfter] = around(t('core.dashboard.unavailable'), 'site');
+const [ambiguousBefore, ambiguousAfter] = around(t('core.dashboard.ambiguous'), 'site');
+const [ownerBefore, ownerAfter] = around(t('core.dashboard.ambiguous_owner'), 'organization');
 ---
-<AppLayout title="Dashboard" preloaded={{ siteMemberships: memberships, ownedSites: allSites, sharedSites: sharedWithOrganization, navigation, accessGroup }}>
+<AppLayout title={t('nav.dashboard')} preloaded={{ siteMemberships: memberships, ownedSites: allSites, sharedSites: sharedWithOrganization, navigation, accessGroup }}>
   <div class="app-header">
     <div>
-      <h1>Dashboard</h1>
-      <p class="muted">Welcome back, {session.displayName ?? session.email}.</p>
-      {accessGroup && <p class="muted text-sm" style="margin: 0.25rem 0 0;" data-dashboard-access-group>{titled(accessGroup.words.singular)}: <strong>{accessGroup.current.name}</strong></p>}
+      <h1>{t('nav.dashboard')}</h1>
+      <p class="muted">{t('core.dashboard.welcome', { name: session.displayName ?? session.email })}</p>
+      {accessGroup && <p class="muted text-sm" style="margin: 0.25rem 0 0;" data-dashboard-access-group>{groupLabel}: <strong>{accessGroup.current.name}</strong></p>}
     </div>
-    {orgId && <a href="/app/sites/new" class="btn">+ New site</a>}
+    {orgId && <a href="/app/sites/new" class="btn">{t('core.dashboard.new_site')}</a>}
   </div>
   <SiteDeletedNotice />
 
+  {unavailableSite && (
+    <section class="card text-sm" role="alert" style="margin-bottom: 2rem;" data-site-unavailable>
+      <p style="margin: 0;">{unavailableBefore}<code>{unavailableSite}</code>{unavailableAfter}</p>
+    </section>
+  )}
+
   {ambiguousChoices.length > 1 && (
     <section class="card text-sm" role="alert" style="margin-bottom: 2rem;" data-ambiguous-site>
-      <p style="margin: 0 0 0.5rem;">More than one organization has a site with the id <code>{ambiguousSite}</code> that you can open. Choose the one you mean:</p>
+      <p style="margin: 0 0 0.5rem;">{ambiguousBefore}<code>{ambiguousSite}</code>{ambiguousAfter}</p>
       <ul style="margin: 0; padding-left: 1.25rem;">
         {ambiguousChoices.map(choice => (
-          <li><a href={siteOwnerLink(ambiguousSite, choice.owner, true)} data-ambiguous-choice={choice.owner}>{choice.name}</a> <span class="muted">— organization <code>{choice.owner}</code>{choice.owner === orgId ? ' (yours)' : ''}</span></li>
+          <li><a href={siteOwnerLink(ambiguousSite, choice.owner, true)} data-ambiguous-choice={choice.owner}>{choice.name}</a> <span class="muted">{ownerBefore}<code>{choice.owner}</code>{ownerAfter}{choice.owner === orgId ? ` ${t('core.dashboard.ambiguous_yours')}` : ''}</span></li>
         ))}
       </ul>
     </section>
   )}
 
   {pendingShares.length > 0 && view !== 'demos' && (
-    <section style="margin-bottom: 2rem;" data-pending-shares>
-      <h2 style="font-size: 1rem; margin: 0 0 0.25rem;">Sites offered to your organization</h2>
+    <section style="margin-bottom: 2rem;" data-pending-shares data-request-failed={t('core.dashboard.request_failed')} data-request-failed-status={t('core.dashboard.request_failed_status')}>
+      <h2 style="font-size: 1rem; margin: 0 0 0.25rem;">{t('core.dashboard.pending.title')}</h2>
       <p class="muted text-sm" style="margin: 0 0 0.75rem;">
-        Another organization wants to share these sites with yours. Nobody here has access until an owner or administrator accepts. Accept only what you expected.
+        {t('core.dashboard.pending.help')}
       </p>
       <ul style="list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem;">
         {pendingShares.map(share => (
@@ -142,15 +162,15 @@ const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
             <div style="min-width: 0; overflow-wrap: anywhere;">
               <strong>{share.site_name}</strong>
               <div class="muted text-sm">
-                From {share.owner_org_name} (<code>{share.owner_org_id}</code>) · site id <code>{share.site_id}</code> · <span class={`perm perm--${share.permission}`}>{share.permission}</span>
+                {t('core.dashboard.pending.from', { organization: share.owner_org_name })} (<code>{share.owner_org_id}</code>) · {t('core.dashboard.pending.site_id')} <code>{share.site_id}</code> · <span class={`perm perm--${share.permission}`}>{permissionName(share.permission, t)}</span>
               </div>
             </div>
             {answersShares ? (
               <div style="display: flex; gap: 0.5rem;">
-                <button type="button" class="btn" data-share-answer="accept">Accept</button>
-                <button type="button" class="btn btn--secondary" data-share-answer="decline">Decline</button>
+                <button type="button" class="btn" data-share-answer="accept">{t('core.dashboard.pending.accept')}</button>
+                <button type="button" class="btn btn--secondary" data-share-answer="decline">{t('core.dashboard.pending.decline')}</button>
               </div>
-            ) : <span class="muted text-sm">An owner or administrator can accept or decline.</span>}
+            ) : <span class="muted text-sm">{t('core.dashboard.pending.who')}</span>}
           </li>
         ))}
       </ul>
@@ -159,38 +179,38 @@ const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
   )}
 
   {showTabs && (
-    <nav class="dashboard-tabs" aria-label="Site lists">
-      <a href="/app" aria-current={view === 'sites' ? 'page' : undefined}>Sites</a>
-      <a href="/app?view=demos" aria-current={view === 'demos' ? 'page' : undefined} data-demo-sites-tab>Demo sites <span class="dashboard-tabs__count">{activeDemoCount}</span></a>
+    <nav class="dashboard-tabs" aria-label={t('core.dashboard.tabs.label')}>
+      <a href="/app" aria-current={view === 'sites' ? 'page' : undefined}>{t('core.switcher.sites')}</a>
+      <a href="/app?view=demos" aria-current={view === 'demos' ? 'page' : undefined} data-demo-sites-tab>{t('core.dashboard.tabs.demos')} <span class="dashboard-tabs__count">{activeDemoCount}</span></a>
     </nav>
   )}
 
   {view === 'demos' ? (
     <section data-demo-sites>
       <p class="muted text-sm" style="margin: 0 0 1rem;">
-        Sites built to show a prospective customer. Make one a website from its overview when the customer says yes; it then moves to Sites.
+        {t('core.dashboard.demos.intro')}
       </p>
-      <form method="get" action="/app" class="dashboard-search" role="search" aria-label="Demo sites">
+      <form method="get" action="/app" class="dashboard-search" role="search" aria-label={t('core.dashboard.tabs.demos')}>
         <input type="hidden" name="view" value="demos" />
         {showArchived && <input type="hidden" name="archived" value="1" />}
-        <label for="demo-search" class="dashboard-sr">Search demo sites by name</label>
-        <input id="demo-search" type="search" name="q" value={demoPage.query} placeholder="Search by name" />
-        <button type="submit" class="btn btn--secondary">Search</button>
-        {demoPage.query && <a href={demoSitesUrl({ showArchived })} class="text-sm">Clear</a>}
+        <label for="demo-search" class="dashboard-sr">{t('core.dashboard.demos.search_label')}</label>
+        <input id="demo-search" type="search" name="q" value={demoPage.query} placeholder={t('core.dashboard.demos.search_placeholder')} />
+        <button type="submit" class="btn btn--secondary">{t('core.common.search')}</button>
+        {demoPage.query && <a href={demoSitesUrl({ showArchived })} class="text-sm">{t('core.dashboard.demos.clear')}</a>}
       </form>
       <p class="muted text-sm" role="status" data-demo-sites-summary>
         {demoPage.query
-          ? `${demoPage.matching} of ${demoPage.total} demo ${demoPage.total === 1 ? 'site matches' : 'sites match'} “${demoPage.query}”.`
-          : demoPage.total === 0 ? '' : `${demoPage.total} demo ${demoPage.total === 1 ? 'site' : 'sites'}, newest first.`}
+          ? t('core.dashboard.demos.matching', { matching: demoPage.matching, count: demoPage.total, query: demoPage.query })
+          : demoPage.total === 0 ? '' : t('core.dashboard.demos.total', { count: demoPage.total })}
       </p>
       {demoPage.total === 0 ? (
         <div class="card" style="text-align: center; padding: 3rem 2rem;">
-          <h2 style="font-size: 1.25rem;">No demo sites</h2>
-          <p class="muted" style="margin: 0.75rem 0 1.25rem;">A demo site starts with a home page you can publish and show at once.</p>
-          <a href="/app/sites/new#demo" class="btn">Create a demo site</a>
+          <h2 style="font-size: 1.25rem;">{t('core.dashboard.demos.empty.title')}</h2>
+          <p class="muted" style="margin: 0.75rem 0 1.25rem;">{t('core.dashboard.demos.empty.body')}</p>
+          <a href="/app/sites/new#demo" class="btn">{t('core.dashboard.demos.empty.create')}</a>
         </div>
       ) : demoPage.items.length === 0 ? (
-        <p class="muted">No demo sites match. <a href={demoSitesUrl({ showArchived })}>Show all demo sites</a></p>
+        <p class="muted">{t('core.dashboard.demos.no_match')} <a href={demoSitesUrl({ showArchived })}>{t('core.dashboard.demos.show_all')}</a></p>
       ) : (
         <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem;">
           {demoPage.items.map(site => (
@@ -198,11 +218,11 @@ const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
               <h3>{site.name}</h3>
               <p class="muted text-sm" style="margin-top: 0.25rem; overflow-wrap: anywhere;" data-site-address>{addresses.get(`${site.owner}/${site.id}`)}</p>
               <div style="margin-top: 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;">
-                <span class="status status--demo">Demo</span>
-                {site.share && <span class="muted text-sm">Shared with you</span>}
-                {site.share && <span class={`perm perm--${site.share.permission}`}>{site.share.permission}</span>}
-                {isArchivedSite(site) && <span class="status status--archived">Archived</span>}
-                {createdOn(site) && <span class="muted text-sm">Created {createdOn(site)}</span>}
+                <span class="status status--demo">{t('core.dashboard.badge.demo')}</span>
+                {site.share && <span class="muted text-sm">{t('core.dashboard.shared_with_you')}</span>}
+                {site.share && <span class={`perm perm--${site.share.permission}`}>{permissionName(site.share.permission, t)}</span>}
+                {isArchivedSite(site) && <span class="status status--archived">{t('core.dashboard.badge.archived')}</span>}
+                {createdOn(site) && <span class="muted text-sm">{t('core.dashboard.created', { date: createdOn(site) })}</span>}
               </div>
               {site.share?.label && <p class="muted text-sm" style="margin-top: 0.5rem; font-style: italic;">{site.share.label}</p>}
             </a>
@@ -212,39 +232,39 @@ const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
       {demoPage.archived > 0 && (
         <p class="muted text-sm" style="margin-top: 1rem;">
           {showArchived
-            ? <a href={demoSitesUrl({ query: demoPage.query })}>Hide {demoPage.archived} archived demo {demoPage.archived === 1 ? 'site' : 'sites'}</a>
-            : <a href={demoSitesUrl({ query: demoPage.query, showArchived: true })}>Show {demoPage.archived} archived demo {demoPage.archived === 1 ? 'site' : 'sites'}</a>}
+            ? <a href={demoSitesUrl({ query: demoPage.query })}>{t('core.dashboard.demos.hide_archived', { count: demoPage.archived })}</a>
+            : <a href={demoSitesUrl({ query: demoPage.query, showArchived: true })}>{t('core.dashboard.demos.show_archived', { count: demoPage.archived })}</a>}
         </p>
       )}
       {demoPage.pages > 1 && (
-        <nav class="dashboard-pages" aria-label="Demo site pages">
-          {demoPage.page > 1 ? <a class="btn btn--secondary" rel="prev" href={demoSitesUrl({ query: demoPage.query, showArchived, page: demoPage.page - 1 })}>Previous</a> : <span />}
-          <span class="muted text-sm">Page {demoPage.page} of {demoPage.pages}</span>
-          {demoPage.page < demoPage.pages ? <a class="btn btn--secondary" rel="next" href={demoSitesUrl({ query: demoPage.query, showArchived, page: demoPage.page + 1 })}>Next</a> : <span />}
+        <nav class="dashboard-pages" aria-label={t('core.dashboard.demos.pages_label')}>
+          {demoPage.page > 1 ? <a class="btn btn--secondary" rel="prev" href={demoSitesUrl({ query: demoPage.query, showArchived, page: demoPage.page - 1 })}>{t('core.dashboard.previous')}</a> : <span />}
+          <span class="muted text-sm">{t('core.dashboard.page_of', { page: demoPage.page, pages: demoPage.pages })}</span>
+          {demoPage.page < demoPage.pages ? <a class="btn btn--secondary" rel="next" href={demoSitesUrl({ query: demoPage.query, showArchived, page: demoPage.page + 1 })}>{t('core.dashboard.next')}</a> : <span />}
         </nav>
       )}
     </section>
   ) : sites.length === 0 && sharedSites.length === 0 && invitedSites.length === 0 && allDemos.length > 0 ? (
-    <p class="muted">No websites yet. A demo site becomes a website when you make it one from its overview.</p>
+    <p class="muted">{t('core.dashboard.no_websites')}</p>
   ) : sites.length === 0 && sharedSites.length === 0 && invitedSites.length === 0 ? (
     <div class="card" style="text-align: center; padding: 4rem 2rem;">
-      <h2 style="font-size: 1.5rem;">No sites yet</h2>
-      <p class="muted" style="margin: 1rem 0 1.5rem;">Migrate a WordPress site, or start from scratch.</p>
-      <a href="/app/sites/new" class="btn">Create your first site</a>
+      <h2 style="font-size: 1.5rem;">{t('core.switcher.no_sites')}</h2>
+      <p class="muted" style="margin: 1rem 0 1.5rem;">{t('core.dashboard.empty.body')}</p>
+      <a href="/app/sites/new" class="btn">{t('core.dashboard.empty.create')}</a>
     </div>
   ) : (
     <>
       {sites.length > 0 && (
         <section>
-          {sharedSites.length > 0 && <h2 style="font-size: 1rem; margin: 0 0 0.75rem;">Your sites</h2>}
+          {sharedSites.length > 0 && <h2 style="font-size: 1rem; margin: 0 0 0.75rem;">{t('core.dashboard.your_sites')}</h2>}
           <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem;">
             {sites.map(site => (
               <a href={siteHref(site.id, orgId)} class="card" style="text-decoration: none; display: block;">
                 <h3>{site.name}</h3>
                 <p class="muted text-sm" style="margin-top: 0.25rem; overflow-wrap: anywhere;" data-site-address>{addresses.get(`${orgId}/${site.id}`)}</p>
                 <div style="margin-top: 1rem; display: flex; gap: 0.5rem; align-items: center;">
-                  <span class={`status status--${domainState(site)}`}>{DOMAIN_STATE_LABEL[domainState(site)]}</span>
-                  {isArchivedSite(site) && <span class="status status--archived">Archived</span>}
+                  <span class={`status status--${domainState(site)}`}>{domainLabel(site)}</span>
+                  {isArchivedSite(site) && <span class="status status--archived">{t('core.dashboard.badge.archived')}</span>}
                 </div>
               </a>
             ))}
@@ -255,22 +275,22 @@ const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
       {archivedCount > 0 && (
         <p class="muted text-sm" style="margin-top: 1rem;">
           {showArchived
-            ? <a href="/app">Hide {archivedCount} archived {archivedCount === 1 ? 'site' : 'sites'}</a>
-            : <a href="/app?archived=1">Show {archivedCount} archived {archivedCount === 1 ? 'site' : 'sites'}</a>}
+            ? <a href="/app">{t('core.dashboard.hide_archived', { count: archivedCount })}</a>
+            : <a href="/app?archived=1">{t('core.dashboard.show_archived', { count: archivedCount })}</a>}
         </p>
       )}
 
       {sharedSites.length > 0 && (
         <section style="margin-top: 2rem;">
-          <h2 style="font-size: 1rem; margin: 0 0 0.75rem;">Shared with you</h2>
+          <h2 style="font-size: 1rem; margin: 0 0 0.75rem;">{t('core.dashboard.shared_with_you')}</h2>
           <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem;">
             {sharedSites.map(({ site, share }) => (
               <a href={siteHref(site.id, share.owner_org_id)} class="card" style="text-decoration: none; display: block;">
                 <h3>{site.name}</h3>
                 <p class="muted text-sm" style="margin-top: 0.25rem; overflow-wrap: anywhere;" data-site-address>{addresses.get(`${share.owner_org_id}/${site.id}`)}</p>
                 <div style="margin-top: 1rem; display: flex; gap: 0.5rem; align-items: center;">
-                  <span class={`status status--${domainState(site)}`}>{DOMAIN_STATE_LABEL[domainState(site)]}</span>
-                  <span class={`perm perm--${share.permission}`}>{share.permission}</span>
+                  <span class={`status status--${domainState(site)}`}>{domainLabel(site)}</span>
+                  <span class={`perm perm--${share.permission}`}>{permissionName(share.permission, t)}</span>
                 </div>
                 {share.label && <p class="muted text-sm" style="margin-top: 0.5rem; font-style: italic;">{share.label}</p>}
               </a>
@@ -281,16 +301,16 @@ const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
 
       {invitedSites.length > 0 && (
         <section style={sites.length > 0 || sharedSites.length > 0 ? 'margin-top: 2rem;' : undefined} data-invited-sites>
-          <h2 style="font-size: 1rem; margin: 0 0 0.75rem;">Sites you were invited to</h2>
+          <h2 style="font-size: 1rem; margin: 0 0 0.75rem;">{t('core.dashboard.invited_title')}</h2>
           <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem;">
             {invitedSites.map(({ site, ownerOrgId, grant }) => (
               <a href={siteHref(site.id, ownerOrgId)} class="card" style="text-decoration: none; display: block;" data-invited-site={site.id}>
                 <h3>{site.name}</h3>
                 <p class="muted text-sm" style="margin-top: 0.25rem; overflow-wrap: anywhere;" data-site-address>{addresses.get(`${ownerOrgId}/${site.id}`)}</p>
                 <div style="margin-top: 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;">
-                  <span class={`status status--${domainState(site)}`}>{DOMAIN_STATE_LABEL[domainState(site)]}</span>
-                  <span class="perm perm--invited">{SITE_ROLE_LABELS[grant.role]}</span>
-                  {grant.capabilities.map(capability => <span class="muted text-sm">{SITE_CAPABILITY_LABELS[capability]}</span>)}
+                  <span class={`status status--${domainState(site)}`}>{domainLabel(site)}</span>
+                  <span class="perm perm--invited">{siteRoleName(grant.role, t)}</span>
+                  {grant.capabilities.map(capability => <span class="muted text-sm">{siteCapabilityName(capability, t)}</span>)}
                 </div>
               </a>
             ))}
@@ -313,10 +333,10 @@ const createdOn = (site: Site) => (site.created_at ?? '').slice(0, 10);
         const response = await fetch(`/api/me/shared-sites/${encodeURIComponent(shareId)}`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: button.dataset.shareAnswer }),
         });
-        if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? `Request failed (${response.status})`);
+        if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? (pending.dataset.requestFailedStatus ?? 'Request failed ({status})').replace('{status}', String(response.status)));
         window.location.assign('/app');
       } catch (error) {
-        if (failure) { failure.textContent = error instanceof Error ? error.message : 'Request failed'; failure.hidden = false; }
+        if (failure) { failure.textContent = error instanceof Error ? error.message : pending.dataset.requestFailed ?? 'Request failed'; failure.hidden = false; }
         button.disabled = false;
       }
     });

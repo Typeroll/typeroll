@@ -4,6 +4,8 @@ import { getSession } from '../../../lib/auth';
 import { releaseManifest } from '../../../lib/release';
 import { externalAccessActive } from '../../../lib/access-provider';
 import { organizationMembership } from '../../../lib/organization-session';
+import { orgPage } from '../../../lib/org-page';
+import { segments } from '../../../components/org-i18n';
 
 const session = await getSession(Astro.cookies);
 if (!session) return Astro.redirect('/login');
@@ -12,49 +14,50 @@ if (!orgId) return Astro.redirect('/onboarding');
 const typerollVersion = releaseManifest().core_version;
 const membership = await organizationMembership(session.userId, orgId);
 const canManagePublishing = membership?.role === 'owner' || membership?.role === 'admin';
+const { t } = orgPage(Astro);
 ---
-<AppLayout title="Account">
+<AppLayout title={t('org.index.title')}>
   <div class="app-header">
-    <h1>Account</h1>
+    <h1>{t('org.index.title')}</h1>
   </div>
 
   <div class="card stack" style="max-width: 720px;">
-    <div class="field"><label>Organization</label><input value={membership?.name ?? orgId} disabled /></div>
-    <div class="field"><label>Signed in as</label><input value={session.email} disabled /></div>
-    <div><a class="btn btn--secondary" href="/app/settings/account">Open your account</a></div>
+    <div class="field"><label>{t('org.index.organization')}</label><input value={membership?.name ?? orgId} disabled /></div>
+    <div class="field"><label>{t('org.index.signed_in_as')}</label><input value={session.email} disabled /></div>
+    <div><a class="btn btn--secondary" href="/app/settings/account">{t('org.index.open_account')}</a></div>
     <p class="muted text-sm">
-      <a href="/app/settings/access">View organization access and subscription contact.</a>
+      <a href="/app/settings/access">{t('org.index.view_access')}</a>
     </p>
   </div>
 
   <section class="card stack" style="max-width: 720px; margin-top: 1rem;">
-    <h2>Members</h2>
-    <p>{canManagePublishing ? externalAccessActive() ? 'See the people in the organization and where they are managed.' : 'Invite people to the organization, change their roles or remove them.' : 'See your role in the organization.'}</p>
-    <div><a class="btn" href="/app/settings/members">Open Members</a></div>
+    <h2>{t('org.members.title')}</h2>
+    <p>{canManagePublishing ? externalAccessActive() ? t('org.index.members_managed') : t('org.index.members_manage') : t('org.index.members_own_role')}</p>
+    <div><a class="btn" href="/app/settings/members">{t('org.index.open_members')}</a></div>
   </section>
 
   <section class="card stack" style="max-width: 720px; margin-top: 1rem;">
-    <h2>Publishing</h2>
-    <p>Connect accounts for <strong>{membership?.name ?? 'your organization'}</strong>. Reuse the connections for all its sites: GitHub for generated source, Cloudflare for static hosting and R2 image storage.</p>
-    {canManagePublishing ? <div><a class="btn" href="/app/settings/publishing">Open Publishing</a></div> :
-      <p class="muted">Ask an organization owner or admin to connect these accounts.</p>}
+    <h2>{t('org.publishing.title')}</h2>
+    <p>{segments(t('org.index.publishing_text')).map(part => part.slot === 'organization' ? <strong>{membership?.name ?? t('org.common.your_organization')}</strong> : part.text)}</p>
+    {canManagePublishing ? <div><a class="btn" href="/app/settings/publishing">{t('org.index.open_publishing')}</a></div> :
+      <p class="muted">{t('org.index.publishing_ask')}</p>}
   </section>
 
   <section class="card stack" style="max-width: 720px; margin-top: 1rem;">
-    <h2>AI assistant</h2>
-    <p>The built-in AI assistant uses the organization’s own Anthropic API key, on the sites an owner or admin chooses. Your own AI agent works through <a href="/app/settings/ai-connections">AI connections</a> on every site, with or without it.</p>
-    {canManagePublishing ? <div><a class="btn" href="/app/settings/ai-assistant">Open AI assistant settings</a></div> :
-      <p class="muted">Ask an organization owner or admin to set up the AI assistant.</p>}
+    <h2>{t('org.ai.title')}</h2>
+    <p>{segments(t('org.index.ai_text')).map(part => part.slot === 'link' ? <a href="/app/settings/ai-connections">{t('org.connections.title')}</a> : part.text)}</p>
+    {canManagePublishing ? <div><a class="btn" href="/app/settings/ai-assistant">{t('org.index.open_ai')}</a></div> :
+      <p class="muted">{t('org.index.ai_ask')}</p>}
   </section>
 
   <section class="card stack" style="max-width: 720px; margin-top: 1rem;">
-    <h2>Organization email</h2>
-    <p>Optionally share an organization email account with selected sites. Each site keeps its own campaign allowance and can use its own account instead.</p>
-    {membership?.role === 'owner' ? <div><a class="btn" href="/app/settings/email">Open organization email settings</a></div> : <p class="muted">An organization owner manages the shared account and site access.</p>}
+    <h2>{t('org.email.title')}</h2>
+    <p>{t('org.index.email_text')}</p>
+    {membership?.role === 'owner' ? <div><a class="btn" href="/app/settings/email">{t('org.index.open_email')}</a></div> : <p class="muted">{t('org.index.email_owner')}</p>}
   </section>
 
   <p class="muted text-sm" style="margin-top: 1rem;">
-    Looking for API keys? They have their own page in the sidebar now — <a href="/app/settings/api-keys">Account → API keys</a>.
+    {segments(t('org.index.api_keys_moved')).map(part => part.slot === 'link' ? <a href="/app/settings/api-keys">{t('org.index.api_keys_link')}</a> : part.text)}
   </p>
 
   <p class="muted" style="margin-top: 3rem; font-size: 0.75rem;" data-typeroll-version>

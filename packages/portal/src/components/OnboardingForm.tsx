@@ -1,4 +1,6 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
+import english from '../i18n/catalogs/en/core.json' with { type: 'json' };
+import { clientTranslator, type Labels } from '../i18n/client';
 
 type Tab = 'create' | 'join';
 
@@ -6,9 +8,12 @@ interface Props {
   next?: string | null;
   /** The installation is by invitation (ORGANIZATION_CREATION=invited): only joining is offered. */
   joinOnly?: boolean;
+  /** The component's words in the person's interface language; English when left out. */
+  labels?: Labels | null;
 }
 
-export default function OnboardingForm({ next, joinOnly = false }: Props) {
+export default function OnboardingForm({ next, joinOnly = false, labels }: Props) {
+  const t = useMemo(() => clientTranslator<keyof typeof english>(english, labels), [labels]);
   const [tab, setTab] = useState<Tab>(joinOnly ? 'join' : 'create');
 
   // Create org state
@@ -40,7 +45,7 @@ export default function OnboardingForm({ next, joinOnly = false }: Props) {
         body: JSON.stringify({ name: orgName }),
       });
       const data = (await res.json()) as { ok?: boolean; error?: string; };
-      if (!res.ok) throw new Error(data.error ?? `Request failed (${res.status})`);
+      if (!res.ok) throw new Error(data.error ?? t('core.onboarding.form.request_failed', { status: res.status }));
       try { sessionStorage.removeItem('typeroll-organization-creation'); } catch { /* No persistent storage. */ }
       window.location.href = next ?? '/app';
     } catch (e) {
@@ -61,7 +66,7 @@ export default function OnboardingForm({ next, joinOnly = false }: Props) {
         body: JSON.stringify({ token: inviteInput }),
       });
       const data = (await res.json()) as { ok?: boolean; error?: string; };
-      if (!res.ok) throw new Error(data.error ?? `Request failed (${res.status})`);
+      if (!res.ok) throw new Error(data.error ?? t('core.onboarding.form.request_failed', { status: res.status }));
       window.location.href = next ?? '/app';
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -88,7 +93,7 @@ export default function OnboardingForm({ next, joinOnly = false }: Props) {
             color: tab === 'create' ? 'var(--color-primary)' : 'var(--color-text-muted)',
           }}
         >
-          Create organization
+          {t('core.onboarding.form.tab_create')}
         </button>
         <button
           type="button"
@@ -104,7 +109,7 @@ export default function OnboardingForm({ next, joinOnly = false }: Props) {
             color: tab === 'join' ? 'var(--color-primary)' : 'var(--color-text-muted)',
           }}
         >
-          Join with invite
+          {t('core.onboarding.form.tab_join')}
         </button>
       </div>}
 
@@ -112,17 +117,17 @@ export default function OnboardingForm({ next, joinOnly = false }: Props) {
       {tab === 'create' && (
         <form onSubmit={handleCreate} className="stack">
           <p className="muted text-sm">
-            Your organization is the workspace for your sites and team. Use your company name, project name or your own name. You can invite team members later.
+            {t('core.onboarding.form.create_intro')}
           </p>
           <div className="field">
-            <label htmlFor="org-name">Organization name</label>
+            <label htmlFor="org-name">{t('core.onboarding.form.org_name')}</label>
             <input
               disabled={busy || !hydrated}
               id="org-name"
               type="text"
               required
               maxLength={80}
-              placeholder="e.g. Acme Corp"
+              placeholder={t('core.onboarding.form.org_placeholder')}
               value={orgName}
               onChange={(e) => setOrgName(e.target.value)}
               autoComplete="organization"
@@ -137,7 +142,7 @@ export default function OnboardingForm({ next, joinOnly = false }: Props) {
             className="btn"
             style={{ width: '100%', justifyContent: 'center' }}
           >
-            {busy ? 'Creating…' : 'Create organization'}
+            {busy ? t('core.onboarding.form.creating') : t('core.onboarding.form.tab_create')}
           </button>
         </form>
       )}
@@ -146,16 +151,16 @@ export default function OnboardingForm({ next, joinOnly = false }: Props) {
       {tab === 'join' && (
         <form onSubmit={handleJoin} className="stack">
           <p className="muted text-sm">
-            Paste the invite link or code you received from an existing organization member.
+            {t('core.onboarding.form.join_intro')}
           </p>
           <div className="field">
-            <label htmlFor="invite-input">Invite link or code</label>
+            <label htmlFor="invite-input">{t('core.onboarding.form.invite_label')}</label>
             <input
               disabled={busy || !hydrated}
               id="invite-input"
               type="text"
               required
-              placeholder="https://…/join/organization?invite=… or paste code"
+              placeholder={t('core.onboarding.form.invite_placeholder')}
               value={inviteInput}
               onChange={(e) => setInviteInput(e.target.value)}
               autoComplete="off"
@@ -170,7 +175,7 @@ export default function OnboardingForm({ next, joinOnly = false }: Props) {
             className="btn"
             style={{ width: '100%', justifyContent: 'center' }}
           >
-            {busy ? 'Joining…' : 'Join organization'}
+            {busy ? t('core.onboarding.form.joining') : t('core.onboarding.form.join')}
           </button>
         </form>
       )}

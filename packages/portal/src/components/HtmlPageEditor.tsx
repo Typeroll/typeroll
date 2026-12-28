@@ -21,11 +21,15 @@ import PublishMenu, { PAGE_STATUS_OPTIONS } from './PublishMenu';
 import { useVisibility } from './useVisibility';
 import { saveLabel, type Visibility } from '../lib/visibility';
 import ChatInterface from './ChatInterface';
+import type { ChatLabels } from '../i18n/chat';
 import ContentModeSwitcher from './ContentModeSwitcher';
 import { savedLinkWarnings } from '../lib/saved-link-warnings';
 import TemplatePicker from './TemplatePicker';
 import { PageSettingsActions } from './PageActions';
 import { editorCanvasSandbox, isEditorCanvasMessage, useEditorCanvasId } from '../lib/editor-canvas-frame';
+import { useContentLanguage, useContentT, withContentLabels } from './content-i18n';
+import { usePublishWords } from './publish-words';
+import { slotted } from './field-text';
 
 // Inline parser — keeps this file client-bundleable (the server-side
 // partials-usage module imports vstore, which can't run in the browser).
@@ -56,6 +60,8 @@ interface Props {
   visibility?: Visibility | null;
   /** The site owner's organization allows the AI assistant here and the person may edit. */
   aiChatEnabled?: boolean;
+  /** The chat's own words in the person's interface language; English when left out. */
+  chatLabels?: ChatLabels;
   /** The Page's content type defines its own `excerpt` field, which then holds the excerpt. */
   contentTypeHasExcerpt?: boolean;
   /** Records of this content type may have a page of their own. */
@@ -71,13 +77,22 @@ interface Props {
 type Status = 'idle' | 'saving' | 'saved' | 'error';
 type Device = 'desktop' | 'tablet' | 'mobile';
 
-export default function HtmlPageEditor(props: Props) {
+function HtmlPageEditor(props: Props) {
   return <PageDraftRecovery siteId={props.siteId} pageId={props.page.id} workingCopy={props.workingCopy}>
     {copy => <HtmlPageEditorSession {...props} workingCopy={copy} />}
   </PageDraftRecovery>;
 }
 
-function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, visibility: initialVisibility = null, aiChatEnabled = false, contentTypeHasExcerpt = false, ownPageOptional = false, structureLocked = false, canWrite = true, permission }: Props) {
+/** Mounted by the page editor's page, which hands it the content words as `labels`. */
+export default withContentLabels(HtmlPageEditor);
+
+/** The statuses the Settings tab names; another value reads as stored. */
+const STATUS_KEYS = { draft: 'content.html_editor.status_draft', published: 'content.html_editor.status_published', scheduled: 'content.html_editor.status_scheduled' } as const;
+
+function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, visibility: initialVisibility = null, aiChatEnabled = false, chatLabels, contentTypeHasExcerpt = false, ownPageOptional = false, structureLocked = false, canWrite = true, permission }: Props) {
+  const t = useContentT();
+  const language = useContentLanguage();
+  const words = usePublishWords();
   const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
   const { visibility, setVisibility, retry: retryVisibility, retrying } = useVisibility(siteId, page.id, initialVisibility);
   // Edits autosave to a server-side working copy; the canonical page only
@@ -221,7 +236,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
         });
         const responseData = await res.json().catch(() => ({}));
         if (!res.ok) {
-          throw new Error(responseData.error ?? `Autosave failed (${res.status})`);
+          throw new Error(responseData.error ?? t('content.html_editor.autosave_failed_status', { status: res.status }));
         }
         lastSaved.current = JSON.stringify(draft);
         setHasWc(true);
@@ -230,7 +245,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
         window.setTimeout(() => setStatus('idle'), 1500);
       } catch (e) {
         setStatus('error');
-        setError(e instanceof Error ? e.message : 'Autosave failed');
+        setError(e instanceof Error ? e.message : t('content.html_editor.autosave_failed'));
       }
     });
   }
@@ -262,12 +277,12 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
         }) : null;
         if (flush && !flush.ok) {
           const j = await flush.json().catch(() => ({})) as { error?: string };
-          throw new Error(j.error ?? `Save failed (${flush.status})`);
+          throw new Error(j.error ?? t('content.html_editor.save_failed_status', { status: flush.status }));
         }
         const res = await fetch(wcUrl, { method: 'POST' });
         const responseData = await res.json().catch(() => ({}));
         if (!res.ok) {
-          throw new Error(responseData.error ?? `Save failed (${res.status})`);
+          throw new Error(responseData.error ?? t('content.html_editor.save_failed_status', { status: res.status }));
         }
         setHasWc(false);
         // Stamp date_updated AND move the dirty baseline in the same update,
@@ -280,7 +295,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
         setDraft((d) => ({ ...d, date_updated: stamp }));
         setVisibility(responseData.visibility);
         if (announce) announceSaved({ status: sent.status, page_id: page.id, visibility: responseData.visibility });
-        setLayoutWarnings([...(responseData.field_notices ?? []), ...(responseData.layout_warnings ?? []).map((warning: { message: string }) => warning.message), ...savedLinkWarnings(responseData.validation_issues)]);
+        setLayoutWarnings([...(responseData.field_notices ?? []), ...(responseData.layout_warnings ?? []).map((warning: { message: string }) => warning.message), ...savedLinkWarnings(responseData.validation_issues, words.core)]);
         setSeoWarnings(Array.isArray(responseData.seo_warnings) ? responseData.seo_warnings : []);
         setStatus('saved');
         reloadPreview();
@@ -288,7 +303,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
         return true;
       } catch (e) {
         setStatus('error');
-        setError(e instanceof Error ? e.message : 'Save failed');
+        setError(e instanceof Error ? e.message : t('content.common.save_failed'));
         return false;
       } finally { previewRefresh.release(); }
     });
@@ -300,7 +315,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
     await enqueueWrite(async () => {
       try {
         const res = await fetch(`/api/sites/${siteId}/working-copy/page/${page.id}`, { method: 'DELETE' });
-        if (!res.ok) throw new Error('Could not discard the draft. Please try again.');
+        if (!res.ok) throw new Error(t('content.html_editor.discard_failed'));
         window.location.reload();
       } catch (e) {
         discarding.current = false;
@@ -324,7 +339,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({})) as { error?: string };
-        throw new Error(j.error ?? `Status change failed (${res.status})`);
+        throw new Error(j.error ?? t('content.html_editor.status_failed_status', { status: res.status }));
       }
       setDraft((d) => {
         const updated = { ...d, status: next as Page['status'], date_updated: new Date().toISOString() };
@@ -339,7 +354,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
       window.setTimeout(() => setStatus('idle'), 1500);
     } catch (e) {
       setStatus('error');
-      setError(e instanceof Error ? e.message : 'Status change failed');
+      setError(e instanceof Error ? e.message : t('content.html_editor.status_failed'));
     }
   }
 
@@ -365,7 +380,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
     }
   }
 
-  const saveText = saveLabel({ status: draft.status, live: false });
+  const saveText = saveLabel({ status: draft.status, live: false }, words.visibility);
   const deviceWidths: Record<Device, string> = {
     desktop: '100%',
     tablet: '768px',
@@ -376,12 +391,12 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
     <div className="editor editor--html" data-mobile-pane={mobilePane}>
       <header className="editor__topbar">
         <div className="editor__title-row">
-          <a href={`/app/sites/${siteId}/pages`} className="editor__back" title="Exit editor">← Exit editor</a>
+          <a href={`/app/sites/${siteId}/pages`} className="editor__back" title={t('content.html_editor.exit_title')}>{t('content.html_editor.exit')}</a>
           <input
             className="editor__title-input"
-            aria-label="Page title"
+            aria-label={t('content.html_editor.title_aria')}
             value={draft.title}
-            placeholder="Untitled"
+            placeholder={t('content.html_editor.untitled')}
             onChange={(e) => update('title', e.target.value)}
           />
           <span className="editor__slug">/{draft.slug}</span>
@@ -401,9 +416,9 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
           {/* Save commits the working copy to the page; publishing the site stays in Publish (F011). */}
           <button type="button" className="editor__save" data-unsaved={unsaved ? '' : undefined} disabled={!unsaved || committing}
             onClick={() => { void saveAll(); }} aria-keyshortcuts="Meta+S Control+S"
-            title={unsaved ? `${saveText.full} (⌘S)` : 'All changes are saved'}>
+            title={unsaved ? `${saveText.full} (⌘S)` : t('content.html_editor.all_saved')}>
             {unsaved || committing ? <Save size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
-            <span>{committing ? 'Saving…' : unsaved ? saveText.full : 'Saved'}</span>
+            <span>{committing ? t('content.common.saving') : unsaved ? saveText.full : t('content.common.saved')}</span>
           </button>
           <PublishMenu
             saveInToolbar
@@ -426,20 +441,20 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
         </div>
       </header>
 
-      <nav className="editor__mobile-nav" aria-label="Editor panels">
-        <button type="button" aria-pressed={mobilePane === 'edit'} aria-controls="html-editor-edit" onClick={() => setMobilePane('edit')}>Edit</button>
-        <button type="button" aria-pressed={mobilePane === 'preview'} aria-controls="html-editor-preview" onClick={() => setMobilePane('preview')}>Preview</button>
+      <nav className="editor__mobile-nav" aria-label={t('content.html_editor.panels_aria')}>
+        <button type="button" aria-pressed={mobilePane === 'edit'} aria-controls="html-editor-edit" onClick={() => setMobilePane('edit')}>{t('content.common.edit')}</button>
+        <button type="button" aria-pressed={mobilePane === 'preview'} aria-controls="html-editor-preview" onClick={() => setMobilePane('preview')}>{t('content.common.preview')}</button>
       </nav>
       <div className="editor__body">
         <aside id="html-editor-edit" className="editor__sidebar">
-          <nav className="editor__tabs" aria-label="Page panels">
-            <button className={activeTab === 'content' ? 'is-active' : ''} onClick={() => setActiveTab('content')}>Content</button>
-            {aiChatEnabled && <button className={activeTab === 'ai' ? 'is-active' : ''} onClick={() => setActiveTab('ai')}>AI</button>}
-            <button className={activeTab === 'blocks' ? 'is-active' : ''} onClick={() => setActiveTab('blocks')}>Blocks</button>
+          <nav className="editor__tabs" aria-label={t('content.html_editor.page_panels_aria')}>
+            <button className={activeTab === 'content' ? 'is-active' : ''} onClick={() => setActiveTab('content')}>{t('content.html_editor.tab_content')}</button>
+            {aiChatEnabled && <button className={activeTab === 'ai' ? 'is-active' : ''} onClick={() => setActiveTab('ai')}>{t('content.html_editor.tab_ai')}</button>}
+            <button className={activeTab === 'blocks' ? 'is-active' : ''} onClick={() => setActiveTab('blocks')}>{t('content.html_editor.tab_blocks')}</button>
             <button className={activeTab === 'seo' ? 'is-active' : ''} onClick={() => setActiveTab('seo')}>SEO</button>
-            <button className={activeTab === 'settings' ? 'is-active' : ''} onClick={() => setActiveTab('settings')}>Settings</button>
-            <button className={activeTab === 'notes' ? 'is-active' : ''} onClick={() => setActiveTab('notes')}>Notes</button>
-            <button className={activeTab === 'history' ? 'is-active' : ''} onClick={() => setActiveTab('history')}>History</button>
+            <button className={activeTab === 'settings' ? 'is-active' : ''} onClick={() => setActiveTab('settings')}>{t('content.common.settings')}</button>
+            <button className={activeTab === 'notes' ? 'is-active' : ''} onClick={() => setActiveTab('notes')}>{t('content.html_editor.tab_notes')}</button>
+            <button className={activeTab === 'history' ? 'is-active' : ''} onClick={() => setActiveTab('history')}>{t('content.html_editor.tab_history')}</button>
           </nav>
 
           {activeTab === 'content' && (
@@ -447,7 +462,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
               {layoutWarnings.length > 0 && <div role="status">{layoutWarnings.map((message, i) => <p key={i}>{message}</p>)}</div>}
               {seoWarnings.length > 0 && (
                 <div className="editor__seo-warn">
-                  <strong>SEO heads-up</strong>
+                  <strong>{t('content.html_editor.seo_heads_up')}</strong>
                   <ul>
                     {seoWarnings.map((w, i) => (
                       <li key={i}>{w}</li>
@@ -456,10 +471,10 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
                 </div>
               )}
               <div className="muted text-sm">
-                HTML mode. The page body below is rendered inside the site's layout (header, footer, theme).
+                {t('content.html_editor.mode_note')}
               </div>
               <div className="field">
-                <span id="html-page-body-label" className="editor__label">Page HTML</span>
+                <span id="html-page-body-label" className="editor__label">{t('content.html_editor.page_html')}</span>
                 <div className="editor__cm">
                   <CodeMirror
                     value={draft.html_content ?? ''}
@@ -483,7 +498,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
               </div>
               {aiChatEnabled && (
                 <p className="muted text-sm">
-                  Tip: use the AI chat to draft and edit this HTML by describing changes in plain English.
+                  {t('content.html_editor.ai_tip')}
                 </p>
               )}
             </div>
@@ -496,6 +511,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
                 pages={[{ id: page.id, title: draft.title, slug: draft.slug, status: draft.status }]}
                 activePage={{ id: page.id, title: draft.title, slug: draft.slug }}
                 onActivePageMutated={reloadFromServer}
+                labels={chatLabels}
               />
             </div>
           )}
@@ -521,43 +537,43 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
                 })()}
               />
               <div className="field">
-                <label htmlFor="html-page-kind">Page kind</label>
+                <label htmlFor="html-page-kind">{t('content.html_editor.seo.page_kind')}</label>
                 <select
                   id="html-page-kind"
                   value={draft.kind ?? 'page'}
                   onChange={(e) => update('kind', e.target.value as 'page' | 'article')}
                 >
-                  <option value="page">Page</option>
-                  <option value="article">Article (blog post, news)</option>
+                  <option value="page">{t('content.html_editor.seo.kind_page')}</option>
+                  <option value="article">{t('content.html_editor.seo.kind_article')}</option>
                 </select>
-                <p className="muted text-sm">Articles emit Article schema + og:type=article + article:published_time.</p>
+                <p className="muted text-sm">{t('content.html_editor.seo.kind_help')}</p>
               </div>
               {draft.kind === 'article' && (
                 <div className="field">
-                  <label htmlFor="html-page-author">Author name</label>
+                  <label htmlFor="html-page-author">{t('content.html_editor.seo.author')}</label>
                   <input id="html-page-author" value={draft.author ?? ''} onChange={(e) => update('author', e.target.value)} placeholder="Jane Doe" />
                 </div>
               )}
               <div className="field">
-                <label htmlFor="html-page-breadcrumb">Breadcrumb label</label>
+                <label htmlFor="html-page-breadcrumb">{t('content.html_editor.seo.breadcrumb')}</label>
                 <input id="html-page-breadcrumb" maxLength={200} value={draft.breadcrumb_label ?? ''} onChange={(e) => update('breadcrumb_label', e.target.value)} placeholder={draft.title} />
               </div>
               {!contentTypeHasExcerpt && (
                 <div className="field">
-                  <label htmlFor="html-page-excerpt">Excerpt</label>
-                  <textarea id="html-page-excerpt" rows={3} maxLength={1000} value={draft.excerpt ?? ''} onChange={(e) => update('excerpt', e.target.value)} placeholder="Short summary for templates and listings" />
+                  <label htmlFor="html-page-excerpt">{t('content.html_editor.seo.excerpt')}</label>
+                  <textarea id="html-page-excerpt" rows={3} maxLength={1000} value={draft.excerpt ?? ''} onChange={(e) => update('excerpt', e.target.value)} placeholder={t('content.html_editor.seo.excerpt_placeholder')} />
                 </div>
               )}
               <div className="field">
-                <label htmlFor="html-page-seo-title">SEO title</label>
+                <label htmlFor="html-page-seo-title">{t('content.html_editor.seo.seo_title')}</label>
                 <input id="html-page-seo-title" value={draft.seo_title ?? ''} onChange={(e) => update('seo_title', e.target.value)} placeholder={draft.title} />
               </div>
               <label className="row text-sm">
                 <input type="checkbox" checked={draft.append_seo_suffix !== false} onChange={(e) => update('append_seo_suffix', e.target.checked)} />
-                Append the site SEO suffix
+                {t('content.html_editor.seo.append_suffix')}
               </label>
               <div className="field">
-                <label htmlFor="html-page-meta-description">Meta description</label>
+                <label htmlFor="html-page-meta-description">{t('content.html_editor.seo.meta_description')}</label>
                 <textarea
                   id="html-page-meta-description"
                   value={draft.seo_description ?? ''}
@@ -566,78 +582,78 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
                 />
               </div>
               <div className="field">
-                <label htmlFor="html-og-title">Sharing title</label>
-                <input id="html-og-title" value={draft.og_title ?? ''} onChange={(e) => update('og_title', e.target.value)} placeholder="Uses the SEO title when empty" />
+                <label htmlFor="html-og-title">{t('content.html_editor.seo.sharing_title')}</label>
+                <input id="html-og-title" value={draft.og_title ?? ''} onChange={(e) => update('og_title', e.target.value)} placeholder={t('content.html_editor.seo.sharing_title_placeholder')} />
               </div>
               <div className="field">
-                <label htmlFor="html-og-description">Sharing description</label>
-                <textarea id="html-og-description" value={draft.og_description ?? ''} onChange={(e) => update('og_description', e.target.value)} placeholder="Uses the meta description when empty" rows={3} />
+                <label htmlFor="html-og-description">{t('content.html_editor.seo.sharing_description')}</label>
+                <textarea id="html-og-description" value={draft.og_description ?? ''} onChange={(e) => update('og_description', e.target.value)} placeholder={t('content.html_editor.seo.sharing_description_placeholder')} rows={3} />
               </div>
               <SharingImageField id="html-og-image" siteId={siteId} theme="light"
                 value={draft.og_image} onChange={(value) => update('og_image', value)} />
               <div className="field">
-                <label htmlFor="html-og-alt">Sharing image alt text</label>
+                <label htmlFor="html-og-alt">{t('content.html_editor.seo.sharing_alt')}</label>
                 <input id="html-og-alt"
                   value={draft.seo_image_alt ?? ''}
                   onChange={(e) => update('seo_image_alt', e.target.value)}
-                  placeholder="Uses the image description when empty."
+                  placeholder={t('content.html_editor.seo.sharing_alt_placeholder')}
                 />
               </div>
               <div className="field">
-                <label htmlFor="html-page-schema-type">Schema.org type</label>
+                <label htmlFor="html-page-schema-type">{t('content.html_editor.seo.schema_type')}</label>
                 <input
                   id="html-page-schema-type"
                   value={draft.schema_type ?? ''}
                   onChange={(e) => update('schema_type', e.target.value)}
-                  placeholder='e.g. "Service", "Course", "Product"'
+                  placeholder={t('content.html_editor.seo.schema_placeholder')}
                 />
-                <p className="muted text-sm">Emitted as JSON-LD alongside the auto Article/Breadcrumb schemas. Service uses the fields below.</p>
+                <p className="muted text-sm">{t('content.html_editor.seo.schema_help')}</p>
               </div>
               {draft.schema_type === 'Service' && (
                 <div className="field">
-                  <label>Service offer</label>
+                  <label>{t('content.html_editor.seo.service_offer')}</label>
                   <div className="row" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
                     <input
                       style={{ flex: '1 1 8rem' }}
-                      placeholder="Price"
+                      placeholder={t('content.html_editor.seo.price')}
                       value={String((draft.service?.price ?? ''))}
                       onChange={(e) => update('service', { ...(draft.service ?? {}), price: e.target.value })}
                     />
                     <input
                       style={{ flex: '0 0 6rem' }}
-                      placeholder="Currency (SEK)"
+                      placeholder={t('content.html_editor.seo.currency')}
                       value={draft.service?.price_currency ?? ''}
                       onChange={(e) => update('service', { ...(draft.service ?? {}), price_currency: e.target.value })}
                     />
                     <input
                       style={{ flex: '1 1 10rem' }}
-                      placeholder='Duration (e.g. "2 veckor")'
+                      placeholder={t('content.html_editor.seo.duration')}
                       value={draft.service?.duration ?? ''}
                       onChange={(e) => update('service', { ...(draft.service ?? {}), duration: e.target.value })}
                     />
                   </div>
                   <input
                     style={{ marginTop: '0.5rem' }}
-                    placeholder="Short description (overrides meta description for Service schema)"
+                    placeholder={t('content.html_editor.seo.service_description')}
                     value={draft.service?.description ?? ''}
                     onChange={(e) => update('service', { ...(draft.service ?? {}), description: e.target.value })}
                   />
                 </div>
               )}
               <div className="field">
-                <label htmlFor="html-page-canonical">Canonical URL (optional)</label>
+                <label htmlFor="html-page-canonical">{t('content.html_editor.seo.canonical')}</label>
                 <input id="html-page-canonical" value={draft.canonical_url ?? ''} onChange={(e) => update('canonical_url', e.target.value)} />
               </div>
               <label className="row text-sm">
                 <input type="checkbox" checked={draft.noindex ?? false} onChange={(e) => update('noindex', e.target.checked)} />
-                Hide from search engines (noindex)
+                {t('content.html_editor.seo.noindex')}
               </label>
               <label className="row text-sm">
                 <input type="checkbox" checked={draft.nofollow ?? false} onChange={(e) => update('nofollow', e.target.checked)} />
-                Ask search engines not to follow links (nofollow)
+                {t('content.html_editor.seo.nofollow')}
               </label>
               <div className="field">
-                <label htmlFor="html-page-json-ld">JSON-LD structured data</label>
+                <label htmlFor="html-page-json-ld">{t('content.html_editor.seo.json_ld')}</label>
                 <textarea
                   id="html-page-json-ld"
                   value={draft.json_ld ?? ''}
@@ -653,23 +669,23 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
           {activeTab === 'settings' && (
             <div className="stack">
               <div className="field">
-                <label htmlFor="html-page-slug">Slug</label>
+                <label htmlFor="html-page-slug">{t('content.html_editor.settings.slug')}</label>
                 <input id="html-page-slug" value={draft.slug} aria-describedby="html-page-slug-help" onChange={(e) => update('slug', e.target.value)} />
-                <p id="html-page-slug-help" className="muted text-sm">The last part of the page's address.</p>
+                <p id="html-page-slug-help" className="muted text-sm">{t('content.html_editor.settings.slug_help')}</p>
               </div>
               <CustomCssEditor
                 theme="dark"
-                label="Page CSS"
+                label={t('content.html_editor.settings.page_css')}
                 value={draft.custom_css ?? ''}
                 onValid={css => update('custom_css', css)}
-                help={<>Scoped to this page and loaded after the site CSS, so it can override it. Keep page styling here, not inside the HTML body.</>}
+                help={<>{t('content.html_editor.settings.page_css_help')}</>}
               />
               <div className="field">
-                <label htmlFor="html-page-order">Page order</label>
+                <label htmlFor="html-page-order">{t('content.html_editor.settings.page_order')}</label>
                 <input id="html-page-order" type="number" step="any" inputMode="decimal" aria-describedby="html-page-order-help" value={draft.sort_order ?? ''} onChange={e => update('sort_order', e.target.value === '' ? null : Number(e.target.value))} />
-                <p id="html-page-order-help" className="muted text-sm">Lower numbers come first when sorting by page order. Empty values come last.</p>
+                <p id="html-page-order-help" className="muted text-sm">{t('content.html_editor.settings.page_order_help')}</p>
               </div>
-              <label className="editor__check"><input type="checkbox" checked={draft.footer_spacing === 'none'} onChange={e => update('footer_spacing', e.target.checked ? 'none' : 'auto')} /> Meet the footer edge to edge</label>
+              <label className="editor__check"><input type="checkbox" checked={draft.footer_spacing === 'none'} onChange={e => update('footer_spacing', e.target.checked ? 'none' : 'auto')} /> {t('content.html_editor.settings.footer_edge')}</label>
               <TemplatePicker
                 siteId={siteId}
                 pageId={page.id}
@@ -678,12 +694,12 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
                 contentType={page.content_type}
               />
               {ownPageOptional && <div className="field">
-                <label className="row text-sm"><input type="checkbox" checked={draft.own_page !== false} onChange={e => update('own_page', e.target.checked)} /> Has its own page</label>
-                <p className="muted text-sm">Turn off to show this only in lists. With its own page, the link works once the site is published.</p>
+                <label className="row text-sm"><input type="checkbox" checked={draft.own_page !== false} onChange={e => update('own_page', e.target.checked)} /> {t('content.html_editor.settings.own_page')}</label>
+                <p className="muted text-sm">{t('content.html_editor.settings.own_page_help')}</p>
               </div>}
               <p className="muted text-sm">
-                Status: <strong>{draft.status}</strong>
-                {draft.date_published && <> · Published {new Date(draft.date_published).toLocaleDateString()}</>}
+                {t('content.html_editor.settings.status_label')} <strong>{draft.status in STATUS_KEYS ? t(STATUS_KEYS[draft.status as keyof typeof STATUS_KEYS]) : draft.status}</strong>
+                {draft.date_published && <> · {t('content.html_editor.settings.published_on', { date: new Date(draft.date_published).toLocaleDateString(language === 'en' ? undefined : language) })}</>}
               </p>
               <ContentModeSwitcher siteId={siteId} pageId={page.id} hasHtml={!!(draft.html_content ?? '').trim()} hasUnsaved={dirty || hasWc}
                 beforeSwitch={() => (dirty || hasWc ? saveAll({ announce: false }) : Promise.resolve(true))} />
@@ -707,27 +723,27 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
         <section id="html-editor-preview" className="editor__preview-pane">
           <div className="editor__device-bar">
             <button onClick={() => setDevice('desktop')} className={device === 'desktop' ? 'is-active' : ''}>
-              <Monitor size={15} /> Desktop
+              <Monitor size={15} /> {t('content.html_editor.device_desktop')}
             </button>
             <button onClick={() => setDevice('tablet')} className={device === 'tablet' ? 'is-active' : ''}>
-              <Tablet size={15} /> Tablet
+              <Tablet size={15} /> {t('content.html_editor.device_tablet')}
             </button>
             <button onClick={() => setDevice('mobile')} className={device === 'mobile' ? 'is-active' : ''}>
-              <Smartphone size={15} /> Mobile
+              <Smartphone size={15} /> {t('content.html_editor.device_mobile')}
             </button>
             <div className="editor__preview-url" title={absolutePreviewUrl}>
               <code>{absolutePreviewUrl}</code>
               <button
                 type="button"
                 onClick={copyPreviewUrl}
-                title={copied ? 'Copied' : 'Copy preview URL'}
+                title={copied ? t('content.common.copied') : t('content.html_editor.copy_preview_url')}
                 className="editor__preview-url-copy"
               >
                 {copied ? <Check size={13} /> : <Copy size={13} />}
               </button>
             </div>
             <a href={previewUrl} target="_blank" rel="noopener" className="editor__open-preview">
-              Open <ExternalLink size={13} />
+              {t('content.common.open')} <ExternalLink size={13} />
             </a>
           </div>
           <div className="editor__preview-frame">
@@ -737,7 +753,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
               src={previewUrl + (previewUrl.includes('?') ? '&' : '?') + `embed=1&canvas=${encodeURIComponent(canvasId)}`}
               sandbox={editorCanvasSandbox(previewOrigin)}
               style={{ width: deviceWidths[device] }}
-              title="Page preview"
+              title={t('content.html_editor.preview_title')}
             />}
           </div>
         </section>
@@ -763,6 +779,7 @@ interface BlocksTabProps {
  * shared content.
  */
 function BlocksTab({ siteId, html }: BlocksTabProps) {
+  const t = useContentT();
   const used = useMemo(() => listBlocksUsedInHtml(html), [html]);
   const [meta, setMeta] = useState<Record<string, { name?: string; kind?: string; status?: string; exists: boolean }>>({});
 
@@ -795,14 +812,11 @@ function BlocksTab({ siteId, html }: BlocksTabProps) {
   return (
     <div className="stack">
       <div className="muted text-sm">
-        Global blocks this page embeds via <code>&lt;x-include&gt;</code>. Edits to a
-        block update every page that includes it.
+        {slotted(t('content.html_editor.blocks.intro'), { tag: <code>&lt;x-include&gt;</code> })}
       </div>
       {used.length === 0 ? (
         <div className="muted text-sm" style={{ padding: '0.5rem 0' }}>
-          This page doesn't embed any free blocks yet. To share a piece of HTML
-          across multiple pages, create a block in <a href={`/app/sites/${siteId}/partials`}>Global blocks</a>{' '}
-          and add <code>&lt;x-include name="block-id" /&gt;</code> here.
+          {slotted(t('content.html_editor.blocks.empty'), { link: <a href={`/app/sites/${siteId}/partials`}>{t('content.html_editor.blocks.global_blocks')}</a>, code: <code>&lt;x-include name="block-id" /&gt;</code> })}
         </div>
       ) : (
         <ul className="blocks-tab">
@@ -814,14 +828,12 @@ function BlocksTab({ siteId, html }: BlocksTabProps) {
                 <div className="blocks-tab__row">
                   <code className="blocks-tab__id">{id}</code>
                   {m?.name && m.name !== id && <span className="blocks-tab__name">{m.name}</span>}
-                  {m?.kind && <span className="blocks-tab__kind">{m.kind}</span>}
-                  {m?.status === 'draft' && <span className="blocks-tab__status">draft</span>}
+                  {m?.kind && <span className="blocks-tab__kind">{m.kind === 'free' || m.kind === 'header' || m.kind === 'footer' ? t(`content.html_editor.blocks.kind.${m.kind}`) : m.kind}</span>}
+                  {m?.status === 'draft' && <span className="blocks-tab__status">{t('content.html_editor.status_draft')}</span>}
                 </div>
                 {missing ? (
                   <div className="blocks-tab__warn">
-                    No block with this id exists yet. The include will render as
-                    nothing until you{' '}
-                    <a href={`/app/sites/${siteId}/partials`}>create it</a>.
+                    {slotted(t('content.html_editor.blocks.missing'), { link: <a href={`/app/sites/${siteId}/partials`}>{t('content.html_editor.blocks.create_it')}</a> })}
                   </div>
                 ) : (
                   <a
@@ -830,7 +842,7 @@ function BlocksTab({ siteId, html }: BlocksTabProps) {
                     target="_blank"
                     rel="noopener"
                   >
-                    Edit block ↗
+                    {t('content.html_editor.blocks.edit')}
                   </a>
                 )}
               </li>

@@ -191,6 +191,13 @@ export interface SiteVersion {
   last_deployed_turnstile_site_key?: string | null;
   /** A completed upload whose public distribution has not yet been verified. */
   distributing_deploy_id?: string | null;
+  /**
+   * When a merge last applied this branch's changes to Main. Absent on a
+   * branch that was never merged (or was merged before this was recorded).
+   * A merged branch stays until it is deleted and may have changed since:
+   * its diff against Main says what it still holds.
+   */
+  last_merged_at?: string;
 }
 export type HostingAdapterName = 'cloudflare' | 'netlify' | 'vercel' | 'firebase' | 'custom';
 

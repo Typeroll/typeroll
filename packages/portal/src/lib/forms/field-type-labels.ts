@@ -19,7 +19,12 @@ export const FIELD_TYPE_LABELS: Record<string, string> = {
   hidden: 'Hidden value',
 };
 
-/** The words for a wire type; an unknown type (an app's own) shows as it is. */
-export function fieldTypeLabel(type: string): string {
+/**
+ * The words for a wire type; an unknown type (an app's own) shows as it is.
+ * With a translator the words come from the portal's catalog (`forms.field_type.<type>`),
+ * in the person's interface language; without one they are English.
+ */
+export function fieldTypeLabel(type: string, t?: (key: string) => string): string {
+  if (t && Object.hasOwn(FIELD_TYPE_LABELS, type)) return t(`forms.field_type.${type}`);
   return FIELD_TYPE_LABELS[type] ?? type;
 }

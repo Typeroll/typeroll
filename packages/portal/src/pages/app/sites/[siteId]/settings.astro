@@ -5,7 +5,7 @@ import AppLayout from '../../../../layouts/AppLayout.astro';
 import { vstore } from '../../../../lib/version-store';
 import { loadSiteContext } from '../../../../lib/access';
 import { canPublishSite } from '../../../../lib/site-authority';
-import { siteTransferFrozen, BREAKPOINT_ORDER, CONTENT_WIDTH_DEFAULTS, CONTENT_WIDTH_LIMITS, TOKEN_SCALES, TYPOGRAPHY_DEFAULTS, defaultSiteSettings, usesCustomerPublishing, resolveBreakpointWidths, BREAKPOINTS_ABOVE_MOBILE, isArchivedSite, renderVersionStatus, resolveRenderVersion, RENDER_VERSIONS, siteTimeZone, COOKIE_FOOTER_LINK_RENDER_VERSION } from '@typeroll/shared';
+import { siteTransferFrozen, BREAKPOINT_ORDER, CONTENT_WIDTH_DEFAULTS, CONTENT_WIDTH_LIMITS, TOKEN_SCALES, TYPOGRAPHY_DEFAULTS, defaultSiteSettings, usesCustomerPublishing, resolveBreakpointWidths, BREAKPOINTS_ABOVE_MOBILE, isArchivedSite, renderVersionStatus, resolveRenderVersion, siteTimeZone, COOKIE_FOOTER_LINK_RENDER_VERSION } from '@typeroll/shared';
 import RenderVersionSettings from '../../../../components/RenderVersionSettings';
 import TypographyPreview from '../../../../components/TypographyPreview';
 import SiteFontSettings from '../../../../components/SiteFontSettings';
@@ -18,14 +18,23 @@ import { siteDisplayHost } from '../../../../lib/site-urls';
 import { organizationMembership } from '../../../../lib/organization-session';
 import { lifecycleNotice } from '../../../../lib/site-lifecycle-form';
 import { siteLanguageChoices } from '../../../../lib/site-language-choices';
-import { COLOR_ROLES, COLOR_ROLE_LABELS, DESIGN_CARDS, renderVersionNote } from '../../../../lib/design-settings-copy';
+import { COLOR_ROLES, DESIGN_CARDS, renderVersionNote } from '../../../../lib/design-settings-copy';
+import { renderVersionsIn } from '../../../../lib/render-version-notes';
 import SiteAccessGroup from '../../../../components/SiteAccessGroup';
 import { accessProviderDescription, externalAccessActive, linkedAccessProvider } from '../../../../lib/access-provider';
 import { canInvite, invitationRoles } from '../../../../lib/access-provider/invitations';
 import { siteAccessGroupView, type SiteAccessGroupView } from '../../../../lib/access-provider/site-groups';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../lib/interface-language';
+import { labelsFor, translator, type MessageKey } from '../../../../i18n';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
+/** A text whose key is built from a stable id (a section, a colour role, a breakpoint). */
+const tk = (key: string, values?: Record<string, string | number>) => t(key as MessageKey, values);
+/** A value placed inside a translated text that is written as HTML. */
+const esc = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const { session, site, versionId, owner_org_id: orgId } = ctx;
 const siteId = site.id;
 // A site member never sees the organization's integrations, email delivery,
@@ -45,11 +54,10 @@ const canOpenDns = canManagePublishing || (ctx.site_member?.capabilities ?? []).
 const canDeleteSite = ctx.is_owner && membership?.role === 'owner';
 
 const scaleInput = (value: unknown): string => value && typeof value === 'object' ? JSON.stringify(value) : typeof value === 'string' ? value : '';
-const typographyLabels: Record<string,string> = {ratio_mobile:'Phone scale ratio',ratio_desktop:'Desktop scale ratio',rhythm:'Spacing rhythm',line_length:'Maximum prose line length (ch)'};
 const settings = (await vstore.settings(orgId, siteId, versionId)) ?? defaultSiteSettings;
 const archived = isArchivedSite(site);
 const siteLanguage = settings.language || 'en';
-const languageChoices = siteLanguageChoices(siteLanguage);
+const languageChoices = siteLanguageChoices(siteLanguage, language);
 const render = renderVersionStatus(settings.render_version);
 const renderVersion = resolveRenderVersion(settings.render_version);
 // Same gate as POST /api/sites/{siteId}/render-version: design work.
@@ -82,38 +90,55 @@ if (showAccessGroup) {
   accessGroupLabel = provider?.group_label ?? undefined;
 }
 const siteImageFields = [
-  { name: 'logo', label: 'Logo', help: 'Your logo as an image file, for example an SVG or PNG.' },
-  { name: 'favicon', label: 'Favicon', help: 'The small icon in browser tabs and bookmarks. A square PNG, SVG or ICO.' },
-  { name: 'apple_touch_icon', label: 'Home screen icon (Apple)', help: 'Shown when someone adds the site to the home screen of an iPhone or iPad. A square PNG of 180 × 180 px.' },
-  { name: 'icon_192', label: 'App icon', help: 'Shown when someone adds the site to the home screen on Android and in other browsers. A square PNG of 192 × 192 px.' },
+  { name: 'logo', label: t('site.settings.general.image.logo.label'), help: t('site.settings.general.image.logo.help') },
+  { name: 'favicon', label: t('site.settings.general.image.favicon.label'), help: t('site.settings.general.image.favicon.help') },
+  { name: 'apple_touch_icon', label: t('site.settings.general.image.apple_touch_icon.label'), help: t('site.settings.general.image.apple_touch_icon.help') },
+  { name: 'icon_192', label: t('site.settings.general.image.icon_192.label'), help: t('site.settings.general.image.icon_192.help') },
 ] as const;
+const note = (minimum: number) => renderVersionNote(renderVersion, minimum, t);
+// A step of a named scale is the name blocks and CSS use (`--leading-snug`), so it stays; the line-height steps
+// also get the word the block fields show for them, in a language other than English.
+const scaleStepWord = (scale: string, step: string) => (scale === 'leading' && language !== 'en' ? ` · ${tk(`content.fields.option.value_${step}`)}` : '');
+const designCardLabel = (id: string) => tk(`site.settings.design.${id.slice('design-'.length).replace(/-/g, '_')}.title`);
+// The words the page's script shows while saving (lib/site-settings-navigation.ts).
+const scriptWords = {
+  unsaved: t('site.settings.save.unsaved_section'), saving: t('site.common.saving'), failedAccess: t('site.settings.save.failed_access'), failed: t('site.settings.save.failed'),
+  unconfirmed: t('site.settings.save.unconfirmed'), aiScriptsFailed: t('site.settings.save.ai_scripts_failed'), saved: t('site.settings.saved'),
+  savedLanguage: t('site.settings.save.saved_language'), savedPublish: t('site.settings.save.saved_publish'), savedNewer: t('site.settings.save.saved_newer'),
+  descriptions: Object.fromEntries(SITE_SETTINGS_SECTIONS.map(item => [item.id, tk(`site.settings.section.${item.id}.description`)])),
+};
+const domainLabels = labelsFor(language, 'site.domains.', 'site.common.');
+const publishingLabels = labelsFor(language, 'core.common.', 'core.domains.', 'core.domain_guide.', 'core.domain_setup.', 'core.domain_status.', 'core.connection_menu.', 'core.cloudflare.', 'core.cloudflare_update.', 'core.hosting.', 'core.domain_onboarding.', 'media.example.');
+// The words of the Advanced section's scripts (archive, transfer, delete); English is in the scripts themselves.
+const scriptLabels = (prefix: string) => language === 'en' ? undefined : JSON.stringify(labelsFor(language, prefix));
+const settingsLabels = labelsFor(language, 'site.settings.', 'site.common.', 'site.shared.fonts.');
 ---
-<AppLayout title={`Settings — ${site.name}`} siteId={siteId}>
+<AppLayout title={t('site.settings.page_title', { site: site.name })} siteId={siteId}>
   <div class="app-header">
-    <h1>Site settings</h1>
+    <h1>{t('site.common.site_settings')}</h1>
   </div>
 
   <div class="settings-navigation">
-    <nav aria-label="Site settings sections">
-      {sections.map(item => <a href={`?section=${item.id}`} data-settings-link={item.id} aria-current={section === item.id ? 'page' : undefined}>{item.label}<span data-settings-dirty={item.id} hidden aria-label="Unsaved changes"> •</span></a>)}
+    <nav aria-label={t('site.settings.nav_label')}>
+      {sections.map(item => <a href={`?section=${item.id}`} data-settings-link={item.id} aria-current={section === item.id ? 'page' : undefined}>{tk(`site.settings.section.${item.id}.label`)}<span data-settings-dirty={item.id} hidden aria-label={t('site.settings.unsaved_changes')}> •</span></a>)}
     </nav>
-    <div class="settings-mobile-nav field"><label for="settings-section">Settings section</label>
-      <select id="settings-section">{sections.map(item => <option value={item.id} selected={item.id === section}>{item.label}</option>)}</select>
+    <div class="settings-mobile-nav field"><label for="settings-section">{t('site.settings.section_picker')}</label>
+      <select id="settings-section">{sections.map(item => <option value={item.id} selected={item.id === section}>{tk(`site.settings.section.${item.id}.label`)}</option>)}</select>
     </div>
   </div>
-  <p class="muted" id="settings-description">{sectionInfo.description}</p>
-  {archived ? <p class="muted">This site is archived. Restore it under Advanced to edit its settings.</p> : !canEditSection && <p class="muted">A site admin can change these settings.</p>}
-  <nav class="settings-jump" aria-label="Design settings" data-settings-section="design" hidden={section !== 'design'}>
-    <span class="muted text-sm">Go to</span>
-    {DESIGN_CARDS.map(card => <a href={`#${card.id}`}>{card.label}</a>)}
+  <p class="muted" id="settings-description">{tk(`site.settings.section.${sectionInfo.id}.description`)}</p>
+  {archived ? <p class="muted">{t('site.settings.archived_note')}</p> : !canEditSection && <p class="muted">{t('site.settings.admin_only')}</p>}
+  <nav class="settings-jump" aria-label={t('site.settings.design.jump_label')} data-settings-section="design" hidden={section !== 'design'}>
+    <span class="muted text-sm">{t('site.settings.design.go_to')}</span>
+    {DESIGN_CARDS.map(card => <a href={`#${card.id}`}>{designCardLabel(card.id)}</a>)}
   </nav>
 
   <section data-settings-section="publishing" hidden={section !== 'publishing'} class="card stack" style="max-width: 720px; margin-bottom: 1rem;">
-    <h2 style="font-size: 1.125rem;">Publishing</h2>
-    <p>GitHub and media are shared by the organization. Hosting Groups connect the accounts that host its sites. The organization manages the shared build engine.</p>
-    {usesCustomerPublishing(site) && <SiteHostingGroup siteId={siteId} canPublish={canPublishSite(ctx)} client:load />}
-    {canManagePublishing ? <div><a class="btn" href="/app/settings/publishing">Open Publishing</a></div> :
-      <p class="muted">An owner or admin of this site's organization manages its publishing accounts.</p>}
+    <h2 style="font-size: 1.125rem;">{t('site.settings.publishing.title')}</h2>
+    <p>{t('site.settings.publishing.intro')}</p>
+    {usesCustomerPublishing(site) && <SiteHostingGroup siteId={siteId} canPublish={canPublishSite(ctx)} labels={publishingLabels} client:load />}
+    {canManagePublishing ? <div><a class="btn" href="/app/settings/publishing">{t('site.settings.publishing.open')}</a></div> :
+      <p class="muted">{t('site.settings.publishing.managed_by_admin')}</p>}
   </section>
 
   <div data-settings-section="publishing" hidden={section !== 'publishing'}>
@@ -123,35 +148,36 @@ const siteImageFields = [
     must walk through pending → verified → live. See
     docs/domain-lifecycle-plan.md.
   -->
-  {usesCustomerPublishing(site) ? <PublishingDomains siteId={siteId} currentAddress={siteHost?.isFallback ? siteHost.host : undefined} canPublish={canPublishSite(ctx)} client:load /> : <div class="card stack" style="max-width: 720px; margin-bottom: 1rem;">
-    <h2 style="font-size: 1.125rem;">Custom domain</h2>
+  {usesCustomerPublishing(site) ? <PublishingDomains siteId={siteId} currentAddress={siteHost?.isFallback ? siteHost.host : undefined} canPublish={canPublishSite(ctx)} labels={publishingLabels} client:load /> : <div class="card stack" style="max-width: 720px; margin-bottom: 1rem;">
+    <h2 style="font-size: 1.125rem;">{t('site.settings.publishing.custom_domain')}</h2>
     <DomainManager
       client:load
       siteId={siteId}
       canPublish={canPublishSite(ctx)}
       fallbackUrl={site.hosting_config?.fallback_subdomain ? `https://${site.hosting_config.fallback_subdomain}` : undefined}
+      labels={domainLabels}
     />
   </div>}
 
   {canOpenDns && <div class="card stack" style="max-width: 720px; margin-bottom: 1rem;" data-site-dns-card>
-    <h2 style="font-size: 1.125rem; margin: 0;">DNS records</h2>
-    <p class="muted text-sm" style="margin: 0;">Add and change the records of this site's domain, such as e-mail (MX), verification (TXT) and subdomains.</p>
-    <div><a href={`/app/sites/${siteId}/settings/dns`} class="btn">Open DNS records →</a></div>
+    <h2 style="font-size: 1.125rem; margin: 0;">{t('site.settings.publishing.dns.title')}</h2>
+    <p class="muted text-sm" style="margin: 0;">{t('site.settings.publishing.dns.intro')}</p>
+    <div><a href={`/app/sites/${siteId}/settings/dns`} class="btn">{t('site.settings.publishing.dns.open')}</a></div>
   </div>}
 
   </div>
 
-  <form id="site-settings-form" method="POST" action={`/api/sites/${siteId}/settings`} class="stack" style="max-width: 720px;">
+  <form id="site-settings-form" data-words={JSON.stringify(scriptWords)} method="POST" action={`/api/sites/${siteId}/settings`} class="stack" style="max-width: 720px;">
     <input type="hidden" name="settings_section" value={section} />
     <fieldset disabled={!canEditSection || archived} class="settings-fields">
     <div class="card stack" data-settings-section="general" hidden={section !== 'general'}>
-      <h2 style="font-size: 1.125rem;">Identity</h2>
+      <h2 style="font-size: 1.125rem;">{t('site.settings.general.identity')}</h2>
       <div class="field">
-        <label for="setting-site_name">Site name</label>
+        <label for="setting-site_name">{t('site.settings.general.site_name')}</label>
         <input id="setting-site_name" name="site_name" value={settings.site_name} required />
       </div>
       <div class="field">
-        <label for="setting-tagline">Tagline</label>
+        <label for="setting-tagline">{t('site.settings.general.tagline')}</label>
         <input id="setting-tagline" name="tagline" value={settings.tagline ?? ''} />
       </div>
       {/* Chosen from the media library. Each stores the image address in its named input, as the address fields did. */}
@@ -166,46 +192,46 @@ const siteImageFields = [
     </div>
 
     <div class="card stack" data-settings-section="general" hidden={section !== 'general'}>
-      <h2 style="font-size: 1.125rem;">Language and region</h2>
+      <h2 style="font-size: 1.125rem;">{t('site.settings.general.language_region')}</h2>
       <div class="field">
-        <label for="setting-language">Site language</label>
+        <label for="setting-language">{t('site.settings.general.site_language')}</label>
         <select id="setting-language" name="language" aria-describedby="setting-language-help setting-language-live">
           {languageChoices.map(choice => <option value={choice.tag} selected={choice.tag === siteLanguage}>{choice.label}</option>)}
         </select>
-        <p id="setting-language-help" class="muted text-sm">The language of your pages and of the texts Typeroll writes on the site: the cookie banner, the 404 page, form messages, dates and screen-reader labels. It also sets <code>&lt;html lang&gt;</code> and the sharing locale. A page can have its own language in its settings.</p>
-        <p id="setting-language-live" class="muted text-sm">The editor preview shows a new language right away. The live site is built in advance, so it keeps the previous language until you deploy the site again.</p>
+        <p id="setting-language-help" class="muted text-sm" set:html={t('site.settings.general.site_language_help')} />
+        <p id="setting-language-live" class="muted text-sm">{t('site.settings.general.site_language_live')}</p>
       </div>
       <details>
-        <summary>Another language tag or regional variant</summary>
+        <summary>{t('site.settings.general.other_language')}</summary>
         <div class="field">
-          <label for="setting-language_tag">Language tag</label>
+          <label for="setting-language_tag">{t('site.settings.general.language_tag')}</label>
           <input id="setting-language_tag" name="language_tag" placeholder="en-GB" pattern="[a-z]{2,3}(-[A-Za-z0-9]{2,8})?" aria-describedby="setting-language_tag-help" />
-          <p id="setting-language_tag-help" class="muted text-sm">A BCP 47 tag such as <code>en-GB</code> or <code>de-CH</code>, used instead of the choice above. A language without built-in texts gets English ones; write your own cookie banner text under Integrations.</p>
+          <p id="setting-language_tag-help" class="muted text-sm" set:html={t('site.settings.general.language_tag_help')} />
         </div>
       </details>
       <div class="field">
-        <label for="setting-time_zone">Time zone</label>
+        <label for="setting-time_zone">{t('site.settings.general.time_zone')}</label>
         <input id="setting-time_zone" name="time_zone" value={settings.time_zone ?? siteTimeZone(settings)} list="time-zones" required aria-describedby="setting-time_zone-help" />
         <datalist id="time-zones">{['Europe/Stockholm', 'Europe/Oslo', 'Europe/Copenhagen', 'Europe/Helsinki', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Asia/Tokyo', 'UTC'].map((zone) => <option value={zone} />)}</datalist>
-        <p id="setting-time_zone-help" class="muted text-sm">Where the business is. It decides which day and hour it is there, for "today", "open now" and dated snippets; opening hours are shown exactly as typed.</p>
+        <p id="setting-time_zone-help" class="muted text-sm">{t('site.settings.general.time_zone_help')}</p>
       </div>
     </div>
 
     <div class="card stack" data-settings-section="publishing" hidden={section !== 'publishing'}>
-      <h2 style="font-size: 1.125rem;">Preview address</h2>
+      <h2 style="font-size: 1.125rem;">{t('site.settings.publishing.preview.title')}</h2>
       <div class="field">
-        <label for="setting-staging_url">Staging URL <span class="muted">(optional)</span></label>
+        <label for="setting-staging_url">{t('site.settings.publishing.preview.staging_url')} <span class="muted">{t('site.settings.optional_paren')}</span></label>
         <input id="setting-staging_url" name="staging_url" value={site.staging_url ?? ''} placeholder="https://staging.example.com" />
-        <p class="muted text-sm">Where preview deploys go before promotion to the live domain.</p>
+        <p class="muted text-sm">{t('site.settings.publishing.preview.help')}</p>
       </div>
     </div>
 
     <div class="card stack" id="design-colors" data-settings-section="design" hidden={section !== 'design'}>
-      <h2 style="font-size: 1.125rem;">Colors</h2>
+      <h2 style="font-size: 1.125rem;">{t('site.settings.design.colors.title')}</h2>
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem;">
         {COLOR_ROLES.map(key => (
           <div class="field">
-            <label for={`setting-color-${key}`}>{COLOR_ROLE_LABELS[key]}</label>
+            <label for={`setting-color-${key}`}>{tk(`site.settings.design.color.${key}`)}</label>
             <div class="settings-color">
               <input id={`setting-color-${key}`} name={`colors.${key}`} type="color" value={settings.colors[key]} style="height: 40px; padding: 0.25rem;" />
               <code class="settings-color__value" data-color-value aria-hidden="true">{settings.colors[key]}</code>
@@ -214,195 +240,195 @@ const siteImageFields = [
         ))}
       </div>
       <div class="field">
-        <label for="setting-color-surface_hover">Surface on hover (optional)</label>
-        <input id="setting-color-surface_hover" name="colors.surface_hover" value={settings.colors.surface_hover ?? ''} placeholder="Automatic: darker surface" />
-        <p class="muted text-sm">Leave empty for a shade derived from surface and text. Use a hex colour to override it.</p>
+        <label for="setting-color-surface_hover">{t('site.settings.design.surface_hover')}</label>
+        <input id="setting-color-surface_hover" name="colors.surface_hover" value={settings.colors.surface_hover ?? ''} placeholder={t('site.settings.design.surface_hover_placeholder')} />
+        <p class="muted text-sm">{t('site.settings.design.surface_hover_help')}</p>
       </div>
-      <OnColorFields client:load colors={settings.colors} renderVersion={renderVersion} />
+      <OnColorFields client:load colors={settings.colors} renderVersion={renderVersion} labels={settingsLabels} />
     </div>
     <div class="card stack" id="design-header" data-settings-section="design" hidden={section !== 'design'}>
-      <h2 style="font-size: 1.125rem;">Header</h2>
+      <h2 style="font-size: 1.125rem;">{t('site.settings.design.header.title')}</h2>
       <div class="field">
-        <label for="setting-header_behavior">Header while scrolling</label>
+        <label for="setting-header_behavior">{t('site.settings.design.header.behavior')}</label>
         <select id="setting-header_behavior" name="header_behavior">
-          <option value="static" selected={(settings.header_behavior ?? 'static') === 'static'}>Scrolls with the page (default)</option>
-          <option value="sticky" selected={settings.header_behavior === 'sticky'}>Stays at the top</option>
-          <option value="reveal_on_scroll_up" selected={settings.header_behavior === 'reveal_on_scroll_up'}>Hides on scroll down, returns compact on scroll up</option>
+          <option value="static" selected={(settings.header_behavior ?? 'static') === 'static'}>{t('site.settings.design.header.static')}</option>
+          <option value="sticky" selected={settings.header_behavior === 'sticky'}>{t('site.settings.design.header.sticky')}</option>
+          <option value="reveal_on_scroll_up" selected={settings.header_behavior === 'reveal_on_scroll_up'}>{t('site.settings.design.header.reveal')}</option>
         </select>
-        <p class="muted text-sm">The compact header shows the menu button at every width. Keyboard focus and an open menu keep it visible.</p>
+        <p class="muted text-sm">{t('site.settings.design.header.help')}</p>
       </div>
     </div>
 
     <div class="card stack" id="design-widths" data-settings-section="design" hidden={section !== 'design'}>
-      <h2 style="font-size: 1.125rem;">Widths</h2>
+      <h2 style="font-size: 1.125rem;">{t('site.settings.design.widths.title')}</h2>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:1rem">
         {(['narrow', 'normal', 'wide'] as const).map(key => (
           <div class="field">
-            <label for={`setting-content_widths-${key}`}>{key[0]!.toUpperCase() + key.slice(1)} content width (px)</label>
+            <label for={`setting-content_widths-${key}`}>{tk(`site.settings.design.widths.${key}`)}</label>
             <input id={`setting-content_widths-${key}`} type="number" name={`content_widths.${key}`} min={CONTENT_WIDTH_LIMITS[key][0]} max={CONTENT_WIDTH_LIMITS[key][1]} step="1" value={settings.content_widths?.[key] ?? ''} placeholder={String(CONTENT_WIDTH_DEFAULTS[key])} />
           </div>
         ))}
       </div>
-      <p class="muted text-sm">Sections, containers, heroes, feature rows and calls to action share these widths, so blocks of the same width line up. Leave a field empty for the default.{renderVersionNote(renderVersion, 14) && <> {renderVersionNote(renderVersion, 14)}</>}</p>
+      <p class="muted text-sm">{t('site.settings.design.widths.help')}{note(14) && <> {note(14)}</>}</p>
       <details>
-        <summary>Responsive block widths</summary>
-        <p>Viewport width where each block editing range starts. Use increasing widths. These control authored responsive fields and block visibility; menu collapse and other explicit component thresholds remain separate.</p>
-        {BREAKPOINTS_ABOVE_MOBILE.map(name => <div class="field"><label for={`responsive-${name}`}>{name} starts at (px)</label><input id={`responsive-${name}`} name={`responsive_breakpoints.${name}`} type="number" min="320" max="2560" step="1" required value={resolveBreakpointWidths(settings.responsive_breakpoints)[name]} /></div>)}
-        <p>Defaults: 640, 1024, 1280 and 1536. Reload an open editor after changing these widths.</p>
+        <summary>{t('site.settings.design.widths.responsive')}</summary>
+        <p>{t('site.settings.design.widths.responsive_help')}</p>
+        {BREAKPOINTS_ABOVE_MOBILE.map(name => <div class="field"><label for={`responsive-${name}`}>{language === 'en' ? t('site.settings.design.widths.starts_at', { name }) : t('site.settings.design.widths.starts_at', { name: tk(`site.settings.design.breakpoint.${name}`) })}</label><input id={`responsive-${name}`} name={`responsive_breakpoints.${name}`} type="number" min="320" max="2560" step="1" required value={resolveBreakpointWidths(settings.responsive_breakpoints)[name]} /></div>)}
+        <p>{t('site.settings.design.widths.defaults')}</p>
       </details>
     </div>
 
     <div class="card stack" id="design-footer-space" data-settings-section="design" hidden={section !== 'design'}>
-      <h2 style="font-size: 1.125rem;">Space before the footer</h2>
-      <p class="muted text-sm">One shared default for page endings. Choose a spacing step, or enter pixels. Explicit bottom spacing in the final block wins, including zero. Leave every field empty to keep existing block spacing.</p>
+      <h2 style="font-size: 1.125rem;">{t('site.settings.design.footer_space.title')}</h2>
+      <p class="muted text-sm">{t('site.settings.design.footer_space.help')}</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:1rem">
         {BREAKPOINT_ORDER.map(bp => <div class="field">
-          <label for={`setting-footer-spacing-${bp}`}>{bp[0]!.toUpperCase() + bp.slice(1)}</label>
-          <input id={`setting-footer-spacing-${bp}`} name={`footer_spacing.${bp}`} list="footer-spacing-steps" value={typeof settings.footer_spacing === 'object' ? settings.footer_spacing[bp] ?? '' : bp === 'mobile' ? settings.footer_spacing ?? '' : ''} placeholder={bp === 'mobile' ? 'e.g. xl or 48' : 'Inherit'} />
+          <label for={`setting-footer-spacing-${bp}`}>{tk(`site.settings.design.breakpoint.${bp}`)}</label>
+          <input id={`setting-footer-spacing-${bp}`} name={`footer_spacing.${bp}`} list="footer-spacing-steps" value={typeof settings.footer_spacing === 'object' ? settings.footer_spacing[bp] ?? '' : bp === 'mobile' ? settings.footer_spacing ?? '' : ''} placeholder={bp === 'mobile' ? t('site.settings.design.footer_space.placeholder_mobile') : t('site.settings.design.footer_space.placeholder_inherit')} />
         </div>)}
       </div>
-      <h3>Minimum gap</h3>
-      <p class="muted text-sm">Always leave this much space outside the last block, even when its bottom padding is zero. Configure it once for the Site. An intentional edge-to-edge Page still opts out.</p>
+      <h3>{t('site.settings.design.footer_space.minimum')}</h3>
+      <p class="muted text-sm">{t('site.settings.design.footer_space.minimum_help')}</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:1rem">
         {BREAKPOINT_ORDER.map(bp => <div class="field">
-          <label for={`setting-footer-min-spacing-${bp}`}>{bp[0]!.toUpperCase() + bp.slice(1)}</label>
-          <input id={`setting-footer-min-spacing-${bp}`} name={`footer_min_spacing.${bp}`} list="footer-spacing-steps" value={typeof settings.footer_min_spacing === 'object' ? settings.footer_min_spacing[bp] ?? '' : bp === 'mobile' ? settings.footer_min_spacing ?? '' : ''} placeholder={bp === 'mobile' ? 'e.g. xl or 48' : 'Inherit'} />
+          <label for={`setting-footer-min-spacing-${bp}`}>{tk(`site.settings.design.breakpoint.${bp}`)}</label>
+          <input id={`setting-footer-min-spacing-${bp}`} name={`footer_min_spacing.${bp}`} list="footer-spacing-steps" value={typeof settings.footer_min_spacing === 'object' ? settings.footer_min_spacing[bp] ?? '' : bp === 'mobile' ? settings.footer_min_spacing ?? '' : ''} placeholder={bp === 'mobile' ? t('site.settings.design.footer_space.placeholder_mobile') : t('site.settings.design.footer_space.placeholder_inherit')} />
         </div>)}
       </div>
       <datalist id="footer-spacing-steps">{Object.keys(TOKEN_SCALES.space).map(step => <option value={step} />)}</datalist>
-      <p class="muted text-sm">Steps follow Typography → Named typography and spacing scales → Space. Breakpoints follow the responsive block widths. Page settings → Address, date and template → Meet the footer edge to edge omits this gap for an intentional full-bleed ending.</p>
+      <p class="muted text-sm">{t('site.settings.design.footer_space.steps_help')}</p>
     </div>
 
     <div class="card stack" id="design-dates-motion" data-settings-section="design" hidden={section !== 'design'}>
-      <h2 style="font-size: 1.125rem;">Dates and motion</h2>
+      <h2 style="font-size: 1.125rem;">{t('site.settings.design.dates_motion.title')}</h2>
       <div class="field">
-        <label for="setting-date_format">Date format</label>
+        <label for="setting-date_format">{t('site.settings.design.date_format')}</label>
         <select id="setting-date_format" name="date_format">
-          <option value="medium" selected={!settings.date_format || settings.date_format === 'medium'}>Short month (12 Oct 2026, 12 okt. 2026) — default</option>
-          <option value="long" selected={settings.date_format === 'long'}>Full month (12 October 2026)</option>
-          <option value="numeric" selected={settings.date_format === 'numeric'}>Numbers in the site language's order (10/12/2026, 2026-10-12)</option>
-          <option value="iso" selected={settings.date_format === 'iso'}>ISO (2026-10-12)</option>
+          <option value="medium" selected={!settings.date_format || settings.date_format === 'medium'}>{t('site.settings.design.date_format.medium')}</option>
+          <option value="long" selected={settings.date_format === 'long'}>{t('site.settings.design.date_format.long')}</option>
+          <option value="numeric" selected={settings.date_format === 'numeric'}>{t('site.settings.design.date_format.numeric')}</option>
+          <option value="iso" selected={settings.date_format === 'iso'}>{t('site.settings.design.date_format.iso')}</option>
         </select>
-        <p class="muted text-sm">Page dates and card dates, in the page language. A Page date block with its own format keeps it.{renderVersionNote(renderVersion, 14) && <> {renderVersionNote(renderVersion, 14)}</>}</p>
+        <p class="muted text-sm">{t('site.settings.design.date_format_help')}{note(14) && <> {note(14)}</>}</p>
       </div>
       <div class="field">
-        <label for="setting-motion">Motion</label>
+        <label for="setting-motion">{t('site.settings.design.motion')}</label>
         <select id="setting-motion" name="motion">
-          <option value="full" selected={settings.motion !== 'reduced'}>As each block says — default</option>
-          <option value="reduced" selected={settings.motion === 'reduced'}>Reduced for every visitor</option>
+          <option value="full" selected={settings.motion !== 'reduced'}>{t('site.settings.design.motion.full')}</option>
+          <option value="reduced" selected={settings.motion === 'reduced'}>{t('site.settings.design.motion.reduced')}</option>
         </select>
-        <p class="muted text-sm">Reduced turns off entrance animations, carousel autoplay, background videos, moving logo rows and scroll films for everyone; they show their still image or content instead. Visitors who ask their device for reduced motion always get this.{renderVersionNote(renderVersion, 14) && <> {renderVersionNote(renderVersion, 14)}</>}</p>
+        <p class="muted text-sm">{t('site.settings.design.motion_help')}{note(14) && <> {note(14)}</>}</p>
       </div>
     </div>
 
     <div class="card stack" id="design-typography" data-settings-section="design" hidden={section !== 'design'}>
-      <h2 style="font-size: 1.125rem;">Typography</h2>
-      <h3 style="font-size: 1rem; margin: 0;">Fonts</h3>
-      <SiteFontSettings client:load siteId={siteId} fonts={settings.fonts} language={settings.language} renderVersion={renderVersion} disabled={!ctx.design || archived} />
-      <h3 style="font-size: 1rem; margin: 1rem 0 0;">Sizes and spacing</h3>
+      <h2 style="font-size: 1.125rem;">{t('site.settings.design.typography.title')}</h2>
+      <h3 style="font-size: 1rem; margin: 0;">{t('site.settings.design.typography.fonts')}</h3>
+      <SiteFontSettings client:load siteId={siteId} fonts={settings.fonts} language={settings.language || language} renderVersion={renderVersion} disabled={!ctx.design || archived} labels={settingsLabels} />
+      <h3 style="font-size: 1rem; margin: 1rem 0 0;">{t('site.settings.design.typography.sizes')}</h3>
       <div class="field">
-        <label for="setting-fonts-size_base">Base font size (px)</label>
+        <label for="setting-fonts-size_base">{t('site.settings.design.typography.size_base')}</label>
         <input id="setting-fonts-size_base" name="fonts.size_base" type="number" min="12" max="24" value={settings.fonts.size_base} />
-        <p class="muted text-sm">Sets the size of body text, and every other size grows or shrinks with it. Headings and spacing adjust smoothly between phone and desktop; sizes you set yourself keep their values.{renderVersionNote(renderVersion, 10) && <> {renderVersionNote(renderVersion, 10)}</>}</p>
+        <p class="muted text-sm">{t('site.settings.design.typography.size_base_help')}{note(10) && <> {note(10)}</>}</p>
       </div>
       {Object.entries(TYPOGRAPHY_DEFAULTS).map(([key, fallback]) => <div class="field">
-        <label for={`typography-${key}`}>{typographyLabels[key]}</label>
+        <label for={`typography-${key}`}>{tk(`site.settings.design.typography.${key}`)}</label>
         <input id={`typography-${key}`} name={`typography.${key}`} type="number" min={key === 'line_length' ? 40 : key === 'rhythm' ? 0.5 : 1.1} max={key === 'line_length' ? 90 : key === 'rhythm' ? 2 : 1.5} step={key === 'line_length' ? 1 : 0.01} required value={typeof settings.typography?.[key as keyof typeof TYPOGRAPHY_DEFAULTS] === 'number' ? settings.typography[key as keyof typeof TYPOGRAPHY_DEFAULTS] : fallback} />
-        {key === 'line_length' && <label><input type="checkbox" name="typography.line_length_none" value="1" checked={settings.typography?.line_length === 'none'} /> No limit (the column decides)</label>}
+        {key === 'line_length' && <label><input type="checkbox" name="typography.line_length_none" value="1" checked={settings.typography?.line_length === 'none'} /> {t('site.settings.design.typography.line_length_none')}</label>}
       </div>)}
-      <TypographyPreview settings={settings} siteId={siteId} client:load />
+      <TypographyPreview settings={settings} siteId={siteId} labels={settingsLabels} client:load />
       <details>
-        <summary>Named typography and spacing scales</summary>
-        <p>Blocks can use these step names instead of fixed pixels. Empty fields use the built-in defaults. Enter a length, clamp(1.5rem, 1rem + 2vw, 3rem), or a JSON map such as <code>{'{"mobile":"1rem","desktop":"2rem"}'}</code>. Changes apply to every block using that step.</p>
+        <summary>{t('site.settings.design.typography.scales')}</summary>
+        <p set:html={t('site.settings.design.typography.scales_help')} />
         {Object.entries(TOKEN_SCALES).map(([scale, steps]) => <fieldset>
           <legend>{scale.replace('_', ' ')}</legend>
           {Object.entries(steps).map(([step, fallback]) => <div class="field">
-            <label>{step}</label><input name={`design_scales.${scale}.${step}`} value={scaleInput(settings.design_scales?.[scale as keyof typeof TOKEN_SCALES]?.[step])} placeholder={fallback} />
+            <label>{step}{scaleStepWord(scale, step)}</label><input name={`design_scales.${scale}.${step}`} value={scaleInput(settings.design_scales?.[scale as keyof typeof TOKEN_SCALES]?.[step])} placeholder={fallback} />
           </div>)}
         </fieldset>)}
       </details>
-      <h3 style="font-size: 1rem; margin: 1rem 0 0;">Font display and delivery</h3>
+      <h3 style="font-size: 1rem; margin: 1rem 0 0;">{t('site.settings.design.typography.display_delivery')}</h3>
       <div class="field">
-        <label for="fonts-smoothing">Font smoothing</label>
+        <label for="fonts-smoothing">{t('site.settings.design.typography.smoothing')}</label>
         <select id="fonts-smoothing" name="fonts.smoothing">
-          <option value="" selected={!settings.fonts.smoothing}>Default ({renderVersion >= 6 ? 'browser default' : 'antialiased'})</option>
-          <option value="auto" selected={settings.fonts.smoothing === 'auto'}>Browser default (auto)</option>
-          <option value="antialiased" selected={settings.fonts.smoothing === 'antialiased'}>Antialiased (thinner text on macOS)</option>
+          <option value="" selected={!settings.fonts.smoothing}>{renderVersion >= 6 ? t('site.settings.design.typography.smoothing.default_browser') : t('site.settings.design.typography.smoothing.default_antialiased')}</option>
+          <option value="auto" selected={settings.fonts.smoothing === 'auto'}>{t('site.settings.design.typography.smoothing.auto')}</option>
+          <option value="antialiased" selected={settings.fonts.smoothing === 'antialiased'}>{t('site.settings.design.typography.smoothing.antialiased')}</option>
         </select>
-        <p class="muted text-sm">Antialiased can suit light text on a dark background. Dark text on a light background reads closer to other sites with the browser default.</p>
+        <p class="muted text-sm">{t('site.settings.design.typography.smoothing_help')}</p>
       </div>
       <div class="field">
-        <label for="fonts-heading-wrap">Heading line breaks</label>
+        <label for="fonts-heading-wrap">{t('site.settings.design.typography.heading_wrap')}</label>
         <select id="fonts-heading-wrap" name="fonts.heading_wrap">
-          <option value="" selected={!settings.fonts.heading_wrap}>Default (balanced)</option>
-          <option value="balance" selected={settings.fonts.heading_wrap === 'balance'}>Balanced lines</option>
-          <option value="wrap" selected={settings.fonts.heading_wrap === 'wrap'}>Fill each line</option>
+          <option value="" selected={!settings.fonts.heading_wrap}>{t('site.settings.design.typography.heading_wrap.default')}</option>
+          <option value="balance" selected={settings.fonts.heading_wrap === 'balance'}>{t('site.settings.design.typography.heading_wrap.balance')}</option>
+          <option value="wrap" selected={settings.fonts.heading_wrap === 'wrap'}>{t('site.settings.design.typography.heading_wrap.wrap')}</option>
         </select>
-        <p class="muted text-sm">Balanced gives the lines of a heading (H1 to H4) similar lengths, so no line ends with one word alone. Fill each line breaks as most websites do; choose it to keep a migrated site's headings breaking at the same words.{renderVersion < 14 ? ' Headings on this site are not balanced before render version 14, so this changes nothing yet.' : ''}</p>
+        <p class="muted text-sm">{t('site.settings.design.typography.heading_wrap_help')}{renderVersion < 14 ? t('site.settings.design.typography.heading_wrap_before_14') : ''}</p>
       </div>
       <div class="field">
-        <label for="fonts-delivery">Font delivery</label>
+        <label for="fonts-delivery">{t('site.settings.design.typography.delivery')}</label>
         <select id="fonts-delivery" name="fonts.delivery">
-          <option value="self_hosted" selected={settings.fonts.delivery !== 'google'}>From this website (recommended)</option>
-          <option value="google" selected={settings.fonts.delivery === 'google'}>Google Fonts CDN</option>
+          <option value="self_hosted" selected={settings.fonts.delivery !== 'google'}>{t('site.settings.design.typography.delivery.self_hosted')}</option>
+          <option value="google" selected={settings.fonts.delivery === 'google'}>{t('site.settings.design.typography.delivery.google')}</option>
         </select>
-        <p class="muted text-sm">From this website, publishing copies the font files to your site, so visitors' browsers never contact Google. The Google Fonts CDN sends each visitor's IP address to Google before any consent choice. Uploaded fonts are always served from this website, and font services always load from their own CDN.</p>
+        <p class="muted text-sm">{t('site.settings.design.typography.delivery_help')}</p>
       </div>
     </div>
 
     <div class="card stack" id="design-images" data-settings-section="design" hidden={section !== 'design'}>
-      <h2 style="font-size: 1.125rem;">Images</h2>
+      <h2 style="font-size: 1.125rem;">{t('site.settings.design.images.title')}</h2>
       <div class="field">
-        <label for="setting-image_sizes_default">How wide images are shown (<code>sizes</code>)</label>
+        <label for="setting-image_sizes_default" set:html={t('site.settings.design.images.sizes')} />
         <input id="setting-image_sizes_default" name="image_sizes_default" value={settings.image_sizes_default ?? ''} placeholder="(max-width: 640px) 360px, 560px" />
-        <p class="muted text-sm">Tells browsers how wide images appear on your pages, so they download the smallest version that still looks sharp. A page can override this, and a <code>sizes</code> attribute on a single image wins over both. Leave blank for the generic <code>(max-width: 768px) 100vw, 800px</code> default.</p>
+        <p class="muted text-sm" set:html={t('site.settings.design.images.sizes_help')} />
       </div>
     </div>
 
     <div class="card stack" data-settings-section="seo" hidden={section !== 'seo'}>
-      <h2 style="font-size: 1.125rem;">SEO defaults</h2>
-      <p class="muted text-sm">Fallback values used when a page doesn't set its own SEO. Yoast/RankMath/SEOPress/AIOSEO equivalents.</p>
+      <h2 style="font-size: 1.125rem;">{t('site.settings.seo.title')}</h2>
+      <p class="muted text-sm">{t('site.settings.seo.intro')}</p>
       <div class="field">
-        <label for="setting-robots_txt">robots.txt (leave blank for default)</label>
+        <label for="setting-robots_txt">{t('site.settings.seo.robots_txt')}</label>
         <textarea id="setting-robots_txt" name="robots_txt" rows="3" style="font-family: var(--font-mono);">{settings.robots_txt ?? ''}</textarea>
       </div>
       <div class="field">
-        <label for="setting-ai_crawler_policy">AI crawlers</label>
+        <label for="setting-ai_crawler_policy">{t('site.settings.seo.ai_crawlers')}</label>
         <select id="setting-ai_crawler_policy" name="ai_crawler_policy">
-          <option value="allow_all" selected={(settings.ai_crawler_policy ?? 'allow_all') === 'allow_all'}>Allow all (default)</option>
-          <option value="no_training" selected={settings.ai_crawler_policy === 'no_training'}>Allow search and AI answers, not training</option>
-          <option value="block_all" selected={settings.ai_crawler_policy === 'block_all'}>Block AI crawlers, keep search</option>
+          <option value="allow_all" selected={(settings.ai_crawler_policy ?? 'allow_all') === 'allow_all'}>{t('site.settings.seo.ai_crawlers.allow_all')}</option>
+          <option value="no_training" selected={settings.ai_crawler_policy === 'no_training'}>{t('site.settings.seo.ai_crawlers.no_training')}</option>
+          <option value="block_all" selected={settings.ai_crawler_policy === 'block_all'}>{t('site.settings.seo.ai_crawlers.block_all')}</option>
         </select>
-        <p class="muted text-sm">Written to robots.txt and the Content-Signal header in the format Cloudflare uses. Googlebot, Bingbot and Applebot are never blocked. If your Cloudflare zone has its own AI bot policy, Cloudflare enforces that policy at the edge.</p>
+        <p class="muted text-sm">{t('site.settings.seo.ai_crawlers_help')}</p>
       </div>
       <div class="field">
-        <label for="setting-default_seo_suffix">SEO title suffix</label>
-        <input id="setting-default_seo_suffix" name="default_seo_suffix" value={settings.default_seo_suffix ?? ''} placeholder=" — Site Name" />
+        <label for="setting-default_seo_suffix">{t('site.settings.seo.title_suffix')}</label>
+        <input id="setting-default_seo_suffix" name="default_seo_suffix" value={settings.default_seo_suffix ?? ''} placeholder={t('site.settings.seo.title_suffix_placeholder')} />
       </div>
       <div class="field">
-        <label for="setting-trailing_slash">Trailing slash policy</label>
+        <label for="setting-trailing_slash">{t('site.settings.seo.trailing_slash')}</label>
         <select id="setting-trailing_slash" name="trailing_slash">
-          <option value="always" selected={(settings.trailing_slash ?? 'always') === 'always'}>Always (/about/)</option>
-          <option value="never" selected={settings.trailing_slash === 'never'}>Never (/about)</option>
-          <option value="ignore" selected={settings.trailing_slash === 'ignore'}>Preserve authored paths</option>
+          <option value="always" selected={(settings.trailing_slash ?? 'always') === 'always'}>{t('site.settings.seo.trailing_slash.always')}</option>
+          <option value="never" selected={settings.trailing_slash === 'never'}>{t('site.settings.seo.trailing_slash.never')}</option>
+          <option value="ignore" selected={settings.trailing_slash === 'ignore'}>{t('site.settings.seo.trailing_slash.ignore')}</option>
         </select>
       </div>
       <details>
-        <summary>Routes served by another deployment</summary>
-        <p class="muted text-sm">For sections hosted separately under this domain. List each exact path and its deployment owner, for example /docs/ | Documentation. This does not configure hosting or verify the other deployment. Verify those public URLs separately. Wildcards are not supported.</p>
-        <div class="field"><label for="external-routes">Path | deployment owner (one per line)</label><textarea id="external-routes" name="external_routes">{settings.external_routes?.map(route => `${route.path} | ${route.owner}`).join('\n') ?? ''}</textarea></div>
+        <summary>{t('site.settings.seo.external_routes')}</summary>
+        <p class="muted text-sm">{t('site.settings.seo.external_routes_help')}</p>
+        <div class="field"><label for="external-routes">{t('site.settings.seo.external_routes_label')}</label><textarea id="external-routes" name="external_routes">{settings.external_routes?.map(route => `${route.path} | ${route.owner}`).join('\n') ?? ''}</textarea></div>
       </details>
       <details>
-        <summary>Editorial publication checks</summary>
-        <p class="muted text-sm">Rules apply to every built page, including unchanged pages. Matches are warnings for review; Typeroll does not rewrite your content.</p>
-        <div class="field"><label for="seo-markers">Internal phrases to flag (one per line)</label><textarea id="seo-markers" name="seo_review.forbidden_markers">{settings.seo_review?.forbidden_markers?.join('\n') ?? ''}</textarea></div>
-        <div class="field"><label for="seo-claims">Claims needing review (phrase | review instruction, one per line)</label><textarea id="seo-claims" name="seo_review.claims">{settings.seo_review?.claims?.map(rule => `${rule.phrase} | ${rule.guidance}`).join('\n') ?? ''}</textarea></div>
-        <div class="field"><label for="seo-notes">Editorial constraints for reviewers (one per line)</label><textarea id="seo-notes" name="seo_review.notes">{settings.seo_review?.notes?.join('\n') ?? ''}</textarea></div>
+        <summary>{t('site.settings.seo.review')}</summary>
+        <p class="muted text-sm">{t('site.settings.seo.review_help')}</p>
+        <div class="field"><label for="seo-markers">{t('site.settings.seo.review_markers')}</label><textarea id="seo-markers" name="seo_review.forbidden_markers">{settings.seo_review?.forbidden_markers?.join('\n') ?? ''}</textarea></div>
+        <div class="field"><label for="seo-claims">{t('site.settings.seo.review_claims')}</label><textarea id="seo-claims" name="seo_review.claims">{settings.seo_review?.claims?.map(rule => `${rule.phrase} | ${rule.guidance}`).join('\n') ?? ''}</textarea></div>
+        <div class="field"><label for="seo-notes">{t('site.settings.seo.review_notes')}</label><textarea id="seo-notes" name="seo_review.notes">{settings.seo_review?.notes?.join('\n') ?? ''}</textarea></div>
       </details>
       <div class="field">
         <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
           <input type="checkbox" name="sitewide_nofollow" checked={settings.sitewide_nofollow === true} style="width: auto; margin: 0;" />
-          <span>Ask search engines not to follow links on this site (nofollow)</span>
+          <span>{t('site.settings.seo.nofollow')}</span>
         </label>
       </div>
       <div class="field">
@@ -413,64 +439,49 @@ const siteImageFields = [
             checked={settings.sitewide_noindex === true}
             style="width: auto; margin: 0;"
           />
-          <span>Hide every page from search engines (site-wide noindex)</span>
+          <span>{t('site.settings.seo.noindex')}</span>
         </label>
-        <p class="muted text-sm">Use for staging or review sites. This emits a noindex meta directive without changing robots.txt, so crawlers can still read the directive.</p>
+        <p class="muted text-sm">{t('site.settings.seo.noindex_help')}</p>
       </div>
       <div class="field">
-        <label for="setting-twitter_handle">Twitter / X handle</label>
+        <label for="setting-twitter_handle">{t('site.settings.seo.twitter')}</label>
         <input id="setting-twitter_handle" name="twitter_handle" value={settings.twitter_handle ?? ''} placeholder="acme" />
-        <p class="muted text-sm">Without the @. Used for <code>twitter:site</code> and <code>twitter:creator</code> meta on share cards.</p>
+        <p class="muted text-sm" set:html={t('site.settings.seo.twitter_help')} />
       </div>
       <div class="field">
-        <label for="setting-default_meta_description">Default meta description</label>
-        <textarea id="setting-default_meta_description" name="default_meta_description" rows="2" placeholder="Used when a page has no description of its own.">{settings.default_meta_description ?? ''}</textarea>
+        <label for="setting-default_meta_description">{t('site.settings.seo.meta_description')}</label>
+        <textarea id="setting-default_meta_description" name="default_meta_description" rows="2" placeholder={t('site.settings.seo.meta_description_placeholder')}>{settings.default_meta_description ?? ''}</textarea>
       </div>
       <div class="field">
-        <label for="setting-default_og_image">Default OpenGraph image URL</label>
+        <label for="setting-default_og_image">{t('site.settings.seo.og_image')}</label>
         <input id="setting-default_og_image" name="default_og_image" value={settings.default_og_image ?? ''} placeholder="https://cdn.example.com/social-card.png" />
-        <p class="muted text-sm">Shown when a page is shared on Facebook, LinkedIn, etc. and has no per-page og_image.</p>
+        <p class="muted text-sm">{t('site.settings.seo.og_image_help')}</p>
       </div>
 
     </div>
 
     <div class="card stack" data-settings-section="seo" hidden={section !== 'seo'}>
-      <h2 style="font-size: 1.125rem;">Organization schema</h2>
-      <p class="muted text-sm">Emitted as JSON-LD on every page. Helps search engines pick the right brand info.</p>
+      <h2 style="font-size: 1.125rem;">{t('site.settings.seo.schema.title')}</h2>
+      <p class="muted text-sm">{t('site.settings.seo.schema.intro')}</p>
       <div class="field">
-        <label for="setting-organization-name">Organization name</label>
+        <label for="setting-organization-name">{t('site.settings.seo.schema.name')}</label>
         <input id="setting-organization-name" name="organization.name" value={settings.organization?.name ?? ''} placeholder={settings.site_name} />
       </div>
       <div class="field">
-        <label for="setting-organization-logo">Logo URL</label>
+        <label for="setting-organization-logo">{t('site.settings.seo.schema.logo')}</label>
         <input id="setting-organization-logo" name="organization.logo" value={settings.organization?.logo ?? ''} placeholder="https://cdn.example.com/logo.png" />
       </div>
       <div class="field">
-        <label for="setting-organization-same_as">Profile URLs (sameAs) — one per line</label>
+        <label for="setting-organization-same_as">{t('site.settings.seo.schema.same_as')}</label>
         <textarea id="setting-organization-same_as" name="organization.same_as" rows="3" placeholder="https://www.linkedin.com/company/...&#10;https://www.facebook.com/...&#10;https://x.com/...">{(settings.organization?.same_as ?? []).join('\n')}</textarea>
       </div>
     </div>
 
     <div class="card stack" data-settings-section="integrations" hidden={section !== 'integrations'}>
-      <h2 style="font-size: 1.125rem;">Cookies &amp; consent</h2>
-      <details><summary>How cookie consent works</summary>
-      <p class="muted text-sm">
-        Show a blocking consent dialog on a visitor's first visit. We set a
-        cookie (<code>tr_consent</code>) that remembers the choice for 12 months
-        so the dialog doesn't reappear. The scripts below are injected according
-        to that choice — Google Analytics, Meta Pixel and similar belong in
-        "Optional scripts".
-      </p>
-      <p class="muted text-sm" style="margin-top: -0.5rem;">
-        Once the visitor has chosen, a small "Cookie settings" link at the end
-        of the footer (render version 19 and later) or a floating "Cookies"
-        button bottom-left (earlier versions) lets them change their mind.
-        Want the link somewhere else in the footer? Add a link to
-        <code>#cookie-settings</code> (for example a "Cookie settings" item in
-        the footer menu); the platform link is then left out. Visitors must
-        always be able to change or withdraw their choice, so keep that link
-        on every page.
-      </p>
+      <h2 style="font-size: 1.125rem;">{t('site.settings.cookies.title')}</h2>
+      <details><summary>{t('site.settings.cookies.how')}</summary>
+      <p class="muted text-sm" set:html={t('site.settings.cookies.how_1')} />
+      <p class="muted text-sm" style="margin-top: -0.5rem;" set:html={t('site.settings.cookies.how_2')} />
       </details>
       <div class="field">
         <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
@@ -480,49 +491,45 @@ const siteImageFields = [
             checked={settings.cookie_consent?.enabled === true}
             style="width: auto; margin: 0;"
           />
-          <span>Enable cookie consent on this site</span>
+          <span>{t('site.settings.cookies.enable')}</span>
         </label>
       </div>
       <div class="field">
-        <label for="setting-cookie_consent-text">Dialog text (HTML)</label>
+        <label for="setting-cookie_consent-text">{t('site.settings.cookies.text')}</label>
         <textarea id="setting-cookie_consent-text" name="cookie_consent.text" rows="3" placeholder="We use cookies to improve your experience. Read more in our &lt;a href=&quot;/privacy&quot;&gt;privacy policy&lt;/a&gt;.">{settings.cookie_consent?.text ?? ''}</textarea>
-        <p class="muted text-sm">Leave empty to use the built-in text in the page language (Swedish, Norwegian Bokmål, German, Dutch, Finnish, French, Polish, Italian, Spanish, otherwise English). You can put <code>&lt;a&gt;</code> links straight in here.</p>
+        <p class="muted text-sm" set:html={t('site.settings.cookies.text_help')} />
       </div>
       <div class="field">
-        <label for="setting-cookie_consent-privacy_policy_url">Privacy policy URL (optional)</label>
+        <label for="setting-cookie_consent-privacy_policy_url">{t('site.settings.cookies.privacy_url')}</label>
         <input id="setting-cookie_consent-privacy_policy_url"
           name="cookie_consent.privacy_policy_url"
           value={settings.cookie_consent?.privacy_policy_url ?? ''}
           placeholder="/privacy-policy"
         />
-        <p class="muted text-sm">When set, a "Read our privacy policy" link appears under the text.</p>
+        <p class="muted text-sm">{t('site.settings.cookies.privacy_url_help')}</p>
       </div>
       <div class="field">
-        <label for="setting-cookie_consent-manage_button">How visitors reopen the banner</label>
+        <label for="setting-cookie_consent-manage_button">{t('site.settings.cookies.manage')}</label>
         <select id="setting-cookie_consent-manage_button" name="cookie_consent.manage_button">
-          <option value="" selected={!settings.cookie_consent?.manage_button}>Default ({renderVersion >= COOKIE_FOOTER_LINK_RENDER_VERSION ? '"Cookie settings" link in the footer' : 'floating "Cookies" button'})</option>
-          <option value="footer" selected={settings.cookie_consent?.manage_button === 'footer'}>"Cookie settings" link at the end of the footer</option>
-          <option value="floating" selected={settings.cookie_consent?.manage_button === 'floating'}>Floating "Cookies" button, bottom-left</option>
-          <option value="none" selected={settings.cookie_consent?.manage_button === 'none'}>None: the site links to #cookie-settings</option>
+          <option value="" selected={!settings.cookie_consent?.manage_button}>{renderVersion >= COOKIE_FOOTER_LINK_RENDER_VERSION ? t('site.settings.cookies.manage.default_footer') : t('site.settings.cookies.manage.default_floating')}</option>
+          <option value="footer" selected={settings.cookie_consent?.manage_button === 'footer'}>{t('site.settings.cookies.manage.footer')}</option>
+          <option value="floating" selected={settings.cookie_consent?.manage_button === 'floating'}>{t('site.settings.cookies.manage.floating')}</option>
+          <option value="none" selected={settings.cookie_consent?.manage_button === 'none'}>{t('site.settings.cookies.manage.none')}</option>
         </select>
-        <p class="muted text-sm">The footer link is left out when the footer already links to <code>#cookie-settings</code>. With "None", put such a link in the footer so visitors can still reopen the banner.</p>
+        <p class="muted text-sm" set:html={t('site.settings.cookies.manage_help')} />
       </div>
       <details class="field">
-        <summary>Banner wording</summary>
-        <p class="muted text-sm">
-          Buttons, heading and links follow the page language: Swedish, German,
-          Dutch, otherwise English. Fill in a field only to replace that wording, for
-          example for another language. Plain text, at most 120 characters.
-        </p>
+        <summary>{t('site.settings.cookies.wording')}</summary>
+        <p class="muted text-sm">{t('site.settings.cookies.wording_help')}</p>
         {[
-          ['title', 'Heading', 'Cookies on this website'],
-          ['reject', 'Decline button', 'Decline'],
-          ['necessary', 'Necessary-only button', 'Necessary only'],
-          ['accept_all', 'Accept-all button', 'Accept all'],
-          ['privacy_link', 'Privacy policy link', 'Read our privacy policy →'],
-          ['manage', 'Settings button label (screen readers)', 'Manage cookie settings'],
-          ['manage_button', 'Settings button text', 'Cookies'],
-          ['footer_link', 'Footer link text', 'Cookie settings'],
+          ['title', t('site.settings.cookies.label.title'), 'Cookies on this website'],
+          ['reject', t('site.settings.cookies.label.reject'), 'Decline'],
+          ['necessary', t('site.settings.cookies.label.necessary'), 'Necessary only'],
+          ['accept_all', t('site.settings.cookies.label.accept_all'), 'Accept all'],
+          ['privacy_link', t('site.settings.cookies.label.privacy_link'), 'Read our privacy policy →'],
+          ['manage', t('site.settings.cookies.label.manage'), 'Manage cookie settings'],
+          ['manage_button', t('site.settings.cookies.label.manage_button'), 'Cookies'],
+          ['footer_link', t('site.settings.cookies.label.footer_link'), 'Cookie settings'],
         ].map(([key, label, placeholder]) => (
           <div class="field">
             <label for={`setting-cookie_consent-labels-${key}`}>{label}</label>
@@ -537,22 +544,14 @@ const siteImageFields = [
         ))}
       </details>
       <div class="field">
-        <label for="setting-cookie_consent-scripts_necessary">Necessary scripts (always run)</label>
+        <label for="setting-cookie_consent-scripts_necessary">{t('site.settings.cookies.scripts_necessary')}</label>
         <textarea id="setting-cookie_consent-scripts_necessary" name="cookie_consent.scripts_necessary" rows="3" style="font-family: var(--font-mono);">{settings.cookie_consent?.scripts_necessary ?? ''}</textarea>
-        <p class="muted text-sm">
-          Put <code>&lt;script&gt;</code> tags here that are strictly necessary,
-          or that must load before consent (e.g. Google Consent Mode v2 with a
-          default of <code>denied</code>).
-        </p>
+        <p class="muted text-sm" set:html={t('site.settings.cookies.scripts_necessary_help')} />
       </div>
       <div class="field">
-        <label for="setting-cookie_consent-scripts_optional">Optional scripts (run only after "Accept all")</label>
+        <label for="setting-cookie_consent-scripts_optional">{t('site.settings.cookies.scripts_optional')}</label>
         <textarea id="setting-cookie_consent-scripts_optional" name="cookie_consent.scripts_optional" rows="4" style="font-family: var(--font-mono);">{settings.cookie_consent?.scripts_optional ?? ''}</textarea>
-        <p class="muted text-sm">
-          Google Analytics, Meta Pixel, Hotjar, marketing cookies and the like.
-          They render into the page but stay inert until the visitor accepts all
-          cookies — at which point they activate without a reload.
-        </p>
+        <p class="muted text-sm">{t('site.settings.cookies.scripts_optional_help')}</p>
       </div>
       <div class="field">
         <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
@@ -562,152 +561,131 @@ const siteImageFields = [
             checked={settings.cookie_consent?.reload_after_consent === true}
             style="width: auto; margin: 0;"
           />
-          <span>Reload the page after consent (if your scripts misbehave without it)</span>
+          <span>{t('site.settings.cookies.reload')}</span>
         </label>
-        <p class="muted text-sm">
-          Leave unchecked for seamless activation without a reload. Check it if
-          you use scripts that can't cope with being injected after page load
-          (some older GTM containers, chat widgets).
-        </p>
+        <p class="muted text-sm">{t('site.settings.cookies.reload_help')}</p>
       </div>
     </div>
 
     <div class="card stack" data-settings-section="advanced" hidden={section !== 'advanced'}>
-      <h2 style="font-size: 1.125rem;">Advanced</h2>
+      <h2 style="font-size: 1.125rem;">{t('site.settings.advanced.title')}</h2>
       <div class="field">
-        <label for="setting-iframe_allowed_hosts">Additional iframe hosts <span class="muted text-sm">(one exact hostname per line)</span></label>
+        <label for="setting-iframe_allowed_hosts">{t('site.settings.advanced.iframe_hosts')} <span class="muted text-sm">{t('site.settings.advanced.iframe_hosts_note')}</span></label>
         <textarea id="setting-iframe_allowed_hosts" name="iframe_allowed_hosts" rows="4" placeholder="player.example.com">{(settings.iframe_allowed_hosts ?? []).join('\n')}</textarea>
       </div>
       <div class="field">
         <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
           <input type="checkbox" name="allow_html_block" checked={settings.allow_html_block !== false} style="width: auto; margin: 0;" />
-          <span>Allow raw HTML blocks on pages</span>
+          <span>{t('site.settings.advanced.allow_html')}</span>
         </label>
-        <p class="muted text-sm">Pages are built with blocks. A raw HTML block is for a specially designed part no other block can build, and each one needs the editor's approval and a reason. Turn this off to refuse new HTML blocks; existing ones keep showing.</p>
+        <p class="muted text-sm">{t('site.settings.advanced.allow_html_help')}</p>
       </div>
       <div class="field">
-        <label for="setting-stylesheet_delivery">Stylesheets</label>
+        <label for="setting-stylesheet_delivery">{t('site.settings.advanced.stylesheets')}</label>
         <select id="setting-stylesheet_delivery" name="stylesheet_delivery" aria-describedby="setting-stylesheet_delivery-help">
-          <option value="files" selected={settings.stylesheet_delivery !== 'inline'}>Separate files (default)</option>
-          <option value="inline" selected={settings.stylesheet_delivery === 'inline'}>In each page</option>
+          <option value="files" selected={settings.stylesheet_delivery !== 'inline'}>{t('site.settings.advanced.stylesheets.files')}</option>
+          <option value="inline" selected={settings.stylesheet_delivery === 'inline'}>{t('site.settings.advanced.stylesheets.inline')}</option>
         </select>
-        <p id="setting-stylesheet_delivery-help" class="muted text-sm">Separate files are downloaded once and reused on every page. In each page, a first visit starts drawing sooner and every page is larger; it suits a Site where most visitors read one page. The look is the same. Applies from the next publication{renderVersion < 37 ? '; this Site already has its styles in each page before render version 37, so this changes nothing yet' : ''}.</p>
+        <p id="setting-stylesheet_delivery-help" class="muted text-sm">{renderVersion < 37 ? t('site.settings.advanced.stylesheets_help_before_37') : t('site.settings.advanced.stylesheets_help')}</p>
       </div>
       <div class="field">
-        <label for="setting-scripts_head">&lt;head&gt; scripts (analytics, etc.)</label>
+        <label for="setting-scripts_head">{t('site.settings.advanced.scripts_head')}</label>
         <textarea id="setting-scripts_head" name="scripts_head" rows="3">{settings.scripts_head ?? ''}</textarea>
       </div>
       <div class="field">
-        <label for="setting-scripts_body_end">End-of-body scripts (chat widgets, etc.)</label>
+        <label for="setting-scripts_body_end">{t('site.settings.advanced.scripts_body_end')}</label>
         <textarea id="setting-scripts_body_end" name="scripts_body_end" rows="3">{settings.scripts_body_end ?? ''}</textarea>
       </div>
       <div class="field">
-        <strong>Custom CSS</strong>
-        <p class="muted">Site CSS is edited with syntax checks under <a href={`/app/sites/${site.id}/styles#site-css-title`}>Styles → Site CSS</a>.</p>
+        <strong>{t('site.settings.advanced.custom_css')}</strong>
+        <p class="muted" set:html={t('site.settings.advanced.custom_css_help', { url: esc(`/app/sites/${site.id}/styles#site-css-title`) })} />
       </div>
 
     </div>
 
     <section class="card stack" data-settings-section="access" hidden={section !== 'access'}>
-      <h2>AI agent instructions</h2>
-      <p>Describe your audience, tone, terminology and editing conventions. Connected assistants can read these instructions for this site and version. Keep credentials and private personal information out.</p>
-      <div class="field"><label for="agent-instructions">Site instructions</label>
+      <h2>{t('site.settings.access.instructions.title')}</h2>
+      <p>{t('site.settings.access.instructions.intro')}</p>
+      <div class="field"><label for="agent-instructions">{t('site.settings.access.instructions.label')}</label>
       <textarea id="agent-instructions" name="agent_instructions" rows="6" maxlength="12000">{settings.agent_instructions ?? ''}</textarea></div>
-      <p class="muted text-sm">Guidance does not grant permission to publish or change another site. Save settings to apply it.</p>
+      <p class="muted text-sm">{t('site.settings.access.instructions.note')}</p>
     </section>
     {/* Saved with the section's one Save button; the site flag has its own route (lib/site-settings-navigation.ts). */}
     <section class="card stack" data-settings-section="access" hidden={section !== 'access'}>
-      <h2 style="font-size: 1.125rem; margin: 0;">AI block scripts</h2>
-      <details><summary>About AI-authored scripts</summary>
-      <p class="muted text-sm">
-        Custom block types can ship client-side JavaScript that runs in every
-        visitor's browser. By default, AI surfaces (chat, MCP agents, API keys)
-        can build blocks with HTML + CSS only — scripts require a human to add
-        them in the block type editor. Enable this to let AI author block
-        scripts directly. <strong>Only do this if you review what your agents
-        build:</strong> an agent that reads untrusted content can be tricked
-        into embedding malicious code.
-      </p></details>
+      <h2 style="font-size: 1.125rem; margin: 0;">{t('site.settings.access.ai_scripts.title')}</h2>
+      <details><summary>{t('site.settings.access.ai_scripts.about')}</summary>
+      <p class="muted text-sm" set:html={t('site.settings.access.ai_scripts.help')} /></details>
       <label style="display: inline-flex; gap: 0.5rem; align-items: center; cursor: pointer;">
         <input type="checkbox" id="setting-ai_scripts_enabled" data-ai-scripts-endpoint={`/api/sites/${siteId}/ai-scripts`} checked={site.ai_scripts_enabled === true} style="width: auto; margin: 0;" />
-        <span>Allow AI to write block scripts</span>
+        <span>{t('site.settings.access.ai_scripts.allow')}</span>
       </label>
     </section>
     {/* One Save button for every section that has settings here. Publishing has none: its addresses have their own form. */}
     <div class="settings-save" id="settings-save-bar" hidden={!sectionHasSettings(section)}>
-      <button type="submit" class="btn" id="settings-save-button">Save changes</button>
-      <p role="status" id="settings-save-status" aria-live="polite">{Astro.url.searchParams.get('saved') === '1' ? 'Saved.' : ''}</p>
+      <button type="submit" class="btn" id="settings-save-button">{t('site.settings.save_changes')}</button>
+      <p role="status" id="settings-save-status" aria-live="polite">{Astro.url.searchParams.get('saved') === '1' ? t('site.settings.saved') : ''}</p>
     </div>
     </fieldset>
   </form>
 
   <div id="design-rendering" data-settings-section="design" hidden={section !== 'design'} style="max-width: 720px; margin-top: 2rem;">
-    <RenderVersionSettings client:load siteId={siteId} version={render.version} latest={render.latest} versions={[...RENDER_VERSIONS]} canChange={canChangeRendering} />
+    <RenderVersionSettings client:load siteId={siteId} version={render.version} latest={render.latest} versions={renderVersionsIn(language)} canChange={canChangeRendering} labels={settingsLabels} />
   </div>
 
   <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 2rem;">
     <div class="card stack" data-site-people-card>
-      <h2 style="font-size: 1.125rem; margin: 0;">People</h2>
+      <h2 style="font-size: 1.125rem; margin: 0;">{t('site.settings.access.people.title')}</h2>
       <p class="muted text-sm" style="margin: 0;">
-        {externalAccessActive() ? siteMember ? 'Your access to this site.' : invitesPeople ? 'Invite people to this site and see who has access.' : 'See who has access to this site and where people are managed.'
-          : siteMember ? 'Your access to this site, and leaving it.' : 'Invite people to this site only. They do not join the organization and see none of its other sites or settings.'}
+        {externalAccessActive() ? siteMember ? t('site.settings.access.people.external_member') : invitesPeople ? t('site.settings.access.people.external_invites') : t('site.settings.access.people.external_view')
+          : siteMember ? t('site.settings.access.people.member') : t('site.settings.access.people.invite')}
       </p>
       <div>
-        <a href={`/app/sites/${siteId}/settings/people`} class="btn">{siteMember ? 'Your access →' : externalAccessActive() && !invitesPeople ? 'See people →' : 'Manage people →'}</a>
+        <a href={`/app/sites/${siteId}/settings/people`} class="btn">{siteMember ? t('site.settings.access.people.your_access') : externalAccessActive() && !invitesPeople ? t('site.settings.access.people.see') : t('site.settings.access.people.manage')}</a>
       </div>
     </div>
   </div>
 
   {showAccessGroup && <div id="access-group" data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 1rem;">
-    <SiteAccessGroup client:load siteId={siteId} siteName={site.name} view={accessGroupView} providerName={accessProviderName} words={accessGroupLabel} />
+    <SiteAccessGroup client:load siteId={siteId} siteName={site.name} view={accessGroupView} providerName={accessProviderName} words={accessGroupLabel} labels={settingsLabels} />
   </div>}
 
   {!siteMember && <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 1rem;">
     <div class="card stack">
-      <h2 style="font-size: 1.125rem; margin: 0;">External access</h2>
-      <p class="muted text-sm" style="margin: 0;">
-        Generate API keys for AI agents and other external tools that need to manage this site through the public REST API.
-      </p>
+      <h2 style="font-size: 1.125rem; margin: 0;">{t('site.settings.access.external.title')}</h2>
+      <p class="muted text-sm" style="margin: 0;">{t('site.settings.access.external.intro')}</p>
       <div>
-        <a href={`/app/sites/${siteId}/settings/api-keys`} class="btn">Manage API keys →</a>
+        <a href={`/app/sites/${siteId}/settings/api-keys`} class="btn">{t('site.settings.access.external.manage')}</a>
       </div>
     </div>
   </div>}
 
   <div data-settings-section="integrations" hidden={section !== 'integrations'} style="max-width: 720px; margin-top: 1rem;">
     <div class="card stack">
-      <h2 style="font-size: 1.125rem; margin: 0;">Integrations</h2>
-      <p class="muted text-sm" style="margin: 0;">
-        Connect analytics, advertising, chat and newsletter tools, for pages and for forms.
-      </p>
+      <h2 style="font-size: 1.125rem; margin: 0;">{t('site.settings.integrations.title')}</h2>
+      <p class="muted text-sm" style="margin: 0;">{t('site.settings.integrations.intro')}</p>
       <div>
-        <a href={`/app/sites/${siteId}/settings/integrations`} class="btn">Open integrations →</a>
+        <a href={`/app/sites/${siteId}/settings/integrations`} class="btn">{t('site.settings.integrations.open')}</a>
       </div>
     </div>
   </div>
 
   <div data-settings-section="integrations" hidden={section !== 'integrations'} style="max-width: 720px; margin-top: 1rem;">
     <div class="card stack">
-      <h2 style="font-size: 1.125rem; margin: 0;">Core modules</h2>
-      <p class="muted text-sm" style="margin: 0;">
-        Turn on optional features for this site — analytics and more. Everything is off by
-        default; enable only what you need.
-      </p>
+      <h2 style="font-size: 1.125rem; margin: 0;">{t('site.settings.modules.title')}</h2>
+      <p class="muted text-sm" style="margin: 0;">{t('site.settings.modules.intro')}</p>
       <div>
-        <a href={`/app/sites/${siteId}/settings/apps`} class="btn">Manage modules →</a>
+        <a href={`/app/sites/${siteId}/settings/apps`} class="btn">{t('site.settings.modules.manage')}</a>
       </div>
     </div>
   </div>
 
   <div data-settings-section="integrations" hidden={section !== 'integrations'} style="max-width: 720px; margin-top: 1rem;">
     <div class="card stack">
-      <h2 style="font-size: 1.125rem; margin: 0;">Email &amp; notifications</h2>
-      <p class="muted text-sm" style="margin: 0;">
-        Connect Postmark or SMTP so forms can send submission notifications and autoresponders. Shared by the site's core modules.
-      </p>
+      <h2 style="font-size: 1.125rem; margin: 0;">{t('site.settings.email.title')}</h2>
+      <p class="muted text-sm" style="margin: 0;">{t('site.settings.email.intro')}</p>
       <div>
-        <a href={`/app/sites/${siteId}/settings/email`} class="btn">Manage email →</a>
-        <a href={`/app/sites/${siteId}/settings/owner-review`} class="btn">Review owner changes →</a>
+        <a href={`/app/sites/${siteId}/settings/email`} class="btn">{t('site.settings.email.manage')}</a>
+        <a href={`/app/sites/${siteId}/settings/owner-review`} class="btn">{t('site.settings.email.owner_review')}</a>
       </div>
     </div>
   </div>
@@ -715,81 +693,60 @@ const siteImageFields = [
   {/* Shares give no access while an external access provider decides it. */}
   {!siteMember && !externalAccessActive() && <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 1rem;">
     <div class="card stack">
-      <h2 style="font-size: 1.125rem; margin: 0;">Sharing</h2>
-      <p class="muted text-sm" style="margin: 0;">
-        Grant another organization read, write, or admin access to this site.
-      </p>
+      <h2 style="font-size: 1.125rem; margin: 0;">{t('site.settings.access.sharing.title')}</h2>
+      <p class="muted text-sm" style="margin: 0;">{t('site.settings.access.sharing.intro')}</p>
       <div>
-        <a href={`/app/sites/${siteId}/settings/sharing`} class="btn">Manage sharing →</a>
+        <a href={`/app/sites/${siteId}/settings/sharing`} class="btn">{t('site.settings.access.sharing.manage')}</a>
       </div>
     </div>
   </div>}
   {ctx.design && <div data-settings-section="access" hidden={section !== 'access'} style="max-width: 720px; margin-top: 1rem;">
     <div class="card stack">
-      <h2 style="font-size: 1.125rem; margin: 0;">Handover</h2>
-      <p class="muted text-sm" style="margin: 0;">
-        Hand the site over to its editors: a checklist, the page they start on, and an optional lock on the structure.
-      </p>
+      <h2 style="font-size: 1.125rem; margin: 0;">{t('site.settings.access.handover.title')}</h2>
+      <p class="muted text-sm" style="margin: 0;">{t('site.settings.access.handover.intro')}</p>
       <div>
-        <a href={`/app/sites/${siteId}/settings/handover`} class="btn">Manage handover →</a>
+        <a href={`/app/sites/${siteId}/settings/handover`} class="btn">{t('site.settings.access.handover.manage')}</a>
       </div>
     </div>
   </div>}
 
   <div data-settings-section="advanced" hidden={section !== 'advanced'} style="max-width: 720px; margin-top: 1rem;">
     <div class="card stack">
-      {lifecycleResult && <p class={`lifecycle-notice${lifecycleResult.kind === 'failed' ? ' lifecycle-notice--error' : ''}`} role={lifecycleResult.kind === 'failed' ? 'alert' : 'status'}>{lifecycleResult.text}</p>}
-      <h2 style="font-size: 1.125rem; margin: 0;">{archived ? 'Archived' : 'Archive this site'}</h2>
+      {lifecycleResult && <p class={`lifecycle-notice${lifecycleResult.kind === 'failed' ? ' lifecycle-notice--error' : ''}`} role={lifecycleResult.kind === 'failed' ? 'alert' : 'status'}>{tk(`site.settings.lifecycle.notice.${lifecycleResult.kind}`)}</p>}
+      <h2 style="font-size: 1.125rem; margin: 0;">{archived ? t('site.settings.lifecycle.archived_title') : t('site.settings.lifecycle.archive_title')}</h2>
       {archived ? (
         <>
-          <p class="muted text-sm" style="margin: 0;">
-            This site is archived. It is hidden from the dashboard and refuses every change and
-            publication, including from API keys and agents. Nothing has been deleted, and the
-            content export below still works.
-          </p>
+          <p class="muted text-sm" style="margin: 0;">{t('site.settings.lifecycle.archived_text')}</p>
           {site.lifecycle?.reason && (
             <p class="muted text-sm" style="margin: 0; font-style: italic;">{site.lifecycle.reason}</p>
           )}
-          <form method="POST" action={`/api/sites/${siteId}/lifecycle`} class="stack" data-site-lifecycle="restore" data-site-id={siteId}>
+          <form method="POST" action={`/api/sites/${siteId}/lifecycle`} class="stack" data-site-lifecycle="restore" data-labels={scriptLabels('site.shared.lifecycle.')} data-site-id={siteId}>
             <input type="hidden" name="action" value="restore" />
-            <div><button type="submit" class="btn">Restore this site</button></div>
+            <div><button type="submit" class="btn">{t('site.settings.lifecycle.restore')}</button></div>
             <p class="text-sm lifecycle-status" role="status" data-lifecycle-status hidden></p>
           </form>
         </>
       ) : (
         <>
-          <p class="muted text-sm" style="margin: 0;">
-            Retire a site you are finished with. It leaves the dashboard and stops accepting changes
-            and publications, but nothing is deleted and you can restore it here at any time.
-            To remove a site for good, an owner of the organization can delete it below.
-          </p>
+          <p class="muted text-sm" style="margin: 0;">{t('site.settings.lifecycle.archive_text')}</p>
           {domainBlocksArchiving ? (
-            <p class="muted text-sm" style="margin: 0;">
-              {site.domain} still points at this site. Move or remove the domain first — archiving
-              stops publishing, so the live site would keep answering with no way to update it.
-              {site.publishing_mode !== 'hosted' && <> If the domain has already moved to another site or host,
-              release it under <a href={`/app/sites/${siteId}/settings?section=publishing`}>Publishing</a> with
-              Release this domain; Typeroll checks first that this site no longer serves it.</>}
-            </p>
+            <p class="muted text-sm" style="margin: 0;">{t('site.settings.lifecycle.domain_blocks', { domain: site.domain ?? '' })}{site.publishing_mode !== 'hosted' && <Fragment set:html={t('site.settings.lifecycle.domain_release', { url: esc(`/app/sites/${siteId}/settings?section=publishing`) })} />}</p>
           ) : (
-            <form method="POST" action={`/api/sites/${siteId}/lifecycle`} class="stack" data-site-lifecycle="archive" data-site-id={siteId}
-              data-confirm-dialog="archive-confirm" data-confirm-text={`Archive ${site.name}? It leaves the dashboard and refuses changes and publications until you restore it. Nothing is deleted.`}>
+            <form method="POST" action={`/api/sites/${siteId}/lifecycle`} class="stack" data-site-lifecycle="archive" data-labels={scriptLabels('site.shared.lifecycle.')} data-site-id={siteId}
+              data-confirm-dialog="archive-confirm" data-confirm-text={t('site.settings.lifecycle.confirm_text', { site: site.name })}>
               <input type="hidden" name="action" value="archive" />
-              <label class="text-sm" for="archive-reason">Why (optional, shown here later)</label>
-              <input id="archive-reason" name="reason" type="text" maxlength="500" placeholder="Superseded by the new migration" />
-              <div><button type="submit" class="btn btn--danger">Archive this site</button></div>
+              <label class="text-sm" for="archive-reason">{t('site.settings.lifecycle.reason')}</label>
+              <input id="archive-reason" name="reason" type="text" maxlength="500" placeholder={t('site.settings.lifecycle.reason_placeholder')} />
+              <div><button type="submit" class="btn btn--danger">{t('site.settings.lifecycle.archive_title')}</button></div>
               <p class="text-sm lifecycle-status" role="status" data-lifecycle-status hidden></p>
             </form>
             <dialog id="archive-confirm" class="lifecycle-dialog" aria-labelledby="archive-confirm-title" aria-describedby="archive-confirm-text">
               <form method="dialog" class="stack">
-                <h2 id="archive-confirm-title" style="font-size: 1.125rem; margin: 0;">Archive {site.name}?</h2>
-                <p id="archive-confirm-text" class="text-sm" style="margin: 0;">
-                  The site leaves the dashboard and refuses every change and publication, also from API keys and agents,
-                  until you restore it here. Nothing is deleted, and the live site is not taken down.
-                </p>
+                <h2 id="archive-confirm-title" style="font-size: 1.125rem; margin: 0;">{t('site.settings.lifecycle.dialog_title', { site: site.name })}</h2>
+                <p id="archive-confirm-text" class="text-sm" style="margin: 0;">{t('site.settings.lifecycle.dialog_text')}</p>
                 <div class="lifecycle-dialog__actions">
-                  <button type="submit" value="cancel" class="btn btn--secondary" autofocus>Cancel</button>
-                  <button type="submit" value="confirm" class="btn btn--danger">Archive site</button>
+                  <button type="submit" value="cancel" class="btn btn--secondary" autofocus>{t('site.common.cancel')}</button>
+                  <button type="submit" value="confirm" class="btn btn--danger">{t('site.settings.lifecycle.archive_site')}</button>
                 </div>
               </form>
             </dialog>
@@ -800,34 +757,31 @@ const siteImageFields = [
   </div>
 
   {canDeleteSite && <div data-settings-section="advanced" hidden={section !== 'advanced'} style="max-width: 720px; margin-top: 1rem;">
-    <div class="card stack" data-site-transfer data-transfer-url={`/api/sites/${siteId}/transfer`}>
-      <h2 style="font-size: 1.125rem; margin: 0;">Transfer this site</h2>
+    <div class="card stack" data-site-transfer data-labels={scriptLabels('site.shared.transfer.')} data-transfer-url={`/api/sites/${siteId}/transfer`}>
+      <h2 style="font-size: 1.125rem; margin: 0;">{t('site.settings.transfer.title')}</h2>
       <p class="muted text-sm" style="margin: 0;">
-        Move {site.name} to another Organization, for example to your client. Content, media, forms, apps
-        and the people invited to this site move with it; the published site, custom domain, Git repository
-        and publishing connections stay here until the receiver publishes and moves the domain. An owner or
-        administrator of the receiving Organization must accept within 14 days before anything moves.
-        <a href="https://typeroll.com/docs/guides/transfer-a-site/" target="_blank" rel="noopener">How transfers work</a>
+        {t('site.settings.transfer.intro', { site: site.name })}
+        <a href="https://typeroll.com/docs/guides/transfer-a-site/" target="_blank" rel="noopener">{t('site.settings.transfer.how')}</a>
       </p>
-      {site.domain && site.publishing_mode !== 'hosted' && <p class="text-sm" style="margin: 0;"><a href={`/app/sites/${siteId}/move`}>Move the site together with {site.domain}</a>: the domain and its hosting move first, so visitors keep reaching the site.</p>}
-      <label class="text-sm" for="transfer-target">Receiving Organization id</label>
+      {site.domain && site.publishing_mode !== 'hosted' && <p class="text-sm" style="margin: 0;"><a href={`/app/sites/${siteId}/move`}>{t('site.settings.transfer.with_domain_link', { domain: site.domain })}</a>{t('site.settings.transfer.with_domain_text')}</p>}
+      <label class="text-sm" for="transfer-target">{t('site.settings.transfer.target')}</label>
       <input id="transfer-target" type="text" autocomplete="off" spellcheck="false" placeholder="client-org" data-transfer-target />
       <fieldset class="text-sm stack" style="border: 0; padding: 0; margin: 0;">
-        <legend style="font-weight: 500;">Existing form submissions</legend>
-        <label><input type="radio" name="transfer-submissions" value="follow" checked data-transfer-submissions /> Move them with the site</label>
-        <label><input type="radio" name="transfer-submissions" value="export_then_delete" data-transfer-submissions /> Export them for this Organization, then delete them</label>
+        <legend style="font-weight: 500;">{t('site.settings.transfer.submissions')}</legend>
+        <label><input type="radio" name="transfer-submissions" value="follow" checked data-transfer-submissions /> {t('site.settings.transfer.submissions.follow')}</label>
+        <label><input type="radio" name="transfer-submissions" value="export_then_delete" data-transfer-submissions /> {t('site.settings.transfer.submissions.export')}</label>
       </fieldset>
-      <div><button type="button" class="btn btn--secondary" data-transfer-open>Transfer this site…</button></div>
-      <p class="text-sm" style="margin: 0;" hidden data-transfer-done>See the proposal under <a href="/app/settings/transfers">Account › Site transfers</a>.</p>
+      <div><button type="button" class="btn btn--secondary" data-transfer-open>{t('site.settings.transfer.open')}</button></div>
+      <p class="text-sm" style="margin: 0;" hidden data-transfer-done set:html={t('site.settings.transfer.done')} />
       <dialog class="lifecycle-dialog deletion-dialog" aria-labelledby="transfer-confirm-title">
         <form method="dialog" class="stack">
-          <h2 id="transfer-confirm-title" style="font-size: 1.125rem; margin: 0;">Transfer {site.name}?</h2>
-          <p class="text-sm muted" style="margin: 0;" data-transfer-loading>Reading what the transfer moves…</p>
+          <h2 id="transfer-confirm-title" style="font-size: 1.125rem; margin: 0;">{t('site.settings.transfer.dialog_title', { site: site.name })}</h2>
+          <p class="text-sm muted" style="margin: 0;" data-transfer-loading>{t('site.settings.transfer.loading')}</p>
           <div class="stack" data-transfer-sections></div>
           <p class="text-sm lifecycle-status" role="status" data-transfer-status hidden></p>
           <div class="lifecycle-dialog__actions">
-            <button type="button" class="btn btn--secondary" data-transfer-cancel autofocus>Close</button>
-            <button type="submit" class="btn" data-transfer-confirm disabled>Propose transfer</button>
+            <button type="button" class="btn btn--secondary" data-transfer-cancel autofocus>{t('site.common.close')}</button>
+            <button type="submit" class="btn" data-transfer-confirm disabled>{t('site.settings.transfer.propose')}</button>
           </div>
         </form>
       </dialog>
@@ -835,42 +789,36 @@ const siteImageFields = [
   </div>}
 
   {canDeleteSite && <div data-settings-section="advanced" hidden={section !== 'advanced'} style="max-width: 720px; margin-top: 1rem;">
-    <div class="card stack" data-site-deletion data-deletion-url={`/api/sites/${siteId}/deletion`}>
-      <h2 style="font-size: 1.125rem; margin: 0;">Delete this site</h2>
-      <p class="muted text-sm" style="margin: 0;">
-        Permanently delete {site.name} and all its content: pages, versions, media, forms and
-        submissions. {archived ? '' : 'The site is archived first. '}Typeroll also takes down the
-        site's test address when it created the hosting project for this site. Your Git repository
-        and anything else in your own accounts are kept. This cannot be undone; export the content
-        below first if you might need it.
-      </p>
-      <div><button type="button" class="btn btn--danger" data-deletion-open>Delete this site…</button></div>
+    <div class="card stack" data-site-deletion data-labels={scriptLabels('site.shared.deletion.')} data-deletion-url={`/api/sites/${siteId}/deletion`}>
+      <h2 style="font-size: 1.125rem; margin: 0;">{t('site.settings.deletion.title')}</h2>
+      <p class="muted text-sm" style="margin: 0;">{archived ? t('site.settings.deletion.intro_archived', { site: site.name }) : t('site.settings.deletion.intro', { site: site.name })}</p>
+      <div><button type="button" class="btn btn--danger" data-deletion-open>{t('site.settings.deletion.open')}</button></div>
       <dialog class="lifecycle-dialog deletion-dialog" aria-labelledby="delete-confirm-title">
         <form method="dialog" class="stack">
-          <h2 id="delete-confirm-title" style="font-size: 1.125rem; margin: 0;">Delete {site.name}?</h2>
-          <p class="text-sm muted" style="margin: 0;" data-deletion-loading>Reading what will be deleted…</p>
+          <h2 id="delete-confirm-title" style="font-size: 1.125rem; margin: 0;">{t('site.settings.deletion.dialog_title', { site: site.name })}</h2>
+          <p class="text-sm muted" style="margin: 0;" data-deletion-loading>{t('site.settings.deletion.loading')}</p>
           <div class="stack" data-deletion-details hidden>
             <div class="stack" data-deletion-section hidden>
-              <h3 class="deletion-dialog__heading">Resolve first</h3>
+              <h3 class="deletion-dialog__heading">{t('site.settings.deletion.resolve_first')}</h3>
               <ul class="text-sm deletion-dialog__list" data-deletion-blockers></ul>
             </div>
             <p class="text-sm" style="margin: 0;" data-deletion-content></p>
             <div class="stack" data-deletion-section hidden>
-              <h3 class="deletion-dialog__heading">Also removed</h3>
+              <h3 class="deletion-dialog__heading">{t('site.settings.deletion.also_removed')}</h3>
               <ul class="text-sm deletion-dialog__list" data-deletion-removed></ul>
             </div>
             <div class="stack" data-deletion-section hidden>
-              <h3 class="deletion-dialog__heading">Kept in your own accounts</h3>
+              <h3 class="deletion-dialog__heading">{t('site.settings.deletion.kept')}</h3>
               <ul class="text-sm deletion-dialog__list" data-deletion-untouched></ul>
             </div>
             <p class="text-sm" style="margin: 0;" data-deletion-steps></p>
-            <label class="text-sm" for="delete-confirm-name">Type <strong data-deletion-expected>{site.name}</strong> to confirm</label>
+            <label class="text-sm" for="delete-confirm-name" set:html={t('site.settings.deletion.type_to_confirm', { site: esc(site.name) })} />
             <input id="delete-confirm-name" type="text" autocomplete="off" spellcheck="false" data-deletion-name />
           </div>
           <p class="text-sm lifecycle-status" role="status" data-deletion-status hidden></p>
           <div class="lifecycle-dialog__actions">
-            <button type="button" class="btn btn--secondary" data-deletion-cancel autofocus>Cancel</button>
-            <button type="submit" class="btn btn--danger" data-deletion-confirm disabled>Delete site</button>
+            <button type="button" class="btn btn--secondary" data-deletion-cancel autofocus>{t('site.common.cancel')}</button>
+            <button type="submit" class="btn btn--danger" data-deletion-confirm disabled>{t('site.settings.deletion.delete_site')}</button>
           </div>
         </form>
       </dialog>
@@ -879,14 +827,10 @@ const siteImageFields = [
 
   <div data-settings-section="advanced" hidden={section !== 'advanced'} style="max-width: 720px; margin-top: 1rem;">
     <div class="card stack">
-      <h2 style="font-size: 1.125rem; margin: 0;">Export your content</h2>
-      <p class="muted text-sm" style="margin: 0;">
-        Download everything — Pages, Content types, templates, partials, forms, redirects, block types and settings — as
-        JSON in the same layout the open-source site renderer builds from. Your content is yours;
-        the zip includes a manifest with every media URL for mirroring the images too.
-      </p>
+      <h2 style="font-size: 1.125rem; margin: 0;">{t('site.settings.export.title')}</h2>
+      <p class="muted text-sm" style="margin: 0;">{t('site.settings.export.intro')}</p>
       <div>
-        <a href={`/api/sites/${siteId}/export`} class="btn" download>Download content export</a>
+        <a href={`/api/sites/${siteId}/export`} class="btn" download>{t('site.settings.export.download')}</a>
       </div>
     </div>
   </div>

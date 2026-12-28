@@ -1,9 +1,31 @@
 import { announceSaved } from '../components/saved-notice';
 import { SITE_SETTINGS_SECTIONS, isSiteSettingsSection, sectionHasSettings, type SiteSettingsSection } from './site-settings-sections';
 
+/** What the script says while saving; the page gives them in the person's interface language (the form's data-words). */
+interface SettingsWords {
+  unsaved: string; saving: string; failedAccess: string; failed: string; unconfirmed: string; aiScriptsFailed: string;
+  saved: string; savedLanguage: string; savedPublish: string; savedNewer: string;
+  /** Each section's description, by section id. */
+  descriptions: Partial<Record<SiteSettingsSection, string>>;
+}
+const ENGLISH_WORDS: SettingsWords = {
+  unsaved: 'Unsaved changes in this section.', saving: 'Saving…', failedAccess: 'Could not save. Check your access and try again.', failed: 'Could not save. Try again.',
+  unconfirmed: 'Could not confirm the save. Please try again.', aiScriptsFailed: 'The instructions are saved, but AI block scripts could not be changed. Check your access and try again.',
+  saved: 'Saved.', savedLanguage: 'Saved. The live site keeps its previous language, cookie banner and 404 page included, until you deploy the site again.',
+  savedPublish: 'Saved. Publish the site when you want these changes to go live.', savedNewer: 'Saved. You have newer unsaved changes in this section.',
+  descriptions: {},
+};
+function settingsWords(form: HTMLFormElement | null): SettingsWords {
+  try {
+    const given = JSON.parse(form?.dataset.words ?? '{}') as Partial<SettingsWords>;
+    return { ...ENGLISH_WORDS, ...given, descriptions: given.descriptions ?? {} };
+  } catch { return ENGLISH_WORDS; }
+}
+
 /** Navigation stays in-document so unsaved values survive section changes. */
 export function initializeSiteSettings() {
   const form = document.querySelector<HTMLFormElement>('#site-settings-form');
+  const words = settingsWords(form);
   const scope = form?.elements.namedItem('settings_section') as HTMLInputElement | null;
   const picker = document.querySelector<HTMLSelectElement>('#settings-section');
   const save = document.querySelector<HTMLButtonElement>('#settings-save-button');
@@ -27,7 +49,7 @@ export function initializeSiteSettings() {
 
   function renderMessage() {
     const message = messages.get(selected);
-    status!.textContent = message?.text ?? (dirty.has(selected) ? 'Unsaved changes in this section.' : '');
+    status!.textContent = message?.text ?? (dirty.has(selected) ? words.unsaved : '');
     status!.toggleAttribute('data-error', message?.error === true);
     save!.disabled = saving !== undefined;
   }
@@ -41,7 +63,7 @@ export function initializeSiteSettings() {
       else link.removeAttribute('aria-current');
     }
     const info = SITE_SETTINGS_SECTIONS.find(item => item.id === section)!;
-    document.querySelector('#settings-description')!.textContent = info.description;
+    document.querySelector('#settings-description')!.textContent = words.descriptions[section] ?? info.description;
     if (saveBar) saveBar.hidden = !sectionHasSettings(section);
     // The sidebar has links to Site settings and to its Publishing section.
     for (const link of document.querySelectorAll<HTMLElement>('[data-settings-nav]')) {
@@ -111,23 +133,23 @@ export function initializeSiteSettings() {
     saving = section;
     const generation = generations.get(section) ?? 0;
     const language = savedLanguage === undefined ? undefined : languageValue();
-    messages.set(section, { text: 'Saving…' });
+    messages.set(section, { text: words.saving });
     renderMessage();
     try {
       const response = await fetch(form.action, { method: 'POST', body: data, headers: { accept: 'application/json' } });
       if (!response.ok) {
         const text = await response.text();
-        throw new Error(text.startsWith('<') ? 'Could not save. Check your access and try again.' : text || 'Could not save. Try again.');
+        throw new Error(text.startsWith('<') ? words.failedAccess : text || words.failed);
       }
       const result = await response.json();
-      if (result.saved !== true) throw new Error('Could not confirm the save. Please try again.');
+      if (result.saved !== true) throw new Error(words.unconfirmed);
       if (section === 'access' && aiScripts && !aiScripts.disabled && aiScripts.checked !== savedAiScripts) {
         const enabled = aiScripts.checked;
         const flag = new FormData();
         if (enabled) flag.set('ai_scripts_enabled', 'on');
         // The route answers a form post with a redirect back to this page; there is no need to load it.
         const saved = await fetch(aiScripts.dataset.aiScriptsEndpoint!, { method: 'POST', body: flag, redirect: 'manual' });
-        if (!saved.ok && saved.type !== 'opaqueredirect') throw new Error('The instructions are saved, but AI block scripts could not be changed. Check your access and try again.');
+        if (!saved.ok && saved.type !== 'opaqueredirect') throw new Error(words.aiScriptsFailed);
         savedAiScripts = enabled;
       }
       if ((generations.get(section) ?? 0) === generation) {
@@ -141,12 +163,12 @@ export function initializeSiteSettings() {
         // Font warnings (a family Typeroll cannot load, a condensed body font) never stop the save; show them with it.
         const warnings = Array.isArray(result.warnings) ? result.warnings.filter((warning: unknown): warning is string => typeof warning === 'string') : [];
         messages.set(section, { text: (languageChanged
-          ? 'Saved. The live site keeps its previous language, cookie banner and 404 page included, until you deploy the site again.'
-          : announces ? 'Saved.' : 'Saved. Publish the site when you want these changes to go live.') + (warnings.length ? ` ${warnings.join(' ')}` : '') });
+          ? words.savedLanguage
+          : announces ? words.saved : words.savedPublish) + (warnings.length ? ` ${warnings.join(' ')}` : '') });
         if (announces) announceSaved({ settings: true });
-      } else messages.set(section, { text: 'Saved. You have newer unsaved changes in this section.' });
+      } else messages.set(section, { text: words.savedNewer });
     } catch (error) {
-      messages.set(section, { text: error instanceof Error ? error.message : 'Could not save. Try again.', error: true });
+      messages.set(section, { text: error instanceof Error ? error.message : words.failed, error: true });
     } finally {
       saving = undefined;
       renderMessage();

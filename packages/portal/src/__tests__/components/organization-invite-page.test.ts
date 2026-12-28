@@ -36,7 +36,7 @@ describe('organization invite pages', () => {
     expect(page).toContain("Astro.response.headers.set('Referrer-Policy', 'same-origin')");
     expect(page).toContain('describeInvite(token, identity)');
     expect(page).not.toMatch(/redeemInvite|verifyInviteToken/);
-    expect(page).toContain('You are invited to join {invite.organization_name}');
+    expect(page).toContain("t('core.join.organization.heading', { organization: invite.organization_name })");
     // Signed out: sign in or create an account, then come back to this page.
     expect(page).toContain('/login?mode=signup&next=${encodeURIComponent(here)}');
     expect(page).toContain('/login?next=${encodeURIComponent(here)}');

@@ -11,7 +11,10 @@ import { managedSiteAccess } from '../../../lib/access-provider/managed-people';
 import { getSession } from '../../../lib/auth';
 import { organizationMembership } from '../../../lib/organization-session';
 import { listOrganizationSiteAccess } from '../../../lib/site-members';
-import { roleCanManageOrganization, SITE_CAPABILITY_LABELS, SITE_ROLE_LABELS } from '@typeroll/shared';
+import { roleCanManageOrganization, type SiteCapability, type SiteRole } from '@typeroll/shared';
+import type { MessageKey } from '../../../i18n';
+import { orgPage } from '../../../lib/org-page';
+import { segments } from '../../../components/org-i18n';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 const session = await getSession(Astro.cookies);
@@ -20,28 +23,29 @@ const orgId = session.orgId;
 if (!orgId) return Astro.redirect('/onboarding');
 const membership = await organizationMembership(session.userId, orgId);
 if (!roleCanManageOrganization(membership?.role)) return Astro.redirect('/app/settings/members');
+const { t, locale } = orgPage(Astro);
 const managed = externalAccessActive();
-const [provider, managedPeople] = managed ? await Promise.all([accessProviderDescription({ userId: session.userId, orgId }), managedSiteAccess(orgId, session.userId)]) : [null, null];
+const [provider, managedPeople] = managed ? await Promise.all([accessProviderDescription({ userId: session.userId, orgId }), managedSiteAccess(orgId, session.userId, t)]) : [null, null];
 const invitations = managed && !!await invitationRoles();
 const { people, invites } = managed ? { people: [], invites: [] } : await listOrganizationSiteAccess(orgId);
-const date = (value: string | null) => value ? new Date(value).toLocaleDateString('en-GB', { dateStyle: 'medium' }) : '';
-const grant = (role: keyof typeof SITE_ROLE_LABELS, capabilities: Array<keyof typeof SITE_CAPABILITY_LABELS>) =>
-  [SITE_ROLE_LABELS[role], ...capabilities.map(capability => SITE_CAPABILITY_LABELS[capability])].join(' · ');
+const date = (value: string | null) => value ? new Date(value).toLocaleDateString(locale, { dateStyle: 'medium' }) : '';
+const grant = (role: SiteRole, capabilities: SiteCapability[]) =>
+  [t(`org.site_role.${role}` as MessageKey), ...capabilities.map(capability => t(`org.site_capability.${capability}` as MessageKey))].join(' · ');
 ---
-<AppLayout title="Site access">
+<AppLayout title={t('org.people.title')}>
   <div class="app-header">
     <div>
-      <h1>Site access</h1>
+      <h1>{t('org.people.title')}</h1>
       <p class="muted" style="max-width: 720px;">
-        People invited to individual sites of <strong>{membership?.name ?? 'your organization'}</strong>. They are not members of the organization and see only the sites listed here.{!managed && ' Invite, change and remove them under each site’s People.'}
+        {segments(t('org.people.intro')).map(part => part.slot === 'organization' ? <strong>{membership?.name ?? t('org.common.your_organization')}</strong> : part.text)}{!managed && ` ${t('org.people.intro_manage')}`}
       </p>
     </div>
   </div>
 
-  {managedPeople ? <ManagedPeople provider={provider} people={managedPeople} title="People" empty="Nobody has been given access to a single site yet." invitations={invitations} inviting="Invite people to a site on its People page, under Site settings." /> : <>
+  {managedPeople ? <ManagedPeople provider={provider} people={managedPeople} title={t('org.people.people')} empty={t('org.people.nobody_given')} invitations={invitations} inviting={t('org.people.invite_on_site')} /> : <>
   <section class="card stack" style="max-width: 860px;" aria-labelledby="org-site-people" data-org-site-people>
-    <h2 id="org-site-people" style="font-size: 1.125rem; margin: 0;">People</h2>
-    {people.length === 0 ? <p class="muted text-sm" style="margin: 0;">Nobody has been invited to a single site yet.</p> : (
+    <h2 id="org-site-people" style="font-size: 1.125rem; margin: 0;">{t('org.people.people')}</h2>
+    {people.length === 0 ? <p class="muted text-sm" style="margin: 0;">{t('org.people.nobody_invited')}</p> : (
       <ul class="org-site-access">
         {people.map(person => (
           <li data-org-site-person={person.email}>
@@ -49,7 +53,7 @@ const grant = (role: keyof typeof SITE_ROLE_LABELS, capabilities: Array<keyof ty
             {person.display_name && <span class="muted text-sm"> {person.email}</span>}
             <ul>
               {person.sites.map(entry => (
-                <li><a href={`/app/sites/${encodeURIComponent(entry.site_id)}/settings/people`}>{entry.site_name}</a> <span class="muted text-sm">{grant(entry.role, entry.capabilities)} · since {date(entry.added_at)}</span></li>
+                <li><a href={`/app/sites/${encodeURIComponent(entry.site_id)}/settings/people`}>{entry.site_name}</a> <span class="muted text-sm">{grant(entry.role, entry.capabilities)} · {t('org.people.since', { date: date(entry.added_at) })}</span></li>
               ))}
             </ul>
           </li>
@@ -59,13 +63,13 @@ const grant = (role: keyof typeof SITE_ROLE_LABELS, capabilities: Array<keyof ty
   </section>
 
   <section class="card stack" style="max-width: 860px; margin-top: 1rem;" aria-labelledby="org-site-invites">
-    <h2 id="org-site-invites" style="font-size: 1.125rem; margin: 0;">Invitations waiting for an answer</h2>
-    {invites.length === 0 ? <p class="muted text-sm" style="margin: 0;">None.</p> : (
+    <h2 id="org-site-invites" style="font-size: 1.125rem; margin: 0;">{t('org.people.waiting')}</h2>
+    {invites.length === 0 ? <p class="muted text-sm" style="margin: 0;">{t('org.people.none')}</p> : (
       <ul class="org-site-access">
         {invites.map(invite => (
           <li data-org-site-invite={invite.email}>
-            <strong>{invite.email}</strong> <span class="muted text-sm">to</span> <a href={`/app/sites/${encodeURIComponent(invite.site_id)}/settings/people`}>{invite.site_name}</a>
-            <div class="muted text-sm">{grant(invite.role, invite.capabilities)} · expires {date(invite.expires_at)}</div>
+            <strong>{invite.email}</strong> <span class="muted text-sm">{t('org.people.to')}</span> <a href={`/app/sites/${encodeURIComponent(invite.site_id)}/settings/people`}>{invite.site_name}</a>
+            <div class="muted text-sm">{grant(invite.role, invite.capabilities)} · {t('org.people.expires', { date: date(invite.expires_at) })}</div>
           </li>
         ))}
       </ul>

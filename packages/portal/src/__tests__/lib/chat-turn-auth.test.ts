@@ -20,6 +20,7 @@ import { PATCH as patchSite } from '../../pages/api/v1/sites/[siteId]/index';
 import { POST as createBlockType } from '../../pages/api/v1/sites/[siteId]/block-types/index';
 import { GET as organizationAi } from '../../pages/api/v1/organization/ai/index';
 import { PUT as organizationAiReview } from '../../pages/api/v1/organization/ai/review';
+import { GET as organizationAiUsage } from '../../pages/api/v1/organization/ai/usage';
 import { GET as organizationMembers } from '../../pages/api/v1/organization/members';
 import { GET as listConversations, POST as createConversation } from '../../pages/api/v1/sites/[siteId]/chat/conversations/index';
 import { GET as readConversation, DELETE as deleteConversation } from '../../pages/api/v1/sites/[siteId]/chat/conversations/[conversationId]/index';
@@ -194,6 +195,7 @@ describe('where the assistant\'s token is not a credential at all', () => {
     for (const [route, method, path, body] of [
       [organizationAi, 'GET', '/api/v1/organization/ai', undefined],
       [organizationAiReview, 'PUT', '/api/v1/organization/ai/review', { review_changes: false }],
+      [organizationAiUsage, 'GET', '/api/v1/organization/ai/usage', undefined],
       [organizationMembers, 'GET', '/api/v1/organization/members', undefined],
     ] as const) {
       const refused = await call(route, method, path, { token: token(), body });

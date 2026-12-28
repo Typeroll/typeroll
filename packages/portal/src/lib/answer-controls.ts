@@ -15,8 +15,18 @@ export const sameAnswer = (a: unknown, b: unknown): boolean => {
   const left = Object.keys(a), right = Object.keys(b);
   return left.length === right.length && left.every(key => Object.hasOwn(b, key) && sameAnswer((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
 };
+/** The control's own words. English unless the page gives its language's (the owner review page does). */
+export interface ControlWords { yes: string; no: string; clear: string; remove_item: string; add_item: string; unanswered: string }
+export const CONTROL_WORDS: ControlWords = { yes: 'Yes', no: 'No', clear: 'Clear answer', remove_item: 'Remove item', add_item: 'Add item', unanswered: 'Unanswered' };
+
 /** The control returns only deliberate edits; displayed defaults never confirm data. */
-export function editControl(field: EditField, onChange: () => void): { element: HTMLElement; read(): unknown } {
+export function editControl(field: EditField, onChange: () => void, words: ControlWords = CONTROL_WORDS): { element: HTMLElement; read(): unknown } {
+  return controlOf(field, onChange, words);
+}
+
+function controlOf(field: EditField, onChange: () => void, words: ControlWords): { element: HTMLElement; read(): unknown } {
+  // A control inside this one says the same words.
+  const editControl = (inner: EditField, innerChanged: () => void) => controlOf(inner, innerChanged, words);
   let value = structuredClone(field.value);
   const wrapper = node('fieldset'); wrapper.style.cssText = 'border:0;padding:0;margin:0;display:grid;gap:.5rem;min-width:0';
   wrapper.append(node('legend', field.label ?? field.name));
@@ -30,12 +40,12 @@ export function editControl(field: EditField, onChange: () => void): { element: 
     const group = `answer-${crypto.randomUUID()}`;
     const radios: HTMLInputElement[] = [];
     const choices = node('div'); choices.style.cssText = 'display:flex;flex-wrap:wrap;gap:1.5rem'; wrapper.append(choices);
-    for (const [label, answer] of [['Yes', true], ['No', false]] as const) {
+    for (const [label, answer] of [[words.yes, true], [words.no, false]] as const) {
       const line = node('label', label); line.style.cssText = 'display:flex;align-items:center;gap:.65rem;min-height:44px';
       const input = node('input'); input.type = 'radio'; input.name = group; input.value = String(answer); input.checked = value === answer;
       input.addEventListener('change', () => changed(answer)); radios.push(input); line.prepend(input); choices.append(line);
     }
-    const clear = node('button', 'Clear answer'); clear.type = 'button'; clear.style.cssText = style + ';justify-self:start';
+    const clear = node('button', words.clear); clear.type = 'button'; clear.style.cssText = style + ';justify-self:start';
     clear.addEventListener('click', () => { radios.forEach(input => { input.checked = false; }); changed(null); });
     wrapper.append(clear);
   } else if (field.type === 'object') {
@@ -55,17 +65,17 @@ export function editControl(field: EditField, onChange: () => void): { element: 
           fields: field.fields!.filter(child => child.name !== field.item_key), value: item,
           path: field.item_key ? `${path}/@${escape(String(item[field.item_key]))}` : path };
         const control = editControl(definition, () => { items[i] = control.read(); changed([...items]); });
-        const remove = node('button', 'Remove item'); remove.type = 'button'; remove.style.cssText = style;
+        const remove = node('button', words.remove_item); remove.type = 'button'; remove.style.cssText = style;
         remove.addEventListener('click', () => { items.splice(i, 1); changed([...items]); render(); });
         control.element.append(remove); rows.append(control.element);
       });
     }; render(); wrapper.append(rows);
-    const add = node('button', 'Add item'); add.type = 'button'; add.style.cssText = style;
+    const add = node('button', words.add_item); add.type = 'button'; add.style.cssText = style;
     add.addEventListener('click', () => { items.push(field.item_key ? { [field.item_key]: crypto.randomUUID() } : {}); changed([...items]); render(); }); wrapper.append(add);
   } else if (['select', 'multiselect', 'page_ref', 'page_ref_list'].includes(field.type)) {
     const input = node('select'); input.setAttribute('aria-label', field.label ?? field.name); input.style.cssText = style; input.multiple = ['multiselect', 'page_ref_list'].includes(field.type);
     const options = field.options ?? [];
-    if (!input.multiple) { const empty = node('option', 'Unanswered'); empty.value = ''; input.append(empty); }
+    if (!input.multiple) { const empty = node('option', words.unanswered); empty.value = ''; input.append(empty); }
     const known = new Set(options.map(option => typeof option === 'string' ? option : option.value));
     const selected = Array.isArray(value) ? value : typeof value === 'string' && value ? [value] : [];
     // Preserve previously selected references even if no longer in discovery.

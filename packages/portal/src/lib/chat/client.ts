@@ -14,14 +14,44 @@ export function isFilmAttachment(attachment: ChatAttachmentRef): boolean {
   return Boolean(attachment.upload_id) || !attachment.cdn_url || (attachment.mime_type ?? '').startsWith('video/');
 }
 
-/** `update_block` → "Update block". */
-export function readableToolName(name: string): string {
-  const words = name.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
-  return words ? words[0].toUpperCase() + words.slice(1) : 'Step';
-}
+/** A piece of an answer: running text, or a table the assistant wrote as Markdown. */
+export type AnswerPart = { kind: 'text'; text: string } | { kind: 'table'; header: string[]; rows: string[][] };
 
-/** "1 step", "3 steps". */
-export const stepCount = (count: number): string => `${count} ${count === 1 ? 'step' : 'steps'}`;
+const isTableRow = (line: string): boolean => /^\s*\|.*\|\s*$/.test(line);
+/** The cells of `| a | b |`; `\\|` is a bar inside a cell. */
+const tableCells = (line: string): string[] => line.trim().slice(1, -1).split(/(?<!\\)\|/).map(cell => cell.trim().replace(/\\\|/g, '|'));
+const isTableDivider = (line: string): boolean => isTableRow(line) && tableCells(line).every(cell => /^:?-+:?$/.test(cell));
+
+/**
+ * An answer split into text and Markdown tables (a header row, a row of dashes, then rows). The cells are
+ * plain strings for the caller to render as text, so nothing in a table is ever markup. Anything that is
+ * not a whole table stays text, as while a table is still being written.
+ */
+export function answerParts(text: string): AnswerPart[] {
+  const lines = text.split('\n');
+  const parts: AnswerPart[] = [];
+  let held: string[] = [];
+  const flush = () => {
+    const kept = held.join('\n').replace(/^\n+|\n+$/g, '');
+    if (kept) parts.push({ kind: 'text', text: kept });
+    held = [];
+  };
+  for (let index = 0; index < lines.length; index++) {
+    const header = isTableRow(lines[index]!) && index + 1 < lines.length && isTableDivider(lines[index + 1]!) ? tableCells(lines[index]!) : null;
+    if (!header || header.length !== tableCells(lines[index + 1]!).length) { held.push(lines[index]!); continue; }
+    flush();
+    const rows: string[][] = [];
+    index += 2;
+    for (; index < lines.length && isTableRow(lines[index]!); index++) {
+      const cells = tableCells(lines[index]!);
+      rows.push(header.map((_, column) => cells[column] ?? ''));
+    }
+    index--;
+    parts.push({ kind: 'table', header, rows });
+  }
+  flush();
+  return parts;
+}
 
 /** The address when it is plain http(s), else null: never a `javascript:` or other scheme in a link. */
 export function httpUrl(value: string | undefined): string | null {

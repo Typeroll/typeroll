@@ -246,6 +246,10 @@ export const FONT_SAMPLES: Readonly<Record<string, { heading: string; body: stri
   da: { heading: 'Høj bly gom vandt fræk sexquiz', body: 'Høj bly gom vandt fræk sexquiz på wc. Åbent mandag–fredag 9–17. ÆØÅ æøå 0123456789.' },
   fi: { heading: 'Törkylempijävongahdus', body: 'Charles Darwin jammaili Åken hevixylofonilla Qatarin yöpub Zeligissä. ÄÖ äö 0123456789.' },
   de: { heading: 'Zwölf Boxkämpfer jagen Viktor', body: 'Victor jagt zwölf Boxkämpfer quer über den großen Sylter Deich. ÄÖÜ äöüß 0123456789.' },
+  // The headings use only the characters the bundled samples already hold (public/font-samples/samples.json).
+  es: { heading: 'Fabio exige whisky y cerveza', body: 'El veloz murciélago hindú comía feliz cardillo y kiwi. Abierto de lunes a viernes, 9–17. ÁÉÍÑÓÚ áéíñóúü 0123456789.' },
+  fr: { heading: 'Buvez ce vieux whisky', body: 'Portez ce vieux whisky au juge blond qui fume. Ouvert du lundi au vendredi, 9 h–17 h. ÉÈÀÇ éèàçœ 0123456789.' },
+  nl: { heading: 'Filmquiz bracht knappe yogi', body: 'Filmquiz bracht knappe ex-yogi van de wijs. Open maandag–vrijdag 9–17, ÉËÏ éëï 0123456789.' },
   en: { heading: 'The quick brown fox jumps', body: 'The quick brown fox jumps over the lazy dog. Open Monday–Friday 9–5, ÅÄÖ åäö 0123456789.' },
 };
 

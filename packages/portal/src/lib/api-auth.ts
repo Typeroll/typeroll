@@ -25,6 +25,7 @@ import { paths, MAIN_VERSION_ID, ARCHIVED_SITE_MESSAGE, EXTENSION_SCOPE_REGISTRY
 import type { ExtensionScope, MemberRole, Site, SharePermission, SiteCapability } from '@typeroll/shared';
 import { getStore } from './datastore';
 import { json, resolveRequestedVersion, siteOwnerConflictBody, unknownVersionResponse, type SiteOwnerConflict } from './access';
+import { inRequestLanguage } from './api-language';
 import { apiKeyCreatedOutsideOwner, recordKeyUse, verifyApiToken, type VerifiedKey } from './api-keys';
 import { CHAT_TURN_PREFIX, verifyChatTurnToken } from './chat/turn-token';
 import { verifyMobileAccessToken } from './mobile-app';
@@ -1101,7 +1102,8 @@ export function apiResponse(
   }
   // A successful write that left an unsaved draft says so (lib/unsaved-warning.ts).
   const answer = status >= 200 && status < 300 ? withUnsavedWorkingCopyWarnings(data, { method: ctx.request.method, path: ctx.path }) : data;
-  return measureRequestSync('response', () => new Response(JSON.stringify(answer), {
+  // The texts a person reads, in the caller's language when the request names one (lib/api-language.ts).
+  return measureRequestSync('response', () => new Response(JSON.stringify(inRequestLanguage(answer)), {
     status,
     headers: { 'Content-Type': 'application/json', ...apiIdentityHeaders(ctx) },
   }));

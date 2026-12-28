@@ -6,6 +6,9 @@ import { getStore } from '../datastore';
 import { INBOUND_MAX_BYTES, inboundObject, loadInboundObject, deleteInboundObject } from './inbound-storage';
 import { DeliveryError, publicReceipt, readDelivery, sendApplicationEmail, type MailScope } from './delivery';
 import { resolveSiteEmailConnector } from './configuration';
+import { translator } from '../../i18n';
+import { siteMailLanguage } from '../mail-language';
+import { formSiteLanguage } from '../forms/default-texts';
 
 /** Approved by the host after DNS/target ownership verification, never supplied by an app. */
 export interface InboundRoute extends MailScope {
@@ -163,8 +166,11 @@ export async function receiveSesEmail(topic: string, payload: unknown,
       console.error(JSON.stringify({ event: 'incoming_email_attention', route_id: route.id, receipt_id: id, status, reason }));
       // Notify only the already approved destination, never an unverified sender.
       try {
+        // In the recipient's language, else the Site's (lib/mail-language.ts).
+        const t = translator(await siteMailLanguage({ recipientEmail: route.target, siteLanguage: await formSiteLanguage(route.orgId, route.siteId) }));
         const alert = await sendApplicationEmail(route, { idempotency_key: hash(`${id}:attention`), to: route.target,
-          subject: 'Incoming email needs attention', text: `An incoming email could not be forwarded normally.\nStatus: ${status}\nReason: ${reason ?? 'delivery_unconfirmed'}\nReceipt: ${id}\nCheck Site settings → Email & notifications. Do not resend automatically. Unprocessed mail expires from private storage under the hosting retention policy.` },
+          subject: t('system.email.inbound_attention.subject'), text: [t('system.email.inbound_attention.intro'), t('system.email.inbound_attention.status', { status }),
+            t('system.email.inbound_attention.reason', { reason: reason ?? 'delivery_unconfirmed' }), t('system.email.inbound_attention.receipt', { id }), t('system.email.inbound_attention.outro')].join('\n') },
           { ...dependencies, forwarding: { replyTo: route.target } });
         await store.updateDoc(path, { alert_delivery_id: alert.id });
         if (!['accepted', 'delivered'].includes(alert.status)) console.error(JSON.stringify({ event: 'incoming_email_alert_failed', route_id: route.id, receipt_id: id }));

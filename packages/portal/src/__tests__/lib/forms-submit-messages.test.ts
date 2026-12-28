@@ -34,6 +34,8 @@ async function setup(language?: string) {
   const { getStore } = await import('../../lib/datastore');
   await getStore().setDoc(paths.site(ORG, SITE), { name: 'S', ...(language ? { language } : {}), created_at: new Date().toISOString() });
   await getStore().setDoc(`${paths.forms(ORG, SITE)}/lead`, FORM);
+  // Load the endpoint first: its first import takes long enough that a state signed before it would no longer be "just now".
+  await import('../../pages/api/forms/submit');
   const { signFormToken, signFormState } = await import('../../lib/forms-signing');
   return {
     token: signFormToken(ORG, SITE, 'lead'),

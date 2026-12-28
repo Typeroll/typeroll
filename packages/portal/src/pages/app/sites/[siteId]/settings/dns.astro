@@ -8,6 +8,9 @@ import { loadSiteContext } from '../../../../../lib/access';
 import { sessionDnsActor } from '../../../../../lib/publishing/site-dns/access';
 import SiteDnsRecords from '../../../../../components/SiteDnsRecords.tsx';
 import '../../../../../styles/site-dns.css';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../lib/interface-language';
+import { translator } from '../../../../../i18n';
+import { coreLabelsFor } from '../../../../../i18n/core';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 const ctx = await loadSiteContext(Astro);
@@ -17,20 +20,25 @@ const siteId = site.id;
 const actor = await sessionDnsActor(ctx);
 if (!actor.ok) return Astro.redirect(`/app/sites/${siteId}/settings?section=publishing`);
 const { level, canConfigure } = actor.value;
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
+// A sentence around the Site's name, which is shown in bold.
+const around = (key: Parameters<typeof t>[0]) => t(key, { site: '\u0000' }).split('\u0000');
+const intro = around('site.dns.intro');
 ---
-<AppLayout title={`DNS records — ${site.name}`} siteId={siteId}>
+<AppLayout title={`${t('site.dns.heading')} — ${site.name}`} siteId={siteId}>
   <div class="app-header">
-    <h1>DNS records</h1>
+    <h1>{t('site.dns.heading')}</h1>
     <p class="muted text-sm" style="max-width: 720px;">
-      The records of <strong>{site.name}</strong>’s domain: e-mail, verification for other services, and subdomains. Records Typeroll needs to publish the site stay locked.
+      {intro[0]}<strong>{site.name}</strong>{intro[1]}
     </p>
   </div>
 
   <div class="site-dns-page">
-    <SiteDnsRecords client:load siteId={siteId} siteName={site.name} level={level} canConfigure={canConfigure} />
+    <SiteDnsRecords client:load siteId={siteId} siteName={site.name} level={level} canConfigure={canConfigure} labels={coreLabelsFor(language, 'SiteDnsRecords')} />
   </div>
 
   <p class="text-sm muted" style="margin-top: 1.5rem;">
-    <a href={`/app/sites/${siteId}/settings?section=publishing`}>← Back to site settings</a>
+    <a href={`/app/sites/${siteId}/settings?section=publishing`}>{t('site.sharing.back_to_settings')}</a>
   </p>
 </AppLayout>

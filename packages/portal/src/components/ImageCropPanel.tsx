@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { focalPointOf, type FocalPoint, type ImageGuide, type Media } from '@typeroll/shared';
 import ImageGuideNote from './ImageGuideNote';
+import { useContentT } from './content-i18n';
 import { thumbnailSource } from './MediaThumb';
 import { focalPicker, type FocalPicker } from '../lib/media/focal-picker';
 import { knownMedia, loadMediaRecord, mediaChanged, onMediaChanged } from '../lib/media/media-records';
@@ -44,6 +45,7 @@ export default function ImageCropPanel({ siteId, value, guide, controls, block }
   controls?: ReactNode;
   block?: BlockFocal;
 }) {
+  const t = useContentT();
   const bound = Boolean(value?.includes('{{'));
   const src = value && !bound ? value : undefined;
   const record = useMediaRecord(siteId, src);
@@ -67,17 +69,17 @@ export default function ImageCropPanel({ siteId, value, guide, controls, block }
     const before = picture;
     // The crops answer at once; a refused save puts the point back.
     mediaChanged({ ...before, focal_point: point });
-    setMessage({ text: 'Saving…' });
+    setMessage({ text: t('content.common.saving') });
     try {
       const response = await fetch(`/api/sites/${encodeURIComponent(siteId)}/media/${encodeURIComponent(before.id)}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ focal_point: point }),
       });
-      if (!response.ok) throw new Error((await response.json().catch(() => null) as { error?: string } | null)?.error ?? 'The focal point could not be saved.');
+      if (!response.ok) throw new Error((await response.json().catch(() => null) as { error?: string } | null)?.error ?? t('content.fields.crop.save_failed'));
       mediaChanged({ ...before, focal_point: point });
-      setMessage({ text: 'Saved on the picture. The published site follows at its next publication.' });
+      setMessage({ text: t('content.fields.crop.saved') });
     } catch (error) {
       mediaChanged(before);
-      setMessage({ text: error instanceof Error ? error.message : 'The focal point could not be saved.', error: true });
+      setMessage({ text: error instanceof Error ? error.message : t('content.fields.crop.save_failed'), error: true });
     }
   }
   function pick(point: FocalPoint) {
@@ -89,22 +91,22 @@ export default function ImageCropPanel({ siteId, value, guide, controls, block }
   if (!controls && !guide && !available) return null;
   return (
     <div className="image-crop" data-testid="image-crop">
-      {controls && <div className="image-crop__controls" role="group" aria-label="Shape and crop">{controls}</div>}
+      {controls && <div className="image-crop__controls" role="group" aria-label={t('content.fields.crop.controls_aria')}>{controls}</div>}
       {guide && <ImageGuideNote guide={guide} value={src} focal={block?.own ? null : pictures} />}
       {available && <>
         <button type="button" className="image-crop__toggle" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(!open)}>
-          {pictures || block?.own ? 'Change focal point' : 'Set focal point'}
+          {pictures || block?.own ? t('content.fields.crop.change') : t('content.fields.crop.set')}
         </button>
         {open && <div id={panelId} className="image-crop__focal">
           {block && picture && <fieldset className="image-crop__where">
-            <legend>Use this focal point</legend>
-            <label><input type="radio" name={groupName} checked={target === 'picture'} onChange={() => { setHere(false); if (block.own) block.onChange(null); }} /> Everywhere the picture is shown</label>
-            <label><input type="radio" name={groupName} checked={target === 'block'} onChange={() => setHere(true)} /> Only in this block{block.screen ? `, ${block.screen}` : ''}</label>
+            <legend>{t('content.fields.crop.where_legend')}</legend>
+            <label><input type="radio" name={groupName} checked={target === 'picture'} onChange={() => { setHere(false); if (block.own) block.onChange(null); }} /> {t('content.fields.crop.everywhere')}</label>
+            <label><input type="radio" name={groupName} checked={target === 'block'} onChange={() => setHere(true)} /> {block.screen ? t('content.fields.crop.only_here_screen', { screen: block.screen }) : t('content.fields.crop.only_here')}</label>
           </fieldset>}
-          {!src && <p>For pictures without a focal point of their own.</p>}
+          {!src && <p>{t('content.fields.crop.no_own')}</p>}
           <Picker key={src ?? ''} src={picture ? thumbnailSource(picture, 1024) : src} value={shown} onPick={pick} />
-          {target === 'picture' && pictures && <button type="button" className="image-crop__clear" onClick={() => void savePicture(null)}>Clear the focal point</button>}
-          {target === 'block' && block?.own && !picture && <button type="button" className="image-crop__clear" onClick={() => block.onChange(null)}>Clear the focal point</button>}
+          {target === 'picture' && pictures && <button type="button" className="image-crop__clear" onClick={() => void savePicture(null)}>{t('content.fields.crop.clear')}</button>}
+          {target === 'block' && block?.own && !picture && <button type="button" className="image-crop__clear" onClick={() => block.onChange(null)}>{t('content.fields.crop.clear')}</button>}
           {target === 'picture' && message && <p role={message.error ? 'alert' : 'status'}>{message.text}</p>}
         </div>}
       </>}

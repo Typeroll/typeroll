@@ -232,7 +232,7 @@ describe('cancelling an executing transfer', () => {
     expect(Math.abs(upkeep!.due_at - expires)).toBeLessThan(60 * 60_000);
     // A second cancel is a result, not a second rollback.
     expect((await action('cancel', t.owner, id, {}, SOURCE)).json.code).toBe('site_transfer_cancelled');
-  });
+  }, 20_000); // The first test in the file also pays for loading the transfer code and the interface catalogs.
 
   it('lets the source cancel too, and deletes the backup of a cancelled transfer once its retention ends', async () => {
     await seed();

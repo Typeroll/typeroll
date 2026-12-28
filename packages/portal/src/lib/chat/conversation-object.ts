@@ -11,9 +11,11 @@
 // only the person the conversation belongs to. The routes establish who that
 // is and what they may do on the site (lib/chat/conversations.ts).
 
-import { modelPrice, tokenCost } from '../ai/models';
+import { modelPrice, modelProvider, tokenCost } from '../ai/models';
+import { recordAiUsage, recordUsageGrowth, writeAiUsage, type AiUsageEvent, type ModelUsageTotal, type ModelUsageTotals } from '../ai/usage-ledger';
+import { asInvocation } from '../runtime/request-owned';
 import type { ReviewUsage } from './review';
-import type { ImageUsage, WorkingBranch } from './assistant-tools';
+import { IMAGE_PROVIDER, type ImageUsage, type WorkingBranch } from './assistant-tools';
 import type { ChatImageUsage, ChatUsage } from './types';
 import { DurableObject } from 'cloudflare:workers';
 import type { Wake } from '@earendil-works/pi-durable';
@@ -47,6 +49,8 @@ export class ChatConversation extends DurableObject implements ChatConversationR
   readonly #storage: ObjectStorage;
   /** Ends each open event stream. */
   readonly #streams = new Set<() => void>();
+  /** The assistant's usage is added to the Organization's ledger one change after the other. */
+  #ledger: Promise<void> = Promise.resolve();
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env as never);
@@ -70,6 +74,7 @@ export class ChatConversation extends DurableObject implements ChatConversationR
     const storage = await openDurableObjectSqliteStorage(this.ctx.storage as never);
     this.#engine = await ChatEngine.open(storage as never, createChatHost({
       meta: () => this.#meta, turn: () => this.#turn, reviewed: usage => this.#reviewed(usage), imaged: usage => this.#imaged(usage),
+      spent: totals => this.#spent(totals),
       branch: () => this.#branch,
       setBranch: branch => {
         this.#branch = branch;
@@ -155,6 +160,32 @@ export class ChatConversation extends DurableObject implements ChatConversationR
     return true;
   }
 
+  /**
+   * The assistant's own requests, added to the Organization's usage ledger as the transcript grows. What the
+   * ledger already holds of this conversation is kept beside it, so a restart counts nothing twice; a
+   * conversation that was here before the ledger starts from what it has used so far.
+   */
+  #spent(totals: ModelUsageTotal[]): void {
+    this.#ledger = this.#ledger.then(async () => {
+      const meta = this.#meta;
+      const held = await this.#storage.get<ModelUsageTotals>('chat:ledger-usage');
+      // Before its first message a conversation has used nothing, and nobody to count it for.
+      if (!meta && totals.length) return;
+      const next = await recordUsageGrowth(held, totals, growth => asInvocation(() => writeAiUsage({
+        orgId: meta!.orgId, siteId: meta!.siteId, provider: growth.provider, model: growth.model, purpose: 'assistant',
+        requests: growth.requests, input_tokens: growth.input_tokens, output_tokens: growth.output_tokens,
+        cache_read_tokens: growth.cache_read_tokens, cache_write_tokens: growth.cache_write_tokens, cost_usd: growth.cost_usd,
+      })));
+      await this.#storage.put('chat:ledger-usage', next);
+    }).catch(() => { /* a count that could not be written is not worth failing an answer for */ });
+  }
+
+  /** A use outside the transcript, added to the ledger for this conversation's Site. */
+  #count(use: Pick<AiUsageEvent, 'provider' | 'model' | 'purpose' | 'input_tokens' | 'output_tokens'>): void {
+    const meta = this.#meta;
+    if (meta) void asInvocation(() => recordAiUsage({ orgId: meta.orgId, siteId: meta.siteId, ...use }));
+  }
+
   /** The second check runs outside the transcript; what it used is counted here. */
   #reviewed(used: ReviewUsage): void {
     void (async () => {
@@ -163,6 +194,8 @@ export class ChatConversation extends DurableObject implements ChatConversationR
       total.requests += 1;
       total.input_tokens += used.input_tokens;
       total.output_tokens += used.output_tokens;
+      // Priced by the ledger as below: the review's input at the input price.
+      this.#count({ provider: modelProvider(used.model), model: used.model, purpose: 'check', input_tokens: used.input_tokens, output_tokens: used.output_tokens });
       if (price) total.cost_usd = Math.round((total.cost_usd + tokenCost(price, { input: used.input_tokens, output: used.output_tokens })) * 1e6) / 1e6;
       if (!total.models.includes(used.model)) total.models.push(used.model);
       await this.#storage.put('chat:review-usage', total);
@@ -172,6 +205,7 @@ export class ChatConversation extends DurableObject implements ChatConversationR
   /** Pictures are made outside the transcript too. */
   #imaged(used: ImageUsage): void {
     void (async () => {
+      this.#count({ provider: IMAGE_PROVIDER, model: used.model, purpose: 'images', input_tokens: used.input_tokens, output_tokens: used.output_tokens });
       const total = await this.#storage.get<ChatImageUsage>('chat:image-usage') ?? { requests: 0, input_tokens: 0, output_tokens: 0, models: [] };
       total.requests += 1;
       total.input_tokens += used.input_tokens;

@@ -7,6 +7,8 @@ import { loadSiteContext } from '../../../../lib/access';
 import { getStore } from '../../../../lib/datastore';
 import { paths } from '@typeroll/shared';
 import type { Redirect, Site } from '@typeroll/shared';
+import { translator } from '../../../../i18n';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../lib/interface-language';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -14,6 +16,8 @@ const { session, site, versionId, owner_org_id: orgId } = ctx;
 const siteId = site.id;
 
 const store = getStore();
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
 
 const redirects = await vstore.redirects(orgId, siteId, versionId);
 const chainWarnings = redirectChainWarnings(redirects);
@@ -26,7 +30,7 @@ const statusParam = param('status_code') === '302' ? 302 : 301;
 const entered = query.has('refused') ? { from: param('from'), to: param('to'), status_code: statusParam } : null;
 // Checked again here, so the page shows the current reason and never text taken from the address.
 const refusal = entered
-  ? (!entered.from || !entered.to ? 'Enter both the old address (From) and where it goes (To).'
+  ? (!entered.from || !entered.to ? t('site.redirects.enter_both')
     : await checkRedirectWrite({ orgId, siteId, versionId, from_path: entered.from, to_path: entered.to }).then(check => check.ok ? null : check.error.replace(/^Invalid redirect:\s*/, '')).catch(fallBack('redirects/then', null)))
   : null;
 const added = param('added') ? redirects.find(rule => rule.from_path === param('added')) ?? null : null;
@@ -34,65 +38,65 @@ const added = param('added') ? redirects.find(rule => rule.from_path === param('
 const deleted = param('deleted') && param('to') && !redirects.some(rule => rule.from_path === param('deleted'))
   ? { from: param('deleted'), to: param('to'), status_code: statusParam } : null;
 ---
-<AppLayout title={`Redirects — ${site.name}`} siteId={siteId}>
+<AppLayout title={`${t('site.redirects.title')} — ${site.name}`} siteId={siteId}>
   <div class="app-header">
     <div>
-      <h1>Redirects</h1>
-      <p class="muted">{redirects.length} rule{redirects.length === 1 ? '' : 's'}</p>
+      <h1>{t('site.redirects.title')}</h1>
+      <p class="muted">{t('site.redirects.rule_count', { count: redirects.length })}</p>
     </div>
   </div>
 
   {chainWarnings.length > 0 && <aside class="card stack" role="status" style="margin-bottom: 1.5rem;">
-    <h2>Review redirect chains</h2>
-    <p>Point each old address directly to its final destination where possible. Loops must be removed before publishing.</p>
-    <ul>{chainWarnings.map(warning => <li><code>{warning.from_path}</code>: {warning.code === 'redirect_loop' ? 'Loop' : 'Chain'} — {warning.via.join(' → ')} → {warning.final_target}</li>)}</ul>
+    <h2>{t('site.redirects.chains_title')}</h2>
+    <p>{t('site.redirects.chains_help')}</p>
+    <ul>{chainWarnings.map(warning => <li><code>{warning.from_path}</code>: {warning.code === 'redirect_loop' ? t('site.redirects.loop') : t('site.redirects.chain')} — {warning.via.join(' → ')} → {warning.final_target}</li>)}</ul>
   </aside>}
   {(added || deleted) && <div class="card redirects-outcome" role="status" data-redirects-outcome>
-    {added && <p>Redirect added: <code>{added.from_path}</code> → <code>{added.to_path}</code>. It takes effect with the next publication.</p>}
+    {added && <p>{t('site.redirects.added')} <code>{added.from_path}</code> → <code>{added.to_path}</code>. {t('site.redirects.added_effect')}</p>}
     {deleted && <form method="POST" action={`/api/sites/${siteId}/redirects`} class="redirects-outcome__undo">
-      <p>Redirect deleted: <code>{deleted.from}</code> → <code>{deleted.to}</code>.</p>
+      <p>{t('site.redirects.deleted')} <code>{deleted.from}</code> → <code>{deleted.to}</code>.</p>
       <input type="hidden" name="from_path" value={deleted.from} />
       <input type="hidden" name="to_path" value={deleted.to} />
       <input type="hidden" name="status_code" value={String(deleted.status_code)} />
-      <button type="submit" class="btn btn--secondary btn--sm">Undo</button>
+      <button type="submit" class="btn btn--secondary btn--sm">{t('site.redirects.undo')}</button>
     </form>}
   </div>}
   <form method="POST" action={`/api/sites/${siteId}/redirects`} class="card stack" style="max-width: 720px; margin-bottom: 1.5rem;" data-redirect-form>
-    <h2 style="font-size: 1rem;">Add a redirect</h2>
-    {refusal && <p id="redirect-error" class="redirect-error" role="alert">This redirect was not added: {refusal}</p>}
+    <h2 style="font-size: 1rem;">{t('site.redirects.add_title')}</h2>
+    {refusal && <p id="redirect-error" class="redirect-error" role="alert">{t('site.redirects.not_added', { reason: refusal })}</p>}
     <div class="row redirect-fields" style="gap: 0.5rem; align-items: stretch;">
       <div class="field" style="flex: 1;">
-        <label for="redirect-from">From</label>
+        <label for="redirect-from">{t('site.redirects.from')}</label>
         <input id="redirect-from" name="from_path" required placeholder="/old-page" value={entered?.from ?? ''} aria-invalid={refusal ? 'true' : undefined} aria-describedby={refusal ? 'redirect-error' : undefined} />
       </div>
       <div class="field" style="flex: 1;">
-        <label for="redirect-to">To</label>
+        <label for="redirect-to">{t('site.redirects.to')}</label>
         <input id="redirect-to" name="to_path" required placeholder="/new-page" value={entered?.to ?? ''} aria-invalid={refusal ? 'true' : undefined} aria-describedby={refusal ? 'redirect-error' : undefined} />
       </div>
       <div class="field" style="width: 140px;">
-        <label for="redirect-code">Code</label>
+        <label for="redirect-code">{t('site.redirects.code')}</label>
         <select id="redirect-code" name="status_code">
-          <option value="301" selected={entered?.status_code !== 302}>301 permanent</option>
-          <option value="302" selected={entered?.status_code === 302}>302 temporary</option>
+          <option value="301" selected={entered?.status_code !== 302}>{t('site.redirects.code_301')}</option>
+          <option value="302" selected={entered?.status_code === 302}>{t('site.redirects.code_302')}</option>
         </select>
       </div>
       <div style="display: flex; align-items: flex-end;">
-        <button type="submit" class="btn">Add</button>
+        <button type="submit" class="btn">{t('site.common.add')}</button>
       </div>
     </div>
   </form>
 
   {redirects.length === 0 ? (
-    <div class="card" style="text-align: center; padding: 2rem;" class:list={['muted']}>No redirects yet.</div>
+    <div class="card" style="text-align: center; padding: 2rem;" class:list={['muted']}>{t('site.redirects.empty')}</div>
   ) : (
     <div class="card" style="padding: 0;">
       <table style="width: 100%; border-collapse: collapse;">
         <thead>
           <tr style="text-align: left; background: var(--color-bg);">
-            <th style="padding: 0.75rem 1rem;">From</th>
-            <th style="padding: 0.75rem 1rem;">To</th>
-            <th style="padding: 0.75rem 1rem;">Code</th>
-            <th style="padding: 0.75rem 1rem;">Source</th>
+            <th style="padding: 0.75rem 1rem;">{t('site.redirects.from')}</th>
+            <th style="padding: 0.75rem 1rem;">{t('site.redirects.to')}</th>
+            <th style="padding: 0.75rem 1rem;">{t('site.redirects.code')}</th>
+            <th style="padding: 0.75rem 1rem;">{t('site.redirects.source')}</th>
             <th style="padding: 0.75rem 1rem;"></th>
           </tr>
         </thead>
@@ -102,11 +106,11 @@ const deleted = param('deleted') && param('to') && !redirects.some(rule => rule.
               <td style="padding: 0.75rem 1rem; font-family: var(--font-mono); font-size: 0.85rem;">{r.from_path}</td>
               <td style="padding: 0.75rem 1rem; font-family: var(--font-mono); font-size: 0.85rem;">{r.to_path}</td>
               <td style="padding: 0.75rem 1rem;">{r.status_code}</td>
-              <td style="padding: 0.75rem 1rem;" class="muted text-sm">{r.auto_generated ? 'migration' : 'manual'}</td>
+              <td style="padding: 0.75rem 1rem;" class="muted text-sm">{r.auto_generated ? t('site.redirects.source_migration') : t('site.redirects.source_manual')}</td>
               <td style="padding: 0.75rem 1rem;">
                 <form method="POST" action={`/api/sites/${siteId}/redirects/delete`} style="display: inline;">
                   <input type="hidden" name="id" value={r.id} />
-                  <button class="btn btn--ghost btn--sm" type="submit" aria-label={`Delete redirect from ${r.from_path}`}>Delete</button>
+                  <button class="btn btn--ghost btn--sm" type="submit" aria-label={t('site.redirects.delete_label', { path: r.from_path })}>{t('site.common.delete')}</button>
                 </form>
               </td>
             </tr>

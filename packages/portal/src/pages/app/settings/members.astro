@@ -8,7 +8,11 @@ import { invitationReach, invitationRoles } from '../../../lib/access-provider/i
 import { managedOrganizationMembers } from '../../../lib/access-provider/managed-people';
 import { getSession } from '../../../lib/auth';
 import { organizationMembership } from '../../../lib/organization-session';
-import { roleCanManageOrganization, ROLE_DESCRIPTIONS, ROLE_LABELS } from '@typeroll/shared';
+import { roleCanManageOrganization } from '@typeroll/shared';
+import type { MessageKey } from '../../../i18n';
+import { orgPage } from '../../../lib/org-page';
+import { coreLabels } from '../../../i18n/core';
+import { segments } from '../../../components/org-i18n';
 
 // The organization's members and invites. Owners and administrators change
 // roles, remove members and invite people with a role; everyone else sees
@@ -17,6 +21,7 @@ import { roleCanManageOrganization, ROLE_DESCRIPTIONS, ROLE_LABELS } from '@type
 // read-only, from the provider, with a link to where people are managed; an
 // owner also invites people here when the provider takes invitations.
 const session = await getSession(Astro.cookies);
+const { t, labels, language } = orgPage(Astro);
 if (!session) return Astro.redirect('/login');
 const orgId = session.orgId;
 if (!orgId) return Astro.redirect('/onboarding');
@@ -24,24 +29,24 @@ const membership = await organizationMembership(session.userId, orgId);
 const canManage = roleCanManageOrganization(membership?.role);
 const managed = externalAccessActive();
 if (managed) Astro.response.headers.set('Cache-Control', 'no-store');
-const [provider, people] = managed ? await Promise.all([accessProviderDescription({ userId: session.userId, orgId }), managedOrganizationMembers(orgId, session.userId)]) : [null, null];
+const [provider, people] = managed ? await Promise.all([accessProviderDescription({ userId: session.userId, orgId }), managedOrganizationMembers(orgId, session.userId, t)]) : [null, null];
 const roles = managed ? await invitationRoles() : null;
 const invite = roles && membership?.role === 'owner' ? await invitationReach(session.userId, orgId, null) : null;
 ---
-<AppLayout title="Members">
+<AppLayout title={t('org.members.title')}>
   <div class="app-header">
     <div>
-      <h1>Members</h1>
+      <h1>{t('org.members.title')}</h1>
       <p class="muted" style="max-width: 720px;">
-        The people in <strong>{membership?.name ?? 'your organization'}</strong>{managed ? '.' : ' and what each may do on all its sites.'}
+        {segments(t(managed ? 'org.members.intro_managed' : 'org.members.intro')).map(part => part.slot === 'organization' ? <strong>{membership?.name ?? t('org.common.your_organization')}</strong> : part.text)}
       </p>
     </div>
   </div>
   {people ? (
-    <ManagedPeople provider={provider} people={people} title="People" empty="Nobody is listed yet."
-      invitations={!!roles} inviting={roles && !invite ? 'An owner of the organization invites people here.' : undefined}
-      own={!canManage && membership ? { label: ROLE_LABELS[membership.role], detail: ROLE_DESCRIPTIONS[membership.role] } : undefined}>
-      {roles && invite && <AccessInvitations client:load orgId={orgId} organizationName={membership?.name ?? 'the organization'} group={invite.target.group} reach={invite.reach} roles={roles} providerName={provider?.name ?? 'your identity provider'} groupWords={provider?.group_label ?? undefined} />}
+    <ManagedPeople provider={provider} people={people} title={t('org.people.people')} empty={t('org.members.nobody_listed')}
+      invitations={!!roles} inviting={roles && !invite ? t('org.members.owner_invites') : undefined}
+      own={!canManage && membership ? { label: t(`org.role.${membership.role}` as MessageKey), detail: t(`org.role.${membership.role}_description` as MessageKey) } : undefined}>
+      {roles && invite && <AccessInvitations client:load orgId={orgId} organizationName={membership?.name ?? t('org.common.the_organization')} group={invite.target.group} reach={invite.reach} roles={roles} providerName={provider?.name ?? t('org.members.your_identity_provider')} groupWords={provider?.group_label ?? undefined} labels={coreLabels(language, 'invitations', 'content_choice')} />}
     </ManagedPeople>
-  ) : <OrganizationMembers client:load orgId={orgId} organizationName={membership?.name} currentUserId={session.userId} currentRole={membership?.role} canManage={canManage} />}
+  ) : <OrganizationMembers client:load orgId={orgId} organizationName={membership?.name} currentUserId={session.userId} currentRole={membership?.role} canManage={canManage} labels={labels} />}
 </AppLayout>

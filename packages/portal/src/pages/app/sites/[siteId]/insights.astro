@@ -2,24 +2,29 @@
 import AppLayout from '../../../../layouts/AppLayout.astro';
 import { loadSiteContext } from '../../../../lib/access';
 import Insights from '../../../../components/Insights.tsx';
+import { labelsFor, translator } from '../../../../i18n';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../lib/interface-language';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
 const { site } = ctx;
 const siteId = site.id;
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
+// The Site's name is set in bold inside the sentence.
+const [introBefore = '', introAfter = ''] = t('site.insights.intro').split('{site}');
 ---
-<AppLayout title={`Insights — ${site.name}`} siteId={siteId}>
+<AppLayout title={`${t('site.insights.title')} — ${site.name}`} siteId={siteId}>
   <div class="app-header">
     <div>
-      <h1>Insights</h1>
+      <h1>{t('site.insights.title')}</h1>
       <p class="muted text-sm" style="max-width: 720px;">
-        Traffic and AI-assistant referrals for <strong>{site.name}</strong> — see how many
-        visitors arrive from ChatGPT, Claude, Perplexity and others.
+        {introBefore}<strong>{site.name}</strong>{introAfter}
       </p>
     </div>
   </div>
 
   <div style="max-width: 820px;">
-    <Insights client:load siteId={siteId} />
+    <Insights client:load siteId={siteId} labels={labelsFor(language, 'site.insights.', 'site.common.')} />
   </div>
 </AppLayout>

@@ -45,6 +45,8 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
     const body = init?.body instanceof FormData ? Object.fromEntries(init.body) : init?.body ? JSON.parse(String(init.body)) as unknown : undefined;
+    // The version menu reads the Site's version list when it opens; that read is not one of the menu's actions.
+    if (method === 'GET' && /\/versions$/.test(url)) return listed ? reply(200, { versions: listed }) : reply(503, {});
     calls.push({ method, url, body });
     return answer(method, url);
   }));
@@ -54,6 +56,8 @@ afterEach(async () => {
   root = undefined; document.body.innerHTML = ''; vi.unstubAllGlobals();
 });
 
+let listed: SiteVersion[] | null = null;
+beforeEach(() => { listed = null; });
 const main = { id: 'main', name: 'Main', kind: 'main' } as SiteVersion;
 const branch = { id: 'spring', name: 'Spring', kind: 'branch', robots_blocked: true } as SiteVersion;
 const none = { added: [], modified: [], deleted: [] };
@@ -71,6 +75,19 @@ describe('version menu', () => {
     expect(container.querySelectorAll('[role="option"]')).toHaveLength(2);
     expect(container.querySelector('a')).toBeNull();
     expect(container.textContent).not.toMatch(/Promote|Reset|Delete|New branch/);
+  });
+
+  it('lists the versions the API lists now, with a merged branch marked', async () => {
+    listed = [main, { ...branch, last_merged_at: '2026-01-01T12:00:00.000Z' }, { id: 'autumn', name: 'Autumn', kind: 'branch' } as SiteVersion];
+    await open({ canManage: false });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect([...container.querySelectorAll('[role="option"]')].map(option => option.textContent)).toEqual(['Mainproduction', 'Springbranch · merged · robots-blocked', 'Autumnbranch']);
+  });
+
+  it('keeps the list it was given when the versions cannot be read', async () => {
+    await open({ canManage: false });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect([...container.querySelectorAll('[role="option"]')].map(option => option.textContent)).toEqual(['Mainproduction', 'Springbranch · robots-blocked']);
   });
 
   it('links New branch to its page and back to this one', async () => {

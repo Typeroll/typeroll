@@ -124,7 +124,7 @@ async function releaseActive(transfer: StoredTransfer): Promise<void> {
 }
 
 /** Owners and administrators of an Organization, to tell about an incoming transfer: Core's members, or an external provider's. */
-async function managers(orgId: string): Promise<Array<{ email: string }>> {
+async function managers(orgId: string): Promise<Array<{ email: string; user_id: string }>> {
   return (await accessDecisions().organizationPeople(orgId))
     .filter((person): person is typeof person & { email: string } => !!person.role && roleCanManageOrganization(person.role) && typeof person.email === 'string' && person.email.includes('@'));
 }
@@ -134,7 +134,10 @@ async function notifyTarget(transfer: StoredTransfer): Promise<SiteTransfer['not
   if (!recipients.length) return { sent: 0, status: 'none' };
   const { isAccountMailConfigured, sendAccountMail, siteTransferMail } = await import('../identity/account-mail');
   const { restrictRecipients } = await import('../email/recipient-policy');
+  const { mailLanguage } = await import('../mail-language');
   const source = await organizationExists(transfer.source_org_id);
+  // Each manager reads it in their own language, else in that of the person who proposed the transfer.
+  const proposer = transfer.created_by?.kind === 'org_member' ? transfer.created_by.id : null;
   const base = (process.env.PORTAL_PUBLIC_URL ?? '').replace(/\/$/, '');
   let sent = 0, failed = false;
   for (const member of recipients.slice(0, 20)) {
@@ -143,7 +146,7 @@ async function notifyTarget(transfer: StoredTransfer): Promise<SiteTransfer['not
       await sendAccountMail(siteTransferMail(member.email, {
         siteName: transfer.source_site_name, fromOrganization: source?.name ?? transfer.source_org_id, toOrganization: transfer.target_org_name,
         url: transfer.move_domain ? `${base}/app/settings/transfers/${encodeURIComponent(transfer.id)}` : `${base}/app/settings/transfers?transfer=${encodeURIComponent(transfer.id)}`, expiresAt: transfer.expires_at,
-      }));
+      }, await mailLanguage({ recipientUserId: member.user_id, senderUserId: proposer })));
       sent++;
     } catch (error) {
       failed = true;

@@ -4,6 +4,8 @@
 // these.
 
 import { SITE_PACKAGE_EXTENSION } from '@typeroll/shared';
+import { words, type Words } from '../i18n/model-words';
+import { EXPORT_ENGLISH } from '../i18n/shared/export';
 
 /** What the site can export, from GET /packages/exportable. */
 export interface Exportable {
@@ -110,24 +112,28 @@ const isWebAddress = (value: string) => { try { const url = new URL(value); retu
 export const languageList = (value: string) => value.split(/[\s,]+/).map(code => code.trim()).filter(Boolean);
 
 /** What must change before the export can run, by field. */
-export function exportProblems(draft: ExportDraft, exportable: Exportable | null, isAdmin: boolean): Partial<Record<ExportField, string>> {
+/** The words of exportProblems(). */
+export type ExportT = Words<typeof EXPORT_ENGLISH>;
+const ENGLISH: ExportT = words(EXPORT_ENGLISH);
+
+export function exportProblems(draft: ExportDraft, exportable: Exportable | null, isAdmin: boolean, t: ExportT = ENGLISH): Partial<Record<ExportField, string>> {
   const problems: Partial<Record<ExportField, string>> = {};
   const meta = draft.meta;
-  if (!meta.name.trim()) problems.name = 'Give the package a name.';
-  else if (meta.name.trim().length > 120) problems.name = 'The name can be at most 120 characters.';
-  if (!SLUG.test(meta.id)) problems.id = 'Use lowercase letters, digits, - and _ (starting with a letter or digit).';
-  if (!meta.version.trim()) problems.version = 'Give it a version, such as 1.0.0.';
-  else if (meta.version.trim().length > 32) problems.version = 'The version can be at most 32 characters.';
-  if (meta.authorUrl.trim() && !isWebAddress(meta.authorUrl.trim())) problems.authorUrl = 'Enter a web address starting with https://.';
-  if (meta.licenceUrl.trim() && !isWebAddress(meta.licenceUrl.trim())) problems.licenceUrl = 'Enter a web address starting with https://.';
+  if (!meta.name.trim()) problems.name = t('site.shared.export.name_required');
+  else if (meta.name.trim().length > 120) problems.name = t('site.shared.export.name_long');
+  if (!SLUG.test(meta.id)) problems.id = t('site.shared.export.id_invalid');
+  if (!meta.version.trim()) problems.version = t('site.shared.export.version_required');
+  else if (meta.version.trim().length > 32) problems.version = t('site.shared.export.version_long');
+  if (meta.authorUrl.trim() && !isWebAddress(meta.authorUrl.trim())) problems.authorUrl = t('site.shared.export.url_invalid');
+  if (meta.licenceUrl.trim() && !isWebAddress(meta.licenceUrl.trim())) problems.licenceUrl = t('site.shared.export.url_invalid');
   const badLanguage = languageList(meta.languages).find(code => !LANGUAGE.test(code));
-  if (badLanguage) problems.languages = `“${badLanguage}” is not a language code such as en or sv.`;
-  if (draft.kind === 'site' && !isAdmin) problems.kind = 'Only a site admin can export the whole site.';
+  if (badLanguage) problems.languages = t('site.shared.export.language_invalid', { code: badLanguage });
+  if (draft.kind === 'site' && !isAdmin) problems.kind = t('site.shared.export.admin_only');
   if (draft.kind === 'collection') {
     const any = EXPORT_SECTIONS.some(({ section }) => sectionChoice(draft.chosen[section], exportable?.[section] ?? []) !== undefined);
-    if (!any && !draft.design && !draft.menus && !draft.siteFields && draft.styles !== 'all') problems.entries = 'Choose at least one entry to export.';
+    if (!any && !draft.design && !draft.menus && !draft.siteFields && draft.styles !== 'all') problems.entries = t('site.shared.export.entries_required');
   }
-  if (fontsApply(draft) && draft.fonts.length && !draft.fontsConfirmed) problems.fonts = 'Confirm that the licence allows passing these font files on, or leave them out.';
+  if (fontsApply(draft) && draft.fonts.length && !draft.fontsConfirmed) problems.fonts = t('site.shared.export.fonts_confirm');
   return problems;
 }
 

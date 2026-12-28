@@ -3,6 +3,9 @@
 // "Typeroll Apps", which is the separate premium product family.
 
 import { useEffect, useState } from 'react';
+import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
+import { clientTranslator, type Labels } from '../i18n/client';
+import { builtInText, idKey } from '../i18n/built-in';
 
 const MASK = '••••••••';
 
@@ -58,7 +61,10 @@ function valuesFromState(fields: AppField[], s: AppState): Record<string, string
   return v;
 }
 
-export default function AppsSettings({ siteId }: { siteId: string }) {
+export default function AppsSettings({ siteId, labels }: { siteId: string; labels?: Labels }) {
+  const t = clientTranslator(english, labels);
+  // A built-in module's name, description and setting texts in the person's language (i18n/built-in.ts).
+  const appText = <Text extends string | undefined>(id: string, part: string, text: Text) => builtInText(english, t, `site.apps.app.${idKey(id)}.${part}`, text);
   const [apps, setApps] = useState<AppEntry[]>([]);
   const [values, setValues] = useState<Record<string, Record<string, string>>>({});
   const [busy, setBusy] = useState<string | null>(null);
@@ -89,7 +95,7 @@ export default function AppsSettings({ siteId }: { siteId: string }) {
         body: JSON.stringify({ action: 'start', analytics_access: true, ...(groupId === 'default' ? {} : { hosting_group_id: groupId }) }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.authorization_url) throw new Error(data.error ?? 'Could not open Cloudflare. An organization owner or admin must approve Analytics access.');
+      if (!res.ok || !data.authorization_url) throw new Error(data.error ?? t('site.apps.cloudflare_open_failed'));
       window.location.assign(data.authorization_url);
       return;
     } catch (e) {
@@ -120,16 +126,16 @@ export default function AppsSettings({ siteId }: { siteId: string }) {
         setApps((prev) => prev.map((a) => (a.id === app.id ? { ...a, state: data.state } : a)));
         setValues((prev) => ({ ...prev, [app.id]: valuesFromState(app.fields, data.state) }));
       }
-      if (!res.ok) throw new Error(data.error ?? `Save failed (${res.status})`);
+      if (!res.ok) throw new Error(data.error ?? t('site.apps.save_failed_status', { status: res.status }));
       const needsAction = data.state?.setup?.status === 'action_required';
       const warned = !enabled && data.state?.setup?.status === 'warning';
       setMsg({
         id: app.id,
         error: needsAction || warned,
         text: enabled
-          ? needsAction ? 'Saved. Setup needs an action — see below.'
-            : (app.affects_build ? 'Enabled. Redeploy the site to activate it.' : 'Enabled.')
-          : warned ? 'Disabled. See the warning below.' : 'Disabled.',
+          ? needsAction ? t('site.apps.saved_needs_action')
+            : (app.affects_build ? t('site.apps.enabled_redeploy') : t('site.apps.enabled_done'))
+          : warned ? t('site.apps.disabled_warning') : t('site.apps.disabled_done'),
       });
     } catch (e) {
       setMsg({ id: app.id, text: (e as Error).message, error: true });
@@ -138,7 +144,7 @@ export default function AppsSettings({ siteId }: { siteId: string }) {
     }
   }
 
-  if (loading) return <p className="muted">Loading modules…</p>;
+  if (loading) return <p className="muted">{t('site.apps.loading')}</p>;
 
   return (
     <div className="stack" style={{ gap: '1rem' }}>
@@ -149,12 +155,12 @@ export default function AppsSettings({ siteId }: { siteId: string }) {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem' }}>
               <div>
                 <h2 style={{ fontSize: '1.05rem', margin: 0 }}>
-                  {app.name}{' '}
+                  {appText(app.id, 'name', app.name)}{' '}
                   <span className={`badge ${enabled ? 'badge--on' : 'badge--off'}`} style={{ fontSize: '.7rem' }}>
-                    {enabled ? 'On' : 'Off'}
+                    {enabled ? t('site.apps.on') : t('site.apps.off')}
                   </span>
                 </h2>
-                <p className="muted text-sm" style={{ margin: '0.25rem 0 0', maxWidth: 620 }}>{app.description}</p>
+                <p className="muted text-sm" style={{ margin: '0.25rem 0 0', maxWidth: 620 }}>{appText(app.id, 'description', app.description)}</p>
               </div>
               <button
                 type="button"
@@ -162,7 +168,7 @@ export default function AppsSettings({ siteId }: { siteId: string }) {
                 disabled={busy === app.id}
                 onClick={() => void save(app, !enabled)}
               >
-                {busy === app.id ? '…' : enabled ? 'Disable' : 'Enable'}
+                {busy === app.id ? '…' : enabled ? t('site.apps.disable') : t('site.apps.enable')}
               </button>
             </div>
 
@@ -170,7 +176,7 @@ export default function AppsSettings({ siteId }: { siteId: string }) {
               <div className="stack" style={{ gap: '0.6rem', borderTop: '1px solid var(--border, #e5e7eb)', paddingTop: '0.75rem' }}>
                 {app.fields.map((f) => (
                   <label key={f.key} className="stack" style={{ gap: 2 }}>
-                    <span className="text-sm" style={{ fontWeight: 600 }}>{f.label}</span>
+                    <span className="text-sm" style={{ fontWeight: 600 }}>{appText(app.id, `field.${f.key}`, f.label)}</span>
                     {f.type === 'json' ? (
                       <textarea
                         rows={14}
@@ -209,12 +215,12 @@ export default function AppsSettings({ siteId }: { siteId: string }) {
                         }
                       />
                     )}
-                    {f.help && <span className="muted text-sm">{f.help}</span>}
+                    {f.help && <span className="muted text-sm">{appText(app.id, `help.${f.key}`, f.help)}</span>}
                   </label>
                 ))}
                 <div>
                   <button type="button" className="btn" disabled={busy === app.id} onClick={() => void save(app, true)}>
-                    Save settings
+                    {t('site.apps.save_settings')}
                   </button>
                 </div>
               </div>
@@ -223,7 +229,7 @@ export default function AppsSettings({ siteId }: { siteId: string }) {
             {!enabled && app.state.setup?.status === 'warning' && (
               <div className="stack" data-app-setup="warning" data-app-setup-code={app.state.setup.code}
                 style={{ gap: 4, borderTop: '1px solid var(--border, #e5e7eb)', paddingTop: '0.75rem' }}>
-                <p className="text-sm" style={{ margin: 0, fontWeight: 600 }}>Warning: {app.state.setup.message}</p>
+                <p className="text-sm" style={{ margin: 0, fontWeight: 600 }}>{t('site.apps.warning', { message: app.state.setup.message ?? '' })}</p>
                 {app.state.setup.next_step && <p className="text-sm muted" style={{ margin: 0 }}>{app.state.setup.next_step}</p>}
               </div>
             )}
@@ -233,27 +239,27 @@ export default function AppsSettings({ siteId }: { siteId: string }) {
                 style={{ gap: 4, borderTop: '1px solid var(--border, #e5e7eb)', paddingTop: '0.75rem' }}>
                 {app.state.setup.status === 'ready' ? (
                   <p className="text-sm" style={{ margin: 0 }}>
-                    Cloudflare Web Analytics is set up in {app.state.setup.account?.owner === 'organization'
-                      ? `your organization’s Cloudflare account${app.state.setup.account.account_id ? ` (${app.state.setup.account.account_id})` : ''}`
-                      : 'this installation’s Cloudflare account'}.
+                    {app.state.setup.account?.owner === 'organization'
+                      ? app.state.setup.account.account_id ? t('site.apps.analytics_ready_organization_account', { account: app.state.setup.account.account_id }) : t('site.apps.analytics_ready_organization')
+                      : t('site.apps.analytics_ready_installation')}
                   </p>
                 ) : (
                   <>
-                    <p className="text-sm" style={{ margin: 0, fontWeight: 600 }}>Action needed: {app.state.setup.message}</p>
+                    <p className="text-sm" style={{ margin: 0, fontWeight: 600 }}>{t('site.apps.action_needed', { message: app.state.setup.message ?? '' })}</p>
                     {app.state.setup.next_step && <p className="text-sm muted" style={{ margin: 0 }}>{app.state.setup.next_step}</p>}
                     {/* When the installation requests these permissions with Connect Cloudflare, settings_url is the Hosting
                         Group's Publishing card, where one Approve update covers every Site; only older deployments
                         approve per Site here. */}
                     {app.state.setup.code === 'analytics_cloudflare_access_required' && app.state.setup.settings_url?.includes('#') ? (
-                      <p className="text-sm" style={{ margin: 0 }}><a href={app.state.setup.settings_url}>Approve the update in Publishing →</a></p>
+                      <p className="text-sm" style={{ margin: 0 }}><a href={app.state.setup.settings_url}>{t('site.apps.approve_in_publishing')} →</a></p>
                     ) : app.state.setup.code === 'analytics_cloudflare_access_required' && app.state.setup.account?.owner === 'organization' ? (
                       <div>
                         <button type="button" className="btn" disabled={busy !== null} onClick={() => void approveAnalyticsAccess(app.state.setup!)}>
-                          {busy === 'analytics' ? 'Opening Cloudflare…' : 'Approve Analytics access'}
+                          {busy === 'analytics' ? t('site.apps.opening_cloudflare') : t('site.apps.approve_analytics')}
                         </button>
                       </div>
                     ) : app.state.setup.settings_url && (
-                      <p className="text-sm" style={{ margin: 0 }}><a href={app.state.setup.settings_url}>Open Publishing settings →</a></p>
+                      <p className="text-sm" style={{ margin: 0 }}><a href={app.state.setup.settings_url}>{t('site.apps.open_publishing_settings')} →</a></p>
                     )}
                   </>
                 )}
@@ -261,12 +267,12 @@ export default function AppsSettings({ siteId }: { siteId: string }) {
             )}
 
             {app.id === 'integrations' && (
-              <p className="text-sm" style={{ margin: 0 }}><a href={`/app/sites/${siteId}/settings/integrations`}>Open Integrations →</a></p>
+              <p className="text-sm" style={{ margin: 0 }}><a href={`/app/sites/${siteId}/settings/integrations`}>{t('site.apps.open_integrations')} →</a></p>
             )}
 
             {enabled && app.id === 'analytics' && (
               <p className="text-sm muted" style={{ margin: 0 }}>
-                <a href={`/app/sites/${siteId}/insights`}>Open the Insights dashboard →</a>
+                <a href={`/app/sites/${siteId}/insights`}>{t('site.apps.open_insights')} →</a>
               </p>
             )}
 

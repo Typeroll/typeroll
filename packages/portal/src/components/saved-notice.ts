@@ -2,7 +2,8 @@
 // the choice to publish now. Editors call announceSaved; SavedNotice (in
 // AppLayout) shows it.
 
-import { visibilityMessage, visibleTime, waitingPlaces, type Visibility } from '../lib/visibility';
+import { visibilityMessage, visibleTime, waitingPlaces, type Visibility, type VisibilityTranslator } from '../lib/visibility';
+import { ENGLISH, type CoreT } from './publishing-text';
 
 export const SAVED_EVENT = 'typeroll:content-saved';
 export const PUBLISHED_EVENT = 'typeroll:site-published';
@@ -30,6 +31,10 @@ export interface SavedContext {
   canPublish: boolean;
   /** The name of the version being edited, when it is not the main one. */
   version?: string;
+  /** The reader's language: the notice's words (`core.saved.`), what the save said about visibility, and their locale for a time. English without them. */
+  t?: CoreT;
+  visibility?: VisibilityTranslator;
+  locale?: string;
 }
 
 export interface SavedMessage { text: string; publish: boolean }
@@ -59,20 +64,19 @@ export function takeSavedFromPreviousPage(): SavedDetail | null {
 }
 
 export function savedMessage(detail: SavedDetail, context: SavedContext): SavedMessage {
-  const by = context.canPublish ? '' : ' Someone who may publish this site can do that.';
+  const t = context.t ?? ENGLISH;
+  const by = context.canPublish ? '' : ` ${t('core.saved.by_publisher')}`;
   // The save said what visitors see. Only what still waits for the site is a reason to publish.
   if (detail.visibility && detail.visibility.state !== 'unknown') {
     const seen = detail.visibility, waits = seen.settled && !seen.site.publishing_now && (seen.state === 'waiting' || seen.state === 'leaving' && seen.waits_for_publication.length > 0 || waitingPlaces(seen).length > 0);
-    return { text: `${visibilityMessage(seen, { time: visibleTime, brief: true })}${waits ? by : ''}`, publish: waits && context.canPublish };
+    return { text: `${visibilityMessage(seen, { time: context.locale ? iso => visibleTime(iso, context.locale) : visibleTime, brief: true, t: context.visibility })}${waits ? by : ''}`, publish: waits && context.canPublish };
   }
   const visible = ships(detail.status);
   const removed = detail.action === 'deleted' || (!visible && detail.was !== undefined && ships(detail.was));
-  if (!visible && !removed) return { text: `Saved${detail.status === 'draft' ? ' as a draft' : ''}. Visitors do not see it.`, publish: false };
-  const where = context.version ? `at the address of the version “${context.version}” ` : '';
-  const text = removed ? `${detail.action === 'deleted' ? 'Deleted' : 'Saved'}. Visitors can see it ${where}until the site is published.`
-    : detail.partlyLive ? `Saved. Live fields show within a minute. Everything else shows ${where}when the site is published.`
-      : detail.settings ? `Saved. Changes to the website show ${where}when the site is published.`
-        : `Saved. Visitors see it ${where}when the site is published.`;
+  if (!visible && !removed) return { text: t(detail.status === 'draft' ? 'core.saved.message.draft' : 'core.saved.message.hidden'), publish: false };
+  // With a version open, the sentence names its address.
+  const kind = removed ? (detail.action === 'deleted' ? 'deleted' : 'unpublished') : detail.partlyLive ? 'partly_live' : detail.settings ? 'settings' : 'visible';
+  const text = context.version ? t(`core.saved.message.${kind}_version`, { version: context.version }) : t(`core.saved.message.${kind}`);
   return { text: `${text}${by}`, publish: context.canPublish };
 }
 

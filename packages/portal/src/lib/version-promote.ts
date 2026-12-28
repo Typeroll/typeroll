@@ -259,6 +259,15 @@ export async function promoteBranch(
     }
   }
 
+  // The branch stays after a merge, so its record says that it was merged: version lists (portal, API, MCP)
+  // tell a merged branch from one whose changes Main never got. The merge itself does not depend on this.
+  if (baseId === MAIN_VERSION_ID && diff.totalChanges > 0) {
+    const versionPath = paths.version(orgId, siteId, branchId);
+    if (await store.getDoc(versionPath)) {
+      await store.updateDoc(versionPath, { last_merged_at: new Date().toISOString() }).catch(ignoreError('version-promote/promoteBranch/last_merged_at'));
+    }
+  }
+
   return diff;
 }
 

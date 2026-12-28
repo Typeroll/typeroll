@@ -9,6 +9,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { CORE_BLOCK_TYPES, type BlockChange } from '@typeroll/shared';
+import { englishContent, useContentT, type ContentT } from './content-i18n';
+import { blockLabels, type BlockLabelTable } from '../i18n/block-labels';
 import { editorCanvasSandbox, isEditorCanvasMessage, useEditorCanvasId } from '../lib/editor-canvas-frame';
 
 interface Props {
@@ -19,6 +21,8 @@ interface Props {
   previewUrl: string;
   previewOrigin?: string | null;
   onClose: () => void;
+  /** The built-in block types' words in the person's interface language; English without it. */
+  blockLabels?: BlockLabelTable | null;
 }
 
 interface Summary {
@@ -37,15 +41,18 @@ export const KIND_LABEL: Record<BlockChange['kind'], { label: string; color: str
 const CORE_TYPES = new Map(CORE_BLOCK_TYPES.map(type => [type.id, type]));
 
 /** One change as a chip reads it: "Changed: Heading (Subtitle)", with the block's own name when it has one. */
-export function changeLabel(change: BlockChange): string {
-  const type = CORE_TYPES.get(change.type);
+const KIND_KEY = { added: 'content.publish.review.added', changed: 'content.publish.review.changed', moved: 'content.publish.review.moved', removed: 'content.publish.review.removed' } as const;
+
+export function changeLabel(change: BlockChange, t: ContentT = englishContent, labels?: BlockLabelTable | null): string {
+  const type = blockLabels(labels).type(CORE_TYPES.get(change.type));
   const what = change.name || type?.label || change.type.replace(/^core\//, '');
   const fields = change.kind === 'changed' && change.fields?.length
-    ? ` (${change.fields.map(field => field === 'name' ? 'Name' : type?.schema?.find(entry => entry.name === field)?.label ?? field).join(', ')})` : '';
-  return `${KIND_LABEL[change.kind].label}: ${what}${fields}`;
+    ? ` (${change.fields.map(field => field === 'name' ? t('content.common.name') : type?.schema?.find(entry => entry.name === field)?.label ?? field).join(', ')})` : '';
+  return `${t(KIND_KEY[change.kind])}: ${what}${fields}`;
 }
 
-export default function ReviewChanges({ siteId, pageId, previewUrl, previewOrigin, onClose, changesUrl }: Props) {
+export default function ReviewChanges({ siteId, pageId, previewUrl, previewOrigin, onClose, changesUrl, blockLabels: labelTable }: Props) {
+  const t = useContentT();
   const [summary, setSummary] = useState<Summary | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Phones show one version at a time: two stacked page renders would show only their headers.
@@ -57,7 +64,7 @@ export default function ReviewChanges({ siteId, pageId, previewUrl, previewOrigi
     let cancelled = false;
     fetch(changesUrl ?? `/api/sites/${siteId}/pages/${pageId}/changes`)
       .then(async (r) => {
-        if (!r.ok) throw new Error(`Could not load changes (${r.status})`);
+        if (!r.ok) throw new Error(t('content.publish.review.load_failed', { status: r.status }));
         return r.json() as Promise<Summary>;
       })
       .then((s) => { if (!cancelled) setSummary(s); })
@@ -114,42 +121,42 @@ export default function ReviewChanges({ siteId, pageId, previewUrl, previewOrigi
   const changes = summary?.block_changes ?? [];
 
   return (
-    <dialog ref={dialogRef} className="review-changes" style={overlay} aria-label="Review changes"
+    <dialog ref={dialogRef} className="review-changes" style={overlay} aria-label={t('content.publish.review.title')}
       onCancel={(event) => { event.preventDefault(); onClose(); }}
       // Escape and the editor's own shortcuts stay out of the editor behind the dialog.
       onKeyDown={(event) => event.stopPropagation()}>
       <header className="review-changes__header" style={header}>
-        <strong style={{ fontSize: '0.95rem' }}>Review changes</strong>
+        <strong style={{ fontSize: '0.95rem' }}>{t('content.publish.review.title')}</strong>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', minWidth: 0, flex: 1 }}>
           {error && <span role="alert" style={{ color: '#f87171', fontSize: '.8rem' }}>{error}</span>}
           {summary && !summary.has_working_copy && (
-            <span style={{ opacity: 0.7, fontSize: '.8rem' }}>No unsaved changes.</span>
+            <span style={{ opacity: 0.7, fontSize: '.8rem' }}>{t('content.publish.review.none')}</span>
           )}
           {summary?.meta_changed.map((f) => (
-            <span key={`m-${f}`} style={chip('#38bdf8')}>Page settings: {f.replaceAll('_', ' ')}</span>
+            <span key={`m-${f}`} style={chip('#38bdf8')}>{t('content.publish.review.page_settings', { field: f.replaceAll('_', ' ') })}</span>
           ))}
           {changes.map((c, i) => (
             <span key={i} style={chip(KIND_LABEL[c.kind].color)} title={c.fields?.join(', ')}>
-              {changeLabel(c)}
+              {changeLabel(c, t, labelTable)}
             </span>
           ))}
         </div>
-        <button type="button" onClick={onClose} style={closeBtn} title="Close (Esc)" aria-label="Close" autoFocus>
+        <button type="button" onClick={onClose} style={closeBtn} title={t('content.publish.review.close_title')} aria-label={t('content.common.close')} autoFocus>
           <X size={16} aria-hidden="true" />
         </button>
       </header>
-      <div className="review-changes__switch" role="group" aria-label="Version to show">
-        <button type="button" aria-pressed={shown === 'saved'} onClick={() => setShown('saved')}>Saved</button>
-        <button type="button" aria-pressed={shown === 'draft'} onClick={() => setShown('draft')}>Unsaved changes</button>
+      <div className="review-changes__switch" role="group" aria-label={t('content.publish.review.version_to_show')}>
+        <button type="button" aria-pressed={shown === 'saved'} onClick={() => setShown('saved')}>{t('content.common.saved')}</button>
+        <button type="button" aria-pressed={shown === 'draft'} onClick={() => setShown('draft')}>{t('content.common.unsaved_changes')}</button>
       </div>
       <div className="review-changes__panes" style={panes} data-shown={shown}>
         <div style={pane} className="review-changes__pane--saved">
-          <div style={paneLabel}>Saved</div>
-          {leftCanvasId && <iframe ref={leftRef} src={frameUrl('embed=1&saved=1', leftCanvasId)} sandbox={editorCanvasSandbox(previewOrigin)} title="Saved version" style={frame} />}
+          <div style={paneLabel}>{t('content.common.saved')}</div>
+          {leftCanvasId && <iframe ref={leftRef} src={frameUrl('embed=1&saved=1', leftCanvasId)} sandbox={editorCanvasSandbox(previewOrigin)} title={t('content.publish.review.saved_version')} style={frame} />}
         </div>
         <div style={pane} className="review-changes__pane--draft">
-          <div style={{ ...paneLabel, color: '#fbbf24' }}>With unsaved changes</div>
-          {rightCanvasId && <iframe ref={rightRef} src={frameUrl('embed=1', rightCanvasId)} sandbox={editorCanvasSandbox(previewOrigin)} title="Version with unsaved changes" style={frame} />}
+          <div style={{ ...paneLabel, color: '#fbbf24' }}>{t('content.publish.review.with_unsaved')}</div>
+          {rightCanvasId && <iframe ref={rightRef} src={frameUrl('embed=1', rightCanvasId)} sandbox={editorCanvasSandbox(previewOrigin)} title={t('content.publish.review.unsaved_version')} style={frame} />}
         </div>
       </div>
       <style>{`

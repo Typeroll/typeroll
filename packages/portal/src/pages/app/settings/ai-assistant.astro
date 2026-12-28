@@ -4,7 +4,10 @@ import OrganizationAiSettings from '../../../components/OrganizationAiSettings';
 import { requireOrganizationOwnerOrAdmin } from '../../../lib/access';
 import { aiSettingsSummary } from '../../../lib/ai/organization-ai';
 import { AI_SETTINGS_REFUSAL } from '../../../lib/ai/http';
+import { AI_USAGE_PATH } from '../../../lib/ai/usage-ledger';
 import { organizationMembership } from '../../../lib/organization-session';
+import { orgPage } from '../../../lib/org-page';
+import { segments } from '../../../components/org-i18n';
 
 // Organization owners and admins only, like Publishing. The page carries the
 // masked summary; the key itself never reaches the browser.
@@ -13,10 +16,15 @@ if (!guard.ok) return guard.response;
 Astro.response.headers.set('Cache-Control', 'no-store');
 const organization = await organizationMembership(guard.value.userId, guard.value.orgId);
 const summary = await aiSettingsSummary(guard.value.orgId);
+const { t, labels } = orgPage(Astro);
+const organizationName = organization?.name ?? t('org.common.your_organization');
 ---
-<AppLayout title="AI assistant">
-  <div class="app-header"><h1>AI assistant</h1></div>
-  <p style="max-width: 760px;">The built-in AI assistant for <strong>{organization?.name ?? 'your organization'}</strong>. It is off until you add your organization’s own Anthropic API key and choose its sites.</p>
-  <p class="muted" style="max-width: 760px; margin-bottom: 1.5rem;">This setting does not affect MCP or the API. Anyone with access to a site can always connect their own AI agent under <a href="/app/settings/ai-connections">AI connections</a>.</p>
-  <OrganizationAiSettings client:load organizationName={organization?.name ?? 'your organization'} initial={summary} />
+<AppLayout title={t('org.ai.title')}>
+  <div class="app-header">
+    <h1>{t('org.ai.title')}</h1>
+    <a class="btn btn--secondary" href={AI_USAGE_PATH}>{t('org.ai.usage_link')}</a>
+  </div>
+  <p style="max-width: 760px;">{segments(t('org.ai.intro')).map(part => part.slot === 'organization' ? <strong>{organizationName}</strong> : part.text)}</p>
+  <p class="muted" style="max-width: 760px; margin-bottom: 1.5rem;">{segments(t('org.ai.intro_mcp')).map(part => part.slot === 'link' ? <a href="/app/settings/ai-connections">{t('org.connections.title')}</a> : part.text)}</p>
+  <OrganizationAiSettings client:load organizationName={organizationName} initial={summary} labels={labels} />
 </AppLayout>

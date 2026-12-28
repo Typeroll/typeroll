@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CacheRecovery } from '../lib/publishing/cache-recovery';
 import type { DeployJob } from '@typeroll/shared';
 import type { PublicationReceipt } from '../lib/publishing/publication-receipt';
+import { PUBLISHING_ENGLISH } from '../lib/publishing/publishing-words';
 
 export interface UploadRecovery { kept: boolean; parts: number; files: number; uploaded_parts: number; uploading_again: boolean; upload_retries: number; message: string }
 
@@ -31,8 +32,11 @@ export interface DeployProgress {
   failure?: Partial<NonNullable<DeployJob['failure']>> | null;
 }
 
-/** Resume an active deploy after navigation; timers and requests end on unmount. */
-export function useDeployProgress(siteId: string, onFailure: (message: string) => void, onDeployed?: () => void, canReload = true) {
+/**
+ * Resume an active deploy after navigation; timers and requests end on unmount.
+ * `deployFailed` is what `onFailure` gets for a failed job that names no error: pass it in the reader's language.
+ */
+export function useDeployProgress(siteId: string, onFailure: (message: string) => void, onDeployed?: () => void, canReload = true, deployFailed: string = PUBLISHING_ENGLISH['core.publish.deploy_failed']) {
   const [job, setJob] = useState<DeployProgress | null>(null);
   // Whether this person may publish here (GET /deploy can_publish); null until known, and from older servers.
   const [canPublish, setCanPublish] = useState<boolean | null>(null);
@@ -40,8 +44,8 @@ export function useDeployProgress(siteId: string, onFailure: (message: string) =
   const selectedJob = useRef<string | null>(null);
   const [watchRevision, setWatchRevision] = useState(0);
   function selectJob(id: string) { selectedJob.current = id; watch(id); setWatchRevision(value => value + 1); }
-  const callbacks = useRef({ onFailure, onDeployed, canReload });
-  callbacks.current = { onFailure, onDeployed, canReload };
+  const callbacks = useRef({ onFailure, onDeployed, canReload, deployFailed });
+  callbacks.current = { onFailure, onDeployed, canReload, deployFailed };
   useEffect(() => {
     const controller = new AbortController();
     void fetch(`/api/sites/${siteId}/deploy`, { signal: controller.signal })
@@ -57,7 +61,7 @@ export function useDeployProgress(siteId: string, onFailure: (message: string) =
           setJob(data.latest_job);
         } else if (data?.latest_job?.status === 'failed') {
           setJob(data.latest_job);
-          callbacks.current.onFailure(data.latest_job.error ?? 'Deploy failed');
+          callbacks.current.onFailure(data.latest_job.error ?? callbacks.current.deployFailed);
         }
       }).catch(() => {});
     return () => controller.abort();
@@ -69,6 +73,7 @@ export function useDeployProgress(siteId: string, onFailure: (message: string) =
     async function tick() {
       try {
         const response = await fetch(`/api/sites/${siteId}/deploys/${jobId}`, { signal: controller.signal });
+        // Caught below and never shown: the next tick asks again.
         if (!response.ok) throw new Error('Deployment status unavailable');
         const data = await response.json() as DeployProgress;
         if (controller.signal.aborted) return;
@@ -85,7 +90,7 @@ export function useDeployProgress(siteId: string, onFailure: (message: string) =
           return;
         }
         if (data.status === 'failed') {
-          callbacks.current.onFailure(data.error ?? 'Deploy failed');
+          callbacks.current.onFailure(data.error ?? callbacks.current.deployFailed);
           return;
         }
       } catch { /* Transient request failures do not reveal an unverified live link. */ }
@@ -97,5 +102,5 @@ export function useDeployProgress(siteId: string, onFailure: (message: string) =
   return { job, setJob, watch: selectJob, canPublish };
 }
 
-/** A queue state's message as a sentence. */
+/** A queue state's message as a sentence. The message is the server's own; customerQueueNotice() says the same from the queue's state in the reader's language. */
 export const queueSentence = (message: string) => `${message.charAt(0).toUpperCase()}${message.slice(1)}.`;

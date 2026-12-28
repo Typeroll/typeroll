@@ -1,6 +1,6 @@
 ---
 import { accessDecisions, externalAccessActive } from '../lib/access-provider';
-import { pageNavigation } from '../lib/access-provider/navigation';
+import { navigationMarkup, pageNavigation, type PageNavigation } from '../lib/access-provider/navigation';
 import '../styles/global.css';
 import { readOrganizationAccess } from '../lib/organization-access';
 import OrganizationAccessNotice from '../components/OrganizationAccessNotice.astro';
@@ -29,7 +29,8 @@ import { canUseAiChat, AI_SETTINGS_PATH } from '../lib/ai/organization-ai';
 import { siteDesignAccess } from '../lib/member-role';
 import { INTERFACE_LANGUAGES, INTERFACE_LANGUAGE_NAMES } from '@typeroll/shared';
 import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../lib/interface-language';
-import { translator } from '../i18n';
+import { labelsFor, translator } from '../i18n';
+import { pageTitleIn } from '../lib/page-title';
 
 interface Props {
   title?: string;
@@ -48,18 +49,23 @@ interface Props {
     ownedSites: Array<Site & { id: string }>;
     sharedSites: Array<{ share: SiteShare; site: Site & { id: string } }>;
     /** pageNavigation for the person's Organization and no Site, already started. */
-    navigation?: Promise<string | null>;
+    navigation?: Promise<PageNavigation | null>;
     /** currentAccessGroup for the person's Organization and no Site. */
     accessGroup?: CurrentAccessGroup | null;
   };
 }
-const { title = 'Typeroll', siteId, accessSiteId, bare = false, preloaded } = Astro.props;
+const { title: givenTitle = 'Typeroll', siteId, accessSiteId, bare = false, preloaded } = Astro.props;
 
 const session = await getSession(Astro.cookies);
 if (!session) return Astro.redirect('/login');
 // The person's own interface language; a Site's language is for its visitors.
 const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
 const t = translator(language);
+// "Page — Site" with the dash of the reader's language (lib/page-title.ts).
+const title = pageTitleIn(language, givenTitle);
+// The words of the sidebar's menus and of the notice after a save, for their client components.
+const switcherLabels = labelsFor(language, 'core.switcher.', 'core.common.', 'nav.');
+const savedLabels = labelsFor(language, 'core.saved.', 'core.publish.', 'core.common.', 'system.visibility.');
 // A person without an organization reaches the app only as a site member
 // (middleware lets them through to /app and their sites). They never see the
 // owning organization's navigation, members, keys or settings.
@@ -225,6 +231,8 @@ const siteNavigation: SidebarGroup[] = siteId ? [
 ] : [];
 
 const sharedNavigation = navigation ? await navigation : null;
+// A bar that offers the language choice itself replaces the portal's own selector: one choice per screen.
+const ownLanguageSelector = !sharedNavigation?.languageChoice;
 
 const initials = (session.displayName ?? session.email ?? 'U')
   .split(/[\s@.]+/)
@@ -249,8 +257,10 @@ const initials = (session.displayName ?? session.email ?? 'U')
     <link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/fonts/fonts.css" />
   </head>
-  <body class:list={[bare && 'app-body--bare']}>
-    {sharedNavigation && <div class="app-shared-nav"><Fragment set:html={sharedNavigation} /></div>}
+  <body class:list={[bare && 'app-body--bare']} data-session-ended-text={t('core.layout.session_ended')} data-session-sign-in={t('core.layout.session_sign_in')}>
+    {/* The bar is drawn in the page's language. A choice made in it, and the language the provider's account
+       names, are handled by the script below (lib/account-language.ts). */}
+    {sharedNavigation && <div class="app-shared-nav" data-language-event={`${sharedNavigation.element}-language`} data-account-language={sharedNavigation.language}><Fragment set:html={navigationMarkup(sharedNavigation, language)} /></div>}
     {bare ? (
       <main class="app-main app-main--bare">{serviceAccess && !activeSiteMember && <OrganizationAccessNotice access={serviceAccess} siteId={siteId ?? accessSiteId} />}<slot /></main>
     ) : (
@@ -284,21 +294,25 @@ const initials = (session.displayName ?? session.email ?? 'U')
 
           {/* Two choices at most. With workspaces the Organization only ties them together: it is changed in the
               bar above the portal, and the menu names the workspace and the Site. */}
-          {!siteOnly && !accessGroup && <OrganizationSwitcher client:load organizations={organizations} currentOrgId={session.orgId!} managed={externalAccessActive()} />}
+          {!siteOnly && !accessGroup && <OrganizationSwitcher client:load organizations={organizations} currentOrgId={session.orgId!} managed={externalAccessActive()} label={t('switcher.organization')} text={switcherLabels} />}
+          {/* The portal translates the level it has a word for (the shared term "workspace"); another provider word reads as given. */}
           {!siteOnly && accessGroup && <AccessGroupSwitcher client:load orgId={session.orgId!} currentId={accessGroup.current.id!} words={accessGroup.words}
+            translated={accessGroup.words.singular.toLowerCase() === 'workspace' ? t('switcher.workspace') : undefined}
+            translatedPlural={accessGroup.words.plural.toLowerCase() === 'workspaces' ? t('core.switcher.workspaces') : undefined}
             groups={accessGroup.groups.map(group => ({ id: group.id!, name: group.name }))} />}
-          <SiteSwitcher client:load sites={sites} currentSiteId={siteId} />
+          <SiteSwitcher client:load sites={sites} currentSiteId={siteId} labels={{ site: t('switcher.site'), allSites: t('switcher.all_sites') }} text={switcherLabels} />
           {siteId && activeSiteMember && activeContext?.site_member && (
-            <div class={`shared-badge shared-badge--${activePermission}`} title="You were invited to this site. The organization that owns it decides who has access.">
-              <Icon name="UserCheck" /> Invited · {activeContext.site_member.role}
+            <div class={`shared-badge shared-badge--${activePermission}`} title={t('core.layout.invited_title')}>
+              <Icon name="UserCheck" /> {t('core.layout.invited', { role: activeContext.site_member.role })}
             </div>
           )}
           {siteId && !activeSiteMember && activePermission !== 'admin' && (
-            <div class={`shared-badge shared-badge--${activePermission}`} title={`Shared with you (${activePermission}). The owning organization controls this site.`}>
-              <Icon name="Share2" /> Shared · {activePermission}
+            <div class={`shared-badge shared-badge--${activePermission}`} title={t('core.layout.shared_title', { permission: activePermission })}>
+              <Icon name="Share2" /> {t('core.layout.shared', { permission: activePermission })}
             </div>
           )}
-          {siteId && <VersionPicker client:load siteId={siteId} versions={siteVersions} currentVersionId={currentVersionId} canManage={!!activeContext && requirePermission(activeContext, 'admin').ok} />}
+          {siteId && <VersionPicker client:load siteId={siteId} versions={siteVersions} currentVersionId={currentVersionId} canManage={!!activeContext && requirePermission(activeContext, 'admin').ok}
+            labels={{ version: t('switcher.version'), main: t('switcher.main_version') }} text={switcherLabels} />}
         </div>
 
         <nav class="app-sidebar__nav" aria-label={t('nav.main')} data-scroll-fade>
@@ -407,13 +421,13 @@ const initials = (session.displayName ?? session.email ?? 'U')
             </div>
           </a>
           {/* The person's own language for the portal, next to their account. */}
-          <label class="app-sidebar__language">
+          {ownLanguageSelector && <label class="app-sidebar__language">
             <span class="app-sidebar__link-icon" aria-hidden><Icon name="Languages" /></span>
             <span class="app-sidebar__language-label">{t('language.label')}</span>
             <select data-interface-language aria-label={t('language.label')}>
               {INTERFACE_LANGUAGES.map((code) => <option value={code} selected={code === language} lang={code}>{INTERFACE_LANGUAGE_NAMES[code]}</option>)}
             </select>
-          </label>
+          </label>}
           <form method="POST" action="/api/auth/logout" class="app-sidebar__signout-form">
             <button type="submit" class="app-sidebar__link app-sidebar__link--button">
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="LogOut" /></span>
@@ -1293,7 +1307,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
       }
     </style>
 
-    {siteId && <SavedNotice client:load siteId={siteId} canPublish={canPublish} version={currentVersionId === MAIN_VERSION_ID ? undefined : siteVersions.find(version => version.id === currentVersionId)?.name ?? currentVersionId} />}
+    {siteId && <SavedNotice client:load siteId={siteId} canPublish={canPublish} version={currentVersionId === MAIN_VERSION_ID ? undefined : siteVersions.find(version => version.id === currentVersionId)?.name ?? currentVersionId} labels={savedLabels} />}
 
     <script>
       // A session that ended while a page is open: say so wherever the page was, keep what is typed, and sign in
@@ -1310,12 +1324,12 @@ const initials = (session.displayName ?? session.email ?? 'U')
               notice.dataset.sessionEnded = '';
               notice.setAttribute('role', 'alert');
               const text = document.createElement('span');
-              text.textContent = 'Your session has ended. What you typed stays here.';
+              text.textContent = document.body.dataset.sessionEndedText ?? 'Your session has ended. What you typed stays here.';
               const link = document.createElement('a');
               link.href = '/login?next=/app';
               link.target = '_blank';
               link.rel = 'noopener';
-              link.textContent = 'Sign in in a new tab';
+              link.textContent = document.body.dataset.sessionSignIn ?? 'Sign in in a new tab';
               link.addEventListener('click', () => notice.remove());
               notice.append(text, link);
               document.body.append(notice);
@@ -1370,6 +1384,37 @@ const initials = (session.displayName ?? session.email ?? 'U')
             select.disabled = false;
           }
         });
+      })();
+    </script>
+    <script>
+      // The shared bar and the person's language (lib/account-language.ts). A language chosen in the bar is saved
+      // like one chosen in the portal's own selector, then the page is read again in it. The language the
+      // provider's account names is adopted when it differs from the page's.
+      import { LANGUAGE_HOLD_COOKIE, accountLanguageStep } from '../lib/account-language-step';
+      (() => {
+        const bar = document.querySelector<HTMLElement>('.app-shared-nav');
+        if (!bar) return;
+        const save = async (body: { language: string; adopt?: boolean }) =>
+          (await fetch('/api/account/language', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).ok;
+        const event = bar.dataset.languageEvent;
+        if (event) bar.addEventListener(event, async (chosen) => {
+          const language = (chosen as CustomEvent<{ language?: unknown }>).detail?.language;
+          if (typeof language !== 'string' || language === document.documentElement.lang) return;
+          if (await save({ language }).catch(() => false)) window.location.reload();
+        });
+        const cookie = document.cookie.split('; ').find(part => part.startsWith(`${LANGUAGE_HOLD_COOKIE}=`))?.slice(LANGUAGE_HOLD_COOKIE.length + 1);
+        const next = accountLanguageStep({ account: bar.dataset.accountLanguage, shown: document.documentElement.lang, hold: cookie && decodeURIComponent(cookie) });
+        if (!('language' in next)) {
+          if (next.step === 'release') document.cookie = `${LANGUAGE_HOLD_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`;
+          return;
+        }
+        // Once per language and five minutes in this tab: a save that does not take must not repeat on every page.
+        const key = `typeroll_language_${next.step}`;
+        const tried = (() => { try { return JSON.parse(sessionStorage.getItem(key) ?? 'null') as { language?: string; at?: number } | null; } catch { return null; } })();
+        if (tried?.language === next.language && Date.now() - (tried?.at ?? 0) < 5 * 60_000) return;
+        try { sessionStorage.setItem(key, JSON.stringify({ language: next.language, at: Date.now() })); } catch { return; }
+        if (next.step === 'adopt') void save({ language: next.language, adopt: true }).then(saved => { if (saved) window.location.reload(); }).catch(() => {});
+        else void save({ language: next.language }).catch(() => {});
       })();
     </script>
     <script>

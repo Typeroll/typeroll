@@ -8,6 +8,9 @@ import { AccessProviderFailure } from '../lib/access-provider/errors';
 import { safeReturnPath } from '../lib/return-path';
 import { signInPagePath, startProviderSignIn } from '../lib/identity/provider-sign-up';
 import { signedInLoginRedirect } from '../lib/identity/login-page';
+import { corePage } from '../i18n/core-page';
+import { coreLabels } from '../i18n/core';
+import { around } from '../i18n/around';
 import { AFTER_SIGN_OUT_COOKIE, providerOnlyLogin, SIGN_IN_ATTEMPT_COOKIE, signInAttemptCookie, signInAttempts } from '../lib/identity/provider-only';
 
 // If already signed in, send where they need to go (lib/identity/login-page.ts),
@@ -39,7 +42,8 @@ const initialMode = Astro.url.searchParams.get('mode') === 'signup' ? 'signup' :
 const errorCode = Astro.url.searchParams.get('error');
 // A small reference for support; the message itself names no code.
 const errorReference = signInErrorReference(errorCode);
-const providerOnly = providerOnlyLogin(mode, Astro.url.searchParams, { attempts });
+const { language, t } = corePage(Astro);
+const providerOnly = providerOnlyLogin(mode, Astro.url.searchParams, { attempts, t });
 if (providerOnly) Astro.response.headers.set('Cache-Control', 'no-store');
 if (providerOnly?.kind === 'unavailable') Astro.response.status = 503;
 if (providerOnly?.kind === 'start' && mode.kind === 'provider_only') {
@@ -62,54 +66,59 @@ const externalSignIn = oidc ? { providerId: oidc.providerId, name: oidc.name, si
 const password = passwordSignInConfig();
 // The OIDC button's error page names its provider; GitHub's does not.
 const failedProvider = externalSignIn && Astro.url.searchParams.get('provider') === externalSignIn.providerId ? externalSignIn.name : 'GitHub';
-const initialError = oauthErrorMessage(errorCode, { provider: failedProvider, passwordSignIn: password.signIn });
+const initialError = oauthErrorMessage(errorCode, { provider: failedProvider, passwordSignIn: password.signIn, t });
+const reference = errorReference ? t('core.login.reference', { reference: errorReference }) : null;
+const code = (text: string, name: string) => { const [before, after] = around(text, name); return { before, after }; };
+const enableSecret = code(t('core.login.dev_enable_accounts'), 'secret');
+const enableUrl = code(enableSecret.after, 'url');
+const notConfigured = code(t('core.login.not_configured'), 'secret');
 ---
-<MarketingLayout title="Sign in — Typeroll">
+<MarketingLayout title={t('core.login.title')}>
   <section class="container--narrow" style="padding: 4rem 1.5rem;">
     <div class="card stack">
       {providerOnly?.kind === 'signed_out' ? (
         <>
-          <h1 style="font-size: 1.5rem;">You are signed out</h1>
-          <a class="btn" href={signInPagePath(next)} style="justify-content: center;" data-provider-sign-in>Sign in with {providerName}</a>
+          <h1 style="font-size: 1.5rem;">{t('core.login.signed_out')}</h1>
+          <a class="btn" href={signInPagePath(next)} style="justify-content: center;" data-provider-sign-in>{t('core.login.sign_in_with', { provider: providerName })}</a>
         </>
       ) : providerOnly?.kind === 'error' ? (
         <>
-          <h1 style="font-size: 1.5rem;">Sign in with {providerName}</h1>
+          <h1 style="font-size: 1.5rem;">{t('core.login.sign_in_with', { provider: providerName })}</h1>
           <p role="alert">{providerOnly.message}</p>
           <a class="btn" href={retryPath} style="justify-content: center;" data-provider-sign-in>{providerOnly.action}</a>
-          {errorReference && <p class="muted" style="font-size: 0.75rem;" data-sign-in-error-reference>Reference: {errorReference}</p>}
+          {reference && <p class="muted" style="font-size: 0.75rem;" data-sign-in-error-reference>{reference}</p>}
         </>
       ) : providerOnly?.kind === 'unavailable' ? (
         <>
-          <h1 style="font-size: 1.5rem;">Sign-in is unavailable</h1>
+          <h1 style="font-size: 1.5rem;">{t('core.login.unavailable')}</h1>
           <p class="muted text-sm" role="alert" data-sign-in-error="sign_in_not_configured">{providerOnly.message}</p>
         </>
       ) : (
         <>
-          <h1 style="font-size: 1.5rem;">Welcome to Typeroll</h1>
+          <h1 style="font-size: 1.5rem;">{t('core.login.welcome')}</h1>
           {accountsReady ? (
             <>
-              <LoginForm client:load next={next} initialMode={initialMode} githubSignIn={githubSignIn} externalSignIn={externalSignIn} passwordSignIn={password.signIn} passwordSignUp={password.signUp} initialError={initialError} />
-              {initialError && errorReference && <p class="muted" style="font-size: 0.75rem;" data-sign-in-error-reference>Reference: {errorReference}</p>}
+              <LoginForm client:load next={next} initialMode={initialMode} githubSignIn={githubSignIn} externalSignIn={externalSignIn} passwordSignIn={password.signIn} passwordSignUp={password.signUp} initialError={initialError} labels={coreLabels(language, 'login.form', 'auth_error', 'password')} />
+              {initialError && reference && <p class="muted" style="font-size: 0.75rem;" data-sign-in-error-reference>{reference}</p>}
             </>
           ) : devAuthEnabled ? (
             <>
               <p class="muted text-sm">
-                Sign-in is not configured on this server. Dev mode is enabled — click below to continue with a local dev session.
+                {t('core.login.dev_mode')}
               </p>
               <form method="POST" action="/api/auth/dev-session">
                 {next && <input type="hidden" name="next" value={next} />}
                 <button type="submit" class="btn" style="width: 100%; justify-content: center;">
-                  Continue as Dev User
+                  {t('core.login.dev_continue')}
                 </button>
               </form>
               <p class="muted text-sm">
-                To enable accounts, set <code>AUTH_SECRET</code> (at least 32 characters) and <code>PORTAL_PUBLIC_URL</code>.
+                {enableSecret.before}<code>AUTH_SECRET</code>{enableUrl.before}<code>PORTAL_PUBLIC_URL</code>{enableUrl.after}
               </p>
             </>
           ) : (
             <p class="muted text-sm">
-              Sign-in is unavailable because <code>AUTH_SECRET</code> is not configured on this production server.
+              {notConfigured.before}<code>AUTH_SECRET</code>{notConfigured.after}
             </p>
           )}
         </>

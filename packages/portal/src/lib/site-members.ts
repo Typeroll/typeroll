@@ -23,6 +23,7 @@
 
 import { fallBack, ignoreError } from './runtime/error-log';
 import crypto from 'node:crypto';
+import { isEmailAddress } from './email-address';
 import {
   SITE_MEMBER_AUDIT_RETENTION_DAYS, SITE_ROLES, SITE_TRANSFER_FROZEN_MESSAGE, isArchivedSite, isSiteRole, normalizeContentLimit, normalizeSiteCapabilities, paths, siteTransferFrozen,
   roleCanManageOrganization, siteMemberIndexKey,
@@ -53,7 +54,6 @@ const TOKEN_VERSION = 's1';
 const SEPARATOR = '::';
 const KEY_LABEL = 'typeroll/site-invite/v1';
 const INVITE_ID = /^[A-Za-z0-9_-]{16,64}$/;
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DAY = 86_400_000;
 
 export class SiteMemberError extends Error {
@@ -80,6 +80,9 @@ function auditActor(actor: SiteMemberActor): SiteMemberAuditActor {
   if (actor.kind === 'platform_admin') return { kind: 'platform_admin', id: actor.id, email: actor.email ?? null };
   return { kind: actor.kind, id: actor.userId, email: actor.email ?? null };
 }
+
+/** The account of an actor who is a person of the Organization or the Site; a key and a platform administrator have none here. */
+const personOf = (actor: SiteMemberActor): string | null => (actor.kind === 'org_member' || actor.kind === 'site_member' ? actor.userId : null);
 
 const actorLabel = (actor: SiteMemberActor) => actor.kind === 'org_key' ? actor.id : actor.kind === 'platform_admin' ? `platform:${actor.id}` : actor.userId;
 
@@ -138,7 +141,7 @@ export async function assertContentTypesExist(ref: SiteRef, contentTypes: string
 export function parseSiteInviteInput(body: unknown): SiteInviteInput {
   const input = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';
-  if (!email || email.length > 320 || !EMAIL.test(email)) throw new SiteMemberError('email must be an email address', 400, 'invalid_email');
+  if (!isEmailAddress(email)) throw new SiteMemberError('email must be an email address', 400, 'invalid_email');
   const role = input.role ?? 'editor';
   if (!isSiteRole(role)) throw new SiteMemberError(`role must be one of ${SITE_ROLES.join(', ')}`, 400, 'invalid_role');
   const capabilities = normalizeSiteCapabilities(input.capabilities);
@@ -383,7 +386,7 @@ export async function createSiteInvite(args: {
   if (!created) throw new SiteMemberError('The invite could not be created; try again.', 409, 'invite_conflict');
   const token = siteInviteToken(ref.orgId, ref.siteId, inviteId);
   const url = siteInviteUrl(token);
-  const mail = args.send === false ? 'not_sent' : await mailInvite({ ref, site, email: input.email, role: input.role, url, inviter: creator.email ?? null });
+  const mail = args.send === false ? 'not_sent' : await mailInvite({ ref, site, email: input.email, role: input.role, url, inviter: creator.email ?? null, inviterUserId: personOf(args.actor) });
   return { invite: inviteSummary({ ...record, id: inviteId }, now), invite_url: url, mail };
 }
 
@@ -414,7 +417,7 @@ export async function resendSiteInvite(args: { ref: SiteRef; actor: SiteMemberAc
   const audit = auditEffect(args.ref, { action: 'invite_resent', actor, via: args.via, target_user_id: null, target_email: invite.email, invite_id: invite.id }, now);
   await getStore().compareAndReplaceDoc(audit.path, null, audit.data, [{ path: paths.siteMemberInvite(args.ref.orgId, args.ref.siteId, invite.id), data: {}, expected: invite, guardOnly: true }]);
   const url = siteInviteUrl(siteInviteToken(args.ref.orgId, args.ref.siteId, invite.id));
-  const mail = await mailInvite({ ref: args.ref, site, email: invite.email, role: invite.role, url, inviter: actor.email ?? null });
+  const mail = await mailInvite({ ref: args.ref, site, email: invite.email, role: invite.role, url, inviter: actor.email ?? null, inviterUserId: personOf(args.actor) });
   return { invite: inviteSummary(invite, now), invite_url: url, mail };
 }
 
@@ -685,7 +688,7 @@ export async function listOrganizationSiteAccess(orgId: string, options: { now?:
 
 // ── Mail ──────────────────────────────────────────────────────────────────
 
-async function mailInvite(args: { ref: SiteRef; site: Site; email: string; role: SiteRole; url: string; inviter: string | null }): Promise<SiteInviteMailStatus> {
+async function mailInvite(args: { ref: SiteRef; site: Site; email: string; role: SiteRole; url: string; inviter: string | null; inviterUserId?: string | null }): Promise<SiteInviteMailStatus> {
   const { isAccountMailConfigured, sendAccountMail, siteInviteMail } = await import('./identity/account-mail');
   const { restrictRecipients } = await import('./email/recipient-policy');
   if (!restrictRecipients({ to: args.email }).message) {
@@ -695,9 +698,11 @@ async function mailInvite(args: { ref: SiteRef; site: Site; email: string; role:
   const org = await getStore().getDoc<Organization>(paths.org(args.ref.orgId));
   const configured = isAccountMailConfigured();
   try {
+    // In the invited person's own language when they have an account with one, else the inviter's (lib/mail-language.ts).
+    const { mailLanguage } = await import('./mail-language');
     await sendAccountMail(siteInviteMail(args.email, {
       siteName: args.site.name || args.ref.siteId, organizationName: org?.name || args.ref.orgId, role: args.role, url: args.url, inviter: args.inviter,
-    }));
+    }, await mailLanguage({ recipientEmail: args.email, senderUserId: args.inviterUserId })));
     return configured ? 'sent' : 'not_configured';
   } catch (error) {
     console.error('[site-invite] mail failed:', error instanceof Error ? error.message : 'unknown error');

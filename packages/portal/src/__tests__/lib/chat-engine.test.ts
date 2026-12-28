@@ -4,6 +4,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { createModels } from '@earendil-works/pi-ai/models';
+import type { ModelUsageTotal } from '../../lib/ai/usage-ledger';
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall, type FauxResponseFactory, type FauxResponseStep } from '@earendil-works/pi-ai/providers/faux';
 import { MemoryStorage } from '@earendil-works/pi-durable';
 import {
@@ -271,17 +272,28 @@ describe('what readers are told', () => {
     expect(snapshot.status).toBe('idle');
     expect(snapshot.messages).toHaveLength(2);
     expect(snapshot.messages[1]).toMatchObject({ role: 'assistant', text: '', error: 'The model is overloaded.' });
+    // A provider's own text has no code: no client replaces it with general words.
+    expect(snapshot.messages[1]!.error_code).toBeUndefined();
   });
 
   it('a model error without a message in general words, and the next message is answered', async () => {
     const { engine } = await start([fauxAssistantMessage('', { stopReason: 'error' }), fauxAssistantMessage('Here now.')]);
     await run(engine, 'client-msg-1');
     expect(engine.snapshot('c').messages[1]!.error).toBeTruthy();
+    expect(engine.snapshot('c').messages[1]!.error_code).toBe('no_answer');
     expect(engine.snapshot('c').messages[1]!.text).toBe('');
     await run(engine, 'client-msg-2', 'Again');
     const messages = engine.snapshot('c').messages;
     expect(messages.at(-1)).toMatchObject({ role: 'assistant', text: 'Here now.' });
     expect(messages.at(-1)!.error).toBeUndefined();
+  });
+});
+
+describe('why a call failed', () => {
+  it('is plain text: the harness\'s own markup is never shown to a reader', async () => {
+    const { toolFailureReason } = await import('../../lib/chat/engine');
+    expect(toolFailureReason('<harness> [error] Tool list_styles is not available </harness>')).toBe('Tool list_styles is not available');
+    expect(toolFailureReason('  Block not found.\n')).toBe('Block not found.');
   });
 });
 
@@ -302,7 +314,7 @@ describe('stopping', () => {
     expect(snapshot.status).toBe('idle');
     expect(snapshot.live).toBeUndefined();
     expect(snapshot.messages).toHaveLength(2);
-    expect(snapshot.messages[1]).toMatchObject({ role: 'assistant', text: 'Working on it.', error: 'Stopped.', tool_calls: [{ name: 'update_block', ok: false }] });
+    expect(snapshot.messages[1]).toMatchObject({ role: 'assistant', text: 'Working on it.', error: 'Stopped.', error_code: 'stopped', tool_calls: [{ name: 'update_block', ok: false }] });
     // The model was not asked again for the stopped message.
     expect(faux.state.callCount).toBe(1);
     await run(engine, 'client-msg-2', 'Go on');
@@ -321,6 +333,7 @@ describe('stopping', () => {
     await settled(engine);
     const answer = engine.snapshot('c').messages[1]!;
     expect(answer.error).toBe('Stopped.');
+    expect(answer.error_code).toBe('stopped');
     expect(answer.text.startsWith('word')).toBe(true);
     expect(answer.text.length).toBeLessThan(2000);
   });
@@ -378,6 +391,7 @@ describe('the limits of one message', () => {
     expect(snapshot.messages).toHaveLength(2);
     expect(snapshot.messages[1]!.text).toBe('');
     expect(snapshot.messages[1]!.error).toContain('limit of work for one message');
+    expect(snapshot.messages[1]!.error_code).toBe('run_limit');
   });
 
   it('start again with the next message', async () => {
@@ -547,5 +561,38 @@ describe('pictures', () => {
     const answer = engine.snapshot('c').messages.at(-1)!;
     expect(answer.text).toBe('Here they are.');
     expect(answer.media).toEqual([item('b'), item('a', { proposed: true })]);
+  });
+});
+
+describe('what the models have used', () => {
+  it('is told to the host when the conversation opens and as it grows, by model, matching the conversation\'s own usage', async () => {
+    const spent: ModelUsageTotal[][] = [];
+    const { engine, storage, host, faux } = await start([calls(['read_page']), fauxAssistantMessage('Done.'), fauxAssistantMessage('Again.')], { spent: totals => { spent.push(totals); } });
+    // A new conversation has used nothing: the host learns that before anything is added.
+    expect(spent).toEqual([[]]);
+    await run(engine, 'client-msg-1');
+    const usage = engine.snapshot('c').usage!.assistant;
+    expect(usage.requests).toBe(2);
+    const last = spent.at(-1)!;
+    expect(last).toHaveLength(1);
+    expect(last[0]).toMatchObject({ provider: faux.provider.id, model: 'm', requests: 2, input_tokens: usage.input_tokens, output_tokens: usage.output_tokens });
+    // The totals only grow, so the host can record the difference.
+    const requests = spent.map(totals => totals[0]?.requests ?? 0);
+    expect(requests).toEqual([...requests].sort((a, b) => a - b));
+
+    // An engine opened on the same storage starts by telling what the transcript already holds.
+    const reopened: ModelUsageTotal[][] = [];
+    const again = await ChatEngine.open(storage, { ...host, spent: totals => { reopened.push(totals); } });
+    open.push(again);
+    expect(reopened).toEqual([last]);
+    await run(again, 'client-msg-2');
+    expect(reopened.at(-1)![0]).toMatchObject({ requests: 3 });
+  });
+
+  it('a host that fails to count is reported and the answer is still given', async () => {
+    const { engine, reports } = await start([fauxAssistantMessage('Done.')], { spent: totals => { if (totals.length) throw new Error('ledger down'); } });
+    await run(engine, 'client-msg-1');
+    expect(engine.snapshot('c').messages.at(-1)!.text).toBe('Done.');
+    expect(reports.some(report => report.startsWith('chat/usage: ledger down'))).toBe(true);
   });
 });

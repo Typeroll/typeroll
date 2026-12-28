@@ -10,10 +10,13 @@ import { canRetryUpload, UPLOAD_RETRY_PHASE } from './publicationRetry';
  * Records that visitors see already, in lists that update at once, are not
  * counted as waiting but named beside it.
  */
+import { usePublishWords } from './publish-words';
 import { useState } from 'react';
 import { DeployButton } from './EditorStatus';
 import type { DeployProgress } from './useDeployProgress';
 import { customerQueueNotice } from '../lib/publishing/customer-messages';
+import { useContentLanguage, useContentT, withContentLabels, type ContentT } from './content-i18n';
+import { timeAgo } from './publish-words';
 
 interface Props {
   siteId: string;
@@ -27,20 +30,7 @@ interface Props {
   staticPreview?: boolean;
 }
 
-function relTime(iso: string | null): string {
-  if (!iso) return 'never';
-  const t = Date.parse(iso);
-  if (!t) return iso;
-  const diff = Date.now() - t;
-  const min = 60_000, hr = 60 * min, day = 24 * hr;
-  if (diff < min) return 'just now';
-  if (diff < hr) return `${Math.floor(diff / min)} min ago`;
-  if (diff < day) return `${Math.floor(diff / hr)} h ago`;
-  if (diff < 30 * day) return `${Math.floor(diff / day)} d ago`;
-  return new Date(t).toLocaleDateString();
-}
-
-export default function DeployBanner({
+function DeployBanner({
   siteId,
   pendingPages,
   pendingPartials,
@@ -50,6 +40,8 @@ export default function DeployBanner({
   distributing = false,
   staticPreview = false,
 }: Props) {
+  const t = useContentT(), language = useContentLanguage(), core = usePublishWords().core;
+  const relTime = (iso: string | null) => (iso ? timeAgo(iso, t, language, { floor: true, dateAfterDays: 30 }) : t('content.publish.time.never'));
   const [job, setJob] = useState<DeployProgress | null>(null);
   const failed = job?.status === 'failed';
   const active = job?.status === 'queued' || job?.status === 'running';
@@ -58,18 +50,18 @@ export default function DeployBanner({
   const pending = totalPending > 0;
   const accent = neverDeployed || pending || distributing || failed || active;
 
-  const headline = job?.serving?.state === 'live_unverified' ? 'The new publication is live — final verification is incomplete.'
-    : verificationFailed ? 'Publication needs attention — final verification is incomplete.'
-    : canRetryUpload(job) ? 'Publication needs attention — the site was built, but its upload stopped.'
-    : failed ? 'The latest publication failed.'
-    : active && (job?.phase === UPLOAD_RETRY_PHASE || job?.build_progress?.upload_recovery?.uploading_again) ? 'Publication in progress — uploading the built site again.'
-    : active ? (customerQueueNotice(job) ? 'Publication in progress — waiting to start.' : 'Publication in progress — waiting for verification.')
-    : distributing ? 'Distributing… The link will appear automatically when ready.' : neverDeployed
-    ? (staticPreview ? 'This version has no static preview. Use Preview site to review its saved content.' : 'This site has never been published.')
+  const headline = job?.serving?.state === 'live_unverified' ? t('content.publish.banner.live_unverified')
+    : verificationFailed ? t('content.publish.banner.verification_incomplete')
+    : canRetryUpload(job) ? t('content.publish.banner.upload_stopped')
+    : failed ? t('content.publish.banner.failed')
+    : active && (job?.phase === UPLOAD_RETRY_PHASE || job?.build_progress?.upload_recovery?.uploading_again) ? t('content.publish.banner.uploading_again')
+    : active ? (customerQueueNotice(job, core) ? t('content.publish.banner.waiting_to_start') : t('content.publish.banner.waiting_for_verification'))
+    : distributing ? t('content.publish.distributing_link') : neverDeployed
+    ? (staticPreview ? t('content.publish.banner.no_static_preview') : t('content.publish.banner.never_published'))
     : pending
-      ? staticPreview ? 'Saved changes are ready to preview.' : buildPendingLabel(pendingPages, pendingPartials)
-      : `${staticPreview ? 'Static preview' : 'Live site'} is up to date · last published ${relTime(lastDeployedAt)}.`;
-  const seen = visibleNow > 0 && !staticPreview && !failed && !active && !distributing ? `${visibleNow} changed ${visibleNow === 1 ? 'record is' : 'records are'} already visible in lists that update at once. Publishing updates search and other pages too.` : null;
+      ? staticPreview ? t('content.publish.banner.ready_to_preview') : buildPendingLabel(pendingPages, pendingPartials, t)
+      : t(staticPreview ? 'content.publish.banner.preview_up_to_date' : 'content.publish.banner.live_up_to_date', { time: relTime(lastDeployedAt) });
+  const seen = visibleNow > 0 && !staticPreview && !failed && !active && !distributing ? t('content.publish.banner.visible_now', { count: visibleNow }) : null;
 
   return (
     <div className={`deploy-banner ${accent ? 'deploy-banner--accent' : 'deploy-banner--quiet'}`}>
@@ -115,9 +107,11 @@ export default function DeployBanner({
   );
 }
 
-function buildPendingLabel(pages: number, partials: number): string {
+function buildPendingLabel(pages: number, partials: number, t: ContentT): string {
   const parts: string[] = [];
-  if (pages > 0) parts.push(`${pages} ${pages === 1 ? 'page' : 'pages'}`);
-  if (partials > 0) parts.push(`${partials} ${partials === 1 ? 'block' : 'blocks'}`);
-  return `${parts.join(' and ')} edited since the last publication. Visitors do not see the changes yet.`;
+  if (pages > 0) parts.push(t('content.publish.count.pages', { count: pages }));
+  if (partials > 0) parts.push(t('content.publish.count.blocks', { count: partials }));
+  return t('content.publish.banner.pending', { what: parts.join(t('content.publish.banner.and')) });
 }
+
+export default withContentLabels(DeployBanner);

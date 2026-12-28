@@ -2,6 +2,8 @@
 // assistant. The shapes are the API's (docs: api/chat): they say nothing
 // about the model provider or the engine that runs the conversation.
 
+import type { VisibilityFacts } from '../visibility';
+
 export interface ChatAttachmentRef {
   /** Address of the file in the site's Media library. */
   cdn_url: string;
@@ -43,6 +45,12 @@ export interface ChatActionVisibility {
   in_next_publication: boolean;
   /** True when part of the change is still an unsaved draft, which no publication includes. */
   unsaved_changes: boolean;
+  /**
+   * The write's whole answer without its sentences (everything lib/visibility.ts reads), kept so `message` can be
+   * said in full in the reader's language. Absent on actions stored before it was kept, and when the write's
+   * answer was incomplete or very large: those get the short form.
+   */
+  facts?: VisibilityFacts;
 }
 
 /** A change the assistant made, with the portal page where a person continues. */
@@ -88,6 +96,9 @@ export interface ChatToolCallSummary {
   error?: string;
 }
 
+/** Why an answer was not given: the person stopped it, the model gave none, or the run reached its limit of work. */
+export type ChatAnswerErrorCode = 'stopped' | 'no_answer' | 'run_limit';
+
 export interface ChatSnapshotMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -99,6 +110,8 @@ export interface ChatSnapshotMessage {
   media?: ChatMediaItem[];
   /** Why an answer could not be given; `text` is then empty. */
   error?: string;
+  /** Which of the server's own reasons `error` is. Absent when `error` is a model provider's own text. */
+  error_code?: ChatAnswerErrorCode;
   /** Set on an assistant message written after the reviewing model's remarks. */
   after_review?: boolean;
   /** What the reviewing model remarked on, one sentence each. */

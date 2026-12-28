@@ -10,11 +10,15 @@ import { listOrganizations, organizationMembership } from '../../../../lib/organ
 import { listHostingGroups } from '../../../../lib/publishing/hosting-groups';
 import { getSiteDomains } from '../../../../lib/publishing/domain-config';
 import { SiteMoveProposal, type ManagedOrganization } from '../../../../components/SiteMoveProposal';
+import { labelsFor, translator } from '../../../../i18n';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../lib/interface-language';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
 const { site, session, owner_org_id: orgId } = ctx;
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
 const membership = await organizationMembership(session.userId, orgId);
 if (!ctx.is_owner || membership?.role !== 'owner') return Astro.redirect(`/app/sites/${encodeURIComponent(site.id)}/settings`);
 const domains = site.publishing_mode === 'hosted' ? null : await getSiteDomains(orgId, site.id).catch(fallBack('move/getSiteDomains', null));
@@ -23,12 +27,12 @@ const managed = (await listOrganizations(session)).filter(item => item.id !== or
 const organizations: ManagedOrganization[] = await Promise.all(managed.slice(0, 50).map(async item => ({ id: item.id, name: item.name,
   groups: (await listHostingGroups(item.id).catch(fallBack('move/listHostingGroups', []))).map(group => ({ id: group.id, name: group.name })) })));
 ---
-<AppLayout title={`Move ${site.name}`} siteId={site.id}>
+<AppLayout title={t('site.move.title', { site: site.name })} siteId={site.id}>
   <div class="app-header">
     <div>
-      <p class="text-sm" style="margin: 0 0 4px;"><a href={`/app/sites/${encodeURIComponent(site.id)}/settings?section=advanced`}>Site settings</a></p>
-      <h1>Move {site.name} to another Organization</h1>
+      <p class="text-sm" style="margin: 0 0 4px;"><a href={`/app/sites/${encodeURIComponent(site.id)}/settings?section=advanced`}>{t('site.common.site_settings')}</a></p>
+      <h1>{t('site.move.heading', { site: site.name })}</h1>
     </div>
   </div>
-  <SiteMoveProposal client:load siteId={site.id} domain={domain} organizations={organizations} />
+  <SiteMoveProposal client:load siteId={site.id} domain={domain} organizations={organizations} labels={labelsFor(language, 'site.move.', 'site.common.', 'site.shared.transfer.')} />
 </AppLayout>

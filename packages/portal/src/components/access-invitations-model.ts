@@ -1,9 +1,25 @@
 // Pure helpers behind AccessInvitations.tsx: the roles in the order a page
 // offers them, the request a form sends and what the person reads about it.
 
-import { DEFAULT_GROUP_WORDS, withArticle, type AccessGroupWords } from '../lib/access-provider/group-words';
+import { DEFAULT_GROUP_WORDS, titled, withArticle, type AccessGroupWords } from '../lib/access-provider/group-words';
 import type { AccessInvitation, AccessInvitationRole } from '../lib/access-provider/contract';
 import { shortDate } from './members-model';
+import { clientTranslator, type ClientTranslator } from '../i18n/client';
+import english from '../i18n/catalogs/en/core.json' with { type: 'json' };
+
+/** The words of the shared parts; a page's own translator (i18n/index.ts) fits too. */
+export type CoreTranslator = ClientTranslator<keyof typeof english>;
+const ENGLISH: CoreTranslator = clientTranslator(english);
+
+/** Which sentence names the group: Core's own word, the word "workspace", or whatever else a provider calls it. */
+export function groupKind(words: AccessGroupWords): 'workspace' | 'access_group' | 'custom' {
+  const word = words.singular.toLowerCase();
+  return word === 'workspace' ? 'workspace' : word === DEFAULT_GROUP_WORDS.singular ? 'access_group' : 'custom';
+}
+
+/** Where the groups are managed: "Workspaces are managed in Example Accounts." */
+export const groupsManagedText = (words: AccessGroupWords, provider: string, t: CoreTranslator = ENGLISH): string =>
+  t(`core.invitations.groups_managed.${groupKind(words)}`, { groups: titled(words.plural), provider });
 
 export const accessInvitationsApi = (orgId: string) => `/api/orgs/${encodeURIComponent(orgId)}/access-invitations`;
 
@@ -22,8 +38,12 @@ export const administersOrganization = (role: AccessInvitationRole, group: strin
  * else null. The link's text is the middle part.
  */
 export interface OwnGroup { href: string | null }
-export const ownGroupText = (words: AccessGroupWords = DEFAULT_GROUP_WORDS) =>
-  ['To give access to only this Site, first ', `move it to ${withArticle(words.singular)} of its own`, '.'] as const;
+export function ownGroupText(words: AccessGroupWords = DEFAULT_GROUP_WORDS, t: CoreTranslator = ENGLISH): readonly [string, string, string] {
+  // The catalog marks the link with <a>…</a>, so each language puts it where it reads well.
+  const text = t(`core.invitations.own_group.${groupKind(words)}`, { group: withArticle(words.singular) });
+  const parts = /^(.*)<a>(.*)<\/a>(.*)$/s.exec(text);
+  return parts ? [parts[1]!, parts[2]!, parts[3]!] : ['', text, ''];
+}
 
 export interface InvitationForm { email: string; roleId: string; contentTypes: string[] }
 
@@ -38,17 +58,10 @@ export function nextRequest(previous: { form: InvitationForm; requestId: string 
   return previous && previous.form.email === form.email && previous.form.roleId === form.roleId && previous.form.contentTypes.join() === form.contentTypes.join() ? previous : { form, requestId: newId() };
 }
 
-const EMAIL_STATUS: Record<AccessInvitation['email_status'], (sent: string) => string> = {
-  sent: sent => `Sent ${sent}`,
-  pending: () => 'The email is being sent',
-  failed: () => 'The email could not be sent. Revoke the invitation and invite the person again.',
-  unknown: () => 'It is not known whether the email was sent',
-};
-
 /** The line under a pending invitation: how the mail went and how long the invitation is valid. */
-export function invitationDetail(invitation: AccessInvitation, locale?: string): string {
-  const status = EMAIL_STATUS[invitation.email_status](shortDate(invitation.created_at, locale)).trim();
-  return invitation.expires_at ? `${status}${status.endsWith('.') ? ' Valid' : ' · valid'} until ${shortDate(invitation.expires_at, locale)}` : status;
+export function invitationDetail(invitation: AccessInvitation, locale?: string, t: CoreTranslator = ENGLISH): string {
+  const status = t(`core.invitations.status.${invitation.email_status}`, { date: shortDate(invitation.created_at, locale) }).trim();
+  return invitation.expires_at ? t(status.endsWith('.') ? 'core.invitations.valid_sentence' : 'core.invitations.valid_inline', { status, date: shortDate(invitation.expires_at, locale) }) : status;
 }
 
 /** Newest first. */
@@ -56,10 +69,10 @@ export const pendingInvitations = <T extends AccessInvitation>(invitations: read
   invitations.filter(invitation => invitation.state === 'pending').sort((a, b) => b.created_at.localeCompare(a.created_at));
 
 /** What became of an invitation the person tried to revoke when that was refused or its answer was lost; null: still pending. */
-export function revokedOutcome(invitation: AccessInvitation | undefined): string | null {
-  if (!invitation) return 'The invitation no longer exists.';
+export function revokedOutcome(invitation: AccessInvitation | undefined, t: CoreTranslator = ENGLISH): string | null {
+  if (!invitation) return t('core.invitations.gone');
   if (invitation.state === 'pending') return null;
-  return { revoked: `The invitation to ${invitation.email} is revoked.`, accepted: `${invitation.email} has already accepted the invitation.`, expired: `The invitation to ${invitation.email} has expired.` }[invitation.state];
+  return t(`core.invitations.${invitation.state}`, { address: invitation.email });
 }
 
 export function invitationApiError(body: unknown, fallback: string): string {

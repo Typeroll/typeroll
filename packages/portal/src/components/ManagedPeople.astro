@@ -6,9 +6,11 @@
 // (AccessInvitations.tsx) and only roles and removals are left to the provider.
 import type { AccessProviderDescription } from '../lib/access-provider/contract';
 import type { ManagedPeople } from '../lib/access-provider/managed-people';
-import { ownGroupText, type OwnGroup } from './access-invitations-model';
-import { DEFAULT_GROUP_WORDS, titled } from '../lib/access-provider/group-words';
+import { groupsManagedText, ownGroupText, type OwnGroup } from './access-invitations-model';
+import { DEFAULT_GROUP_WORDS } from '../lib/access-provider/group-words';
 import { contentTypeLabels, type ContentTypeOption } from './ContentTypeChoice';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../lib/interface-language';
+import { translator } from '../i18n';
 
 interface Props {
   provider: AccessProviderDescription | null;
@@ -30,32 +32,34 @@ interface Props {
 }
 const { provider, people, title, empty, own, invitations = false, inviting, ownGroup, contentAccess } = Astro.props;
 const groupWords = provider?.group_label ?? DEFAULT_GROUP_WORDS;
-const ownText = ownGroupText(groupWords);
-const name = provider?.name ?? 'your identity provider';
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
+const ownText = ownGroupText(groupWords, t);
+const name = provider?.name ?? t('core.managed_people.provider_fallback');
 const manager = people.state !== 'not_allowed';
 ---
 <div class="stack managed-people" data-managed-people={people.state}>
   {own && (
     <section class="card stack-sm">
-      <h2>Your access</h2>
+      <h2>{t('core.managed_people.your_access')}</h2>
       <p><strong>{own.label}</strong>{own.detail && <span class="muted"> {own.detail}</span>}</p>
     </section>
   )}
   {!invitations && (
     <section class="card stack">
       <p>
-        People are invited and given roles in {name}.
-        {!manager && ' Ask an owner or administrator to change your access.'}
+        {t('core.managed_people.managed_in', { provider: name })}
+        {!manager && ` ${t('core.managed_people.ask_owner')}`}
       </p>
       {provider?.manage_url && (
-        <p><a class:list={['btn', !manager && 'btn--secondary']} href={provider.manage_url} rel="noopener">{manager ? `Manage members in ${name}` : `Open ${name}`}</a></p>
+        <p><a class:list={['btn', !manager && 'btn--secondary']} href={provider.manage_url} rel="noopener">{manager ? t('core.managed_people.manage_members', { provider: name }) : t('core.managed_people.open_provider', { provider: name })}</a></p>
       )}
     </section>
   )}
   {manager && (
     <section class="card stack" aria-labelledby="managed-people-title">
       <h2 id="managed-people-title">{title}{people.state === 'listed' && people.people.length > 0 && <span class="muted"> ({people.people.length})</span>}</h2>
-      {people.state !== 'listed' ? <p class="muted" role="status">The list cannot be shown right now.</p>
+      {people.state !== 'listed' ? <p class="muted" role="status">{t('core.managed_people.list_unavailable')}</p>
         : people.people.length === 0 ? <p class="muted">{empty}</p> : (
         <ul class="managed-people__list">
           {people.people.map(person => (
@@ -74,8 +78,8 @@ const manager = people.state !== 'not_allowed';
                   {person.detail && <span class="muted text-sm">{person.detail}</span>}
                   {person.content_types && contentAccess && (
                     <span class="text-sm" data-content-access={person.content_types.length ? 'chosen' : 'missing'}>
-                      {person.content_types.length ? contentTypeLabels(person.content_types, contentAccess.options) : 'No content types chosen yet, so they can only read.'}
-                      {' '}<a href={contentAccess.href(person.id)} aria-label={`Choose content for ${person.name}`}>{person.content_types.length ? 'Change' : 'Choose content'}</a>
+                      {person.content_types.length ? contentTypeLabels(person.content_types, contentAccess.options) : t('core.managed_people.no_types')}
+                      {' '}<a href={contentAccess.href(person.id)} aria-label={t('core.managed_people.choose_for', { name: person.name })}>{person.content_types.length ? t('core.managed_people.change') : t('core.managed_people.choose')}</a>
                     </span>
                   )}
                 </div>
@@ -84,18 +88,18 @@ const manager = people.state !== 'not_allowed';
           ))}
         </ul>
       )}
-      {people.state === 'listed' && <p class="muted text-sm">People who have not signed in to Typeroll yet are not listed.</p>}
-      {ownGroup && <p class="text-sm managed-people__own">{ownText[0]}{ownGroup.href ? <a href={ownGroup.href}>{ownText[1]}</a> : ownText[1]}{ownText[2]}{!ownGroup.href && ` ${titled(groupWords.plural)} are managed in ${name}.`}</p>}
+      {people.state === 'listed' && <p class="muted text-sm">{t('core.managed_people.not_listed')}</p>}
+      {ownGroup && <p class="text-sm managed-people__own">{ownText[0]}{ownGroup.href ? <a href={ownGroup.href}>{ownText[1]}</a> : ownText[1]}{ownText[2]}{!ownGroup.href && ` ${groupsManagedText(groupWords, name, t)}`}</p>}
     </section>
   )}
   <slot />
   {invitations && (
     <section class="card stack">
       {inviting && <p>{inviting}</p>}
-      {!manager && <p>Ask an owner or administrator to change your access.</p>}
+      {!manager && <p>{t('core.managed_people.ask_owner')}</p>}
       {manager && (provider?.manage_url
-        ? <p><a class="btn btn--secondary" href={provider.manage_url} rel="noopener">Change roles or remove people in {name}</a></p>
-        : <p>Roles are changed and people removed in {name}.</p>)}
+        ? <p><a class="btn btn--secondary" href={provider.manage_url} rel="noopener">{t('core.managed_people.change_roles_link', { provider: name })}</a></p>
+        : <p>{t('core.managed_people.roles_changed_in', { provider: name })}</p>)}
     </section>
   )}
 </div>

@@ -1,6 +1,9 @@
 import { useState } from 'react';
+import { useContentLanguage, useContentT, withContentLabels } from './content-i18n';
+import { dateLocale } from './publish-words';
 
-export default function SharePreviewLink({ siteId, versionId }: { siteId: string; versionId: string }) {
+function SharePreviewLink({ siteId, versionId }: { siteId: string; versionId: string }) {
+  const t = useContentT(), language = useContentLanguage();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false), [url, setUrl] = useState(''), [error, setError] = useState('');
   const [expiresAt, setExpiresAt] = useState(0);
@@ -18,10 +21,10 @@ export default function SharePreviewLink({ siteId, versionId }: { siteId: string
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}),
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Could not create the preview link.');
+      if (!response.ok) throw new Error(result.error || t('content.publish.share.create_failed'));
       setExpiresAt(Date.parse(result.expires_at));
       setUrl(new URL(result.url, window.location.origin).href);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not create the preview link.'); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : t('content.publish.share.create_failed')); }
     finally { setBusy(false); }
   }
   return <div className="card" style={{ marginBlock: '1rem' }}>
@@ -30,22 +33,22 @@ export default function SharePreviewLink({ siteId, versionId }: { siteId: string
         if (open) { setOpen(false); return; }
         setOpen(true);
         if (!url || !(expiresAt > Date.now())) void create();
-      }}>Share a preview</button>
-      <a href={'/api/sites/' + encodeURIComponent(siteId) + '/preview/browse/'} className="btn btn--secondary" target="_blank" rel="noopener noreferrer">Preview site</a>
+      }}>{t('content.publish.share.button')}</button>
+      <a href={'/api/sites/' + encodeURIComponent(siteId) + '/preview/browse/'} className="btn btn--secondary" target="_blank" rel="noopener noreferrer">{t('content.publish.preview_site')}</a>
     </div>
     {open && <div className="stack" style={{ marginTop: '1rem', maxWidth: '44rem' }}>
-      <p>Anyone with the link can review the saved version. Forms are simulated.</p>
-      {busy && <p role="status">Creating link…</p>}
-      {error && <div><p role="alert">{error}</p><button type="button" className="btn btn--secondary" onClick={() => void create()}>Try again</button></div>}
-      {url && <div role="status" className="stack"><p>Link ready. Expires at {new Date(expiresAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</p>
+      <p>{t('content.publish.share.intro')}</p>
+      {busy && <p role="status">{t('content.publish.share.creating')}</p>}
+      {error && <div><p role="alert">{error}</p><button type="button" className="btn btn--secondary" onClick={() => void create()}>{t('content.common.try_again')}</button></div>}
+      {url && <div role="status" className="stack"><p>{t('content.publish.share.ready', { time: new Date(expiresAt).toLocaleTimeString(dateLocale(language) ?? [], { hour: 'numeric', minute: '2-digit' }) })}</p>
         <div className="share-preview__link">
-          <input className="share-preview__address" aria-label="Preview link" readOnly value={url} onFocus={event => event.currentTarget.select()} />
-          <button type="button" className="btn btn--secondary" onClick={() => void copy()}>{copied ? 'Copied' : 'Copy link'}</button>
+          <input className="share-preview__address" aria-label={t('content.publish.share.link_label')} readOnly value={url} onFocus={event => event.currentTarget.select()} />
+          <button type="button" className="btn btn--secondary" onClick={() => void copy()}>{copied ? t('content.common.copied') : t('content.publish.share.copy')}</button>
         </div>
-        {copyFailed && <p role="alert">Could not copy. Select the link and copy it yourself.</p>}
+        {copyFailed && <p role="alert">{t('content.publish.share.copy_failed')}</p>}
         <div className="row" style={{ flexWrap: 'wrap' }}>
-          <a href={url} target="_blank" rel="noopener noreferrer">Open shared preview</a>
-          <button type="button" className="btn btn--secondary" onClick={() => void create()}>Create a fresh link</button>
+          <a href={url} target="_blank" rel="noopener noreferrer">{t('content.publish.share.open')}</a>
+          <button type="button" className="btn btn--secondary" onClick={() => void create()}>{t('content.publish.share.fresh')}</button>
         </div>
       </div>}
     </div>}
@@ -56,3 +59,5 @@ export default function SharePreviewLink({ siteId, versionId }: { siteId: string
     `}</style>
   </div>;
 }
+
+export default withContentLabels(SharePreviewLink);

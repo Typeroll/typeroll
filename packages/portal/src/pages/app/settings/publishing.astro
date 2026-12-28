@@ -3,18 +3,21 @@ import AppLayout from '../../../layouts/AppLayout.astro';
 import PublishingTabs from '../../../components/PublishingTabs';
 import { publishingAdmin } from '../../../lib/publishing/http';
 import { organizationMembership } from '../../../lib/organization-session';
+import { orgPage } from '../../../lib/org-page';
+import { segments } from '../../../components/org-i18n';
 
 const guard = await publishingAdmin(Astro);
 if (!guard.ok) return guard.response;
 Astro.response.headers.set('Cache-Control', 'no-store');
 const organization = await organizationMembership(guard.value.userId, guard.value.orgId);
 // OAuth callbacks return with ?github= or ?cloudflare=; open the tab that shows the result.
+const { t, labels } = orgPage(Astro, 'core.common.', 'core.hosting.', 'core.domains.', 'core.domain_guide.', 'core.domain_setup.', 'core.domain_status.', 'core.domain_onboarding.', 'core.connection_menu.', 'core.cloudflare.', 'core.cloudflare_update.', 'core.github_return.', 'core.publish.queue.');
 const initialTab = Astro.url.searchParams.has('cloudflare') ? 'cloudflare' : 'github';
 ---
-<AppLayout title="Publishing">
-  <div class="app-header"><h1>Publishing</h1></div>
-  <p>GitHub and Cloudflare connections for <strong>{organization?.name ?? 'your organization'}</strong>.</p>
-  <p class="muted" style="max-width: 760px;">Connect once for all sites in your organization. You can edit, save and share temporary previews before completing publishing setup.</p>
-  <p class="muted" style="max-width: 760px; margin-bottom: 1.5rem;">Clients manage their domain’s DNS records in Typeroll under <a href="/app/settings/dns">Site DNS</a>.</p>
-  <PublishingTabs initialTab={initialTab} refreshAfterCloudflareReturn={Astro.url.searchParams.get('cloudflare') === 'connected'} client:load />
+<AppLayout title={t('org.publishing.title')}>
+  <div class="app-header"><h1>{t('org.publishing.title')}</h1></div>
+  <p>{segments(t('org.publishing.intro')).map(part => part.slot === 'organization' ? <strong>{organization?.name ?? t('org.common.your_organization')}</strong> : part.text)}</p>
+  <p class="muted" style="max-width: 760px;">{t('org.publishing.intro_once')}</p>
+  <p class="muted" style="max-width: 760px; margin-bottom: 1.5rem;">{segments(t('org.publishing.intro_dns')).map(part => part.slot === 'link' ? <a href="/app/settings/dns">{t('org.dns.title')}</a> : part.text)}</p>
+  <PublishingTabs initialTab={initialTab} refreshAfterCloudflareReturn={Astro.url.searchParams.get('cloudflare') === 'connected'} labels={labels} client:load />
 </AppLayout>

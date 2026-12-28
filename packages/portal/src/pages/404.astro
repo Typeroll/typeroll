@@ -6,21 +6,25 @@
 import MarketingLayout from '../layouts/MarketingLayout.astro';
 import { isPreviewHost } from '../lib/preview-origin';
 import { notFoundWayBack } from '../lib/portal-not-found';
+import { corePage } from '../i18n/core-page';
+import { around } from '../i18n/around';
 
 const way = notFoundWayBack(Astro.url.pathname, isPreviewHost(Astro.url));
 if (way.plain) return new Response('Not found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
 Astro.response.status = 404;
+const { t } = corePage(Astro);
+const [beforePath, afterPath] = around(t('core.not_found.body'), 'path');
 const siteHref = way.siteId ? `/app/sites/${encodeURIComponent(way.siteId)}` : undefined;
 ---
-<MarketingLayout title="Page not found — Typeroll">
+<MarketingLayout title={t('core.not_found.title')}>
   <section class="container--narrow not-found" style="padding: 4rem 1.5rem;">
     <div class="card stack">
-      <h1 style="font-size: 1.5rem;">Page not found</h1>
-      <p>There is no page at <code class="not-found__path">{Astro.url.pathname}</code>. The address may be mistyped, or the page has moved.</p>
+      <h1 style="font-size: 1.5rem;">{t('core.not_found.heading')}</h1>
+      <p>{beforePath}<code class="not-found__path">{Astro.url.pathname}</code>{afterPath}</p>
       <div class="not-found__actions">
-        {siteHref && way.settings && <a class="btn" href={`${siteHref}/settings`}>Open Site settings</a>}
-        {siteHref && <a class:list={['btn', way.settings && 'btn--secondary']} href={siteHref}>Go to the site's Overview</a>}
-        <a class:list={['btn', siteHref && 'btn--secondary']} href="/app">Go to your sites</a>
+        {siteHref && way.settings && <a class="btn" href={`${siteHref}/settings`}>{t('core.not_found.open_site_settings')}</a>}
+        {siteHref && <a class:list={['btn', way.settings && 'btn--secondary']} href={siteHref}>{t('core.not_found.site_overview')}</a>}
+        <a class:list={['btn', siteHref && 'btn--secondary']} href="/app">{t('core.not_found.your_sites')}</a>
       </div>
     </div>
   </section>

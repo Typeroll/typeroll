@@ -8,6 +8,9 @@
 //
 // Browser-safe: no Node imports.
 
+import { words, type Words } from '../../i18n/model-words';
+import { TOKEN_ENGLISH } from '../../i18n/shared/token';
+
 export type CloudflareTokenPermissionLevel = 'account' | 'zone';
 /**
  * required: every connection, checked or used from the first publication.
@@ -58,6 +61,17 @@ export const CLOUDFLARE_TOKEN_PERMISSIONS: CloudflareTokenPermission[] = [
   { level: 'account', name: 'Account Analytics', access: 'Read', need: 'optional', scopes: ['account-analytics.read'],
     purpose: 'Read Web Analytics reports for Insights' },
 ];
+
+const PURPOSE_KEYS = new Map((Object.entries(TOKEN_ENGLISH) as Array<[keyof typeof TOKEN_ENGLISH, string]>).filter(([key]) => key.startsWith('org.shared.token.purpose.')).map(([key, text]) => [text, key]));
+
+/**
+ * What a permission is for, in the person's language. The permission's own name and level stay as the
+ * Cloudflare dashboard writes them. A purpose without words (i18n/shared/token.ts) reads as written above.
+ */
+export function tokenPermissionPurpose(permission: Pick<CloudflareTokenPermission, 'purpose'>, t: Words<typeof TOKEN_ENGLISH> = words(TOKEN_ENGLISH)): string {
+  const key = PURPOSE_KEYS.get(permission.purpose);
+  return key ? t(key) : permission.purpose;
+}
 
 /** "Zone: Read", as the token forms and messages write a permission. */
 export const tokenPermissionLabel = (permission: Pick<CloudflareTokenPermission, 'name' | 'access'>) => `${permission.name}: ${permission.access}`;

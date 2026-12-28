@@ -5,6 +5,9 @@ import PackageExport from '../../../../../components/PackageExport.tsx';
 import { loadSiteContext } from '../../../../../lib/access';
 import { vstore } from '../../../../../lib/version-store';
 import { defaultSiteSettings, isArchivedSite } from '@typeroll/shared';
+import { labelsFor, translator } from '../../../../../i18n';
+import { SHARED_LABELS } from '../../../../../i18n/shared-labels';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../lib/interface-language';
 
 // Typeroll packages (.typeroll): import one into the site, or export the
 // site's templates and parts, or the whole site. Importing and exporting
@@ -19,20 +22,24 @@ const canEdit = ctx.permission !== 'read' && !archived;
 const isAdmin = ctx.permission === 'admin' && !archived;
 // The whole look, fonts and settings pages on import are design work (an administrator or builder).
 const canDesign = ctx.design && !archived;
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
+// The file ending is set as code inside the sentence.
+const [introBefore = '', introAfter = ''] = t('site.packages.intro').split('{file}');
+const labels = labelsFor(language, 'site.packages.', 'site.common.', 'site.shared.export.', ...SHARED_LABELS.packages);
 ---
-<AppLayout title={`Packages — ${site.name}`} siteId={site.id}>
+<AppLayout title={`${t('site.packages.title')} — ${site.name}`} siteId={site.id}>
   <div class="app-header">
     <div>
-      <h1>Packages</h1>
+      <h1>{t('site.packages.title')}</h1>
       <p class="muted" style="max-width: 760px;">
-        A package is a <code>.typeroll</code> file with block templates, sections, page templates, global blocks, styles and fonts,
-        or a whole site. It belongs to no Organization: anyone can import one into their own site, and you can pass on what you build here.
+        {introBefore}<code>.typeroll</code>{introAfter}
       </p>
     </div>
   </div>
   <div class="pk-page">
-    <PackageImport client:load siteId={site.id} canEdit={canEdit} isAdmin={canDesign} />
-    <PackageExport client:load siteId={site.id} canEdit={canEdit} isAdmin={isAdmin} language={settings.language} />
+    <PackageImport client:load siteId={site.id} canEdit={canEdit} isAdmin={canDesign} labels={labels} />
+    <PackageExport client:load siteId={site.id} canEdit={canEdit} isAdmin={isAdmin} language={settings.language} labels={labels} />
   </div>
 
   <style is:global>

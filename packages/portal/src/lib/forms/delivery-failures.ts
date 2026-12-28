@@ -33,6 +33,10 @@ import { DeliveryError, sendApplicationEmail } from '../email/delivery';
 import { logFailure, logWarning } from '../runtime/error-log';
 import { rateLimit, rateLimitPath } from '../rate-limit';
 import { sendAccountMail } from '../identity/account-mail';
+import type { InterfaceLanguage } from '@typeroll/shared';
+import { translator } from '../../i18n';
+import { siteMailLanguage } from '../mail-language';
+import { formSiteLanguage } from './default-texts';
 import { restrictRecipients } from '../email/recipient-policy';
 
 export const FAILURE_STAGES = ['ticket', 'security_check', 'submit'] as const;
@@ -285,18 +289,45 @@ export function describeFailureKinds(window: FailureWindow): string {
  * the answers were sent and are kept as spam.
  */
 export function describeFailureConsequences(window: FailureWindow): string[] {
-  const reasons = window.by_reason, out: string[] = [];
+  return failureConsequences(window).map(consequence => CONSEQUENCE_TEXT[consequence]);
+}
+
+const CONSEQUENCE_TEXT = {
+  unsent: 'Where the form could not reach the form service or got an error from it, nothing was sent or stored: those attempts are not among the submissions.',
+  maybe_arrived: 'Where the form got no answer in time, the submission may have arrived all the same: look for it among the submissions.',
+  spam_check: 'Where the spam check failed, a form with one step was still sent without the check: those answers are under Spam, and you can release them there. A form with several steps was not sent.',
+} as const;
+
+function failureConsequences(window: FailureWindow): Array<keyof typeof CONSEQUENCE_TEXT> {
+  const reasons = window.by_reason, out: Array<keyof typeof CONSEQUENCE_TEXT> = [];
   const count = (test: (reason: string) => boolean) => Object.entries(reasons).reduce((sum, [reason, n]) => sum + (test(reason) ? n ?? 0 : 0), 0);
   if (count(reason => reason.startsWith('ticket.') || (reason.startsWith('submit.') && reason !== 'submit.timeout'))) {
-    out.push('Where the form could not reach the form service or got an error from it, nothing was sent or stored: those attempts are not among the submissions.');
+    out.push('unsent');
   }
   if (count(reason => reason === 'submit.timeout')) {
-    out.push('Where the form got no answer in time, the submission may have arrived all the same: look for it among the submissions.');
+    out.push('maybe_arrived');
   }
   if (count(reason => reason.startsWith('security_check.'))) {
-    out.push('Where the spam check failed, a form with one step was still sent without the check: those answers are under Spam, and you can release them there. A form with several steps was not sent.');
+    out.push('spam_check');
   }
   return out;
+}
+
+/** The notice to an owner or administrator, in their language (`system.email.form_failure.*`; English is the text this file always wrote). */
+function failureNotice(language: InterfaceLanguage, name: string, failures: FormDeliveryFailures, recent: FailureWindow, link: string | null): { subject: string; body: string } {
+  const t = translator(language);
+  const kinds = FAILURE_KINDS.filter(kind => recent.by_kind[kind]).map(kind => t(`system.email.form_failure.kind.${kind}`, { count: recent.by_kind[kind]! })).join('; ');
+  return {
+    subject: t('system.email.form_failure.subject', { name }),
+    body: [
+      `${t('system.email.form_failure.attempts', { count: recent.total, name, kinds })} ${t('system.email.form_failure.reports', { count: failures.last_24_hours.total })}`,
+      t('system.email.form_failure.counted'),
+      ...failureConsequences(recent).map(consequence => t(`system.email.form_failure.consequence.${consequence}`)),
+      t('system.email.form_failure.advice'),
+      ...(link ? [t('system.email.form_failure.link', { url: link })] : []),
+      t('system.email.form_failure.limit'),
+    ].join('\n\n'),
+  };
 }
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -400,20 +431,15 @@ export async function notifyFormFailures(orgId: string, siteId: string, formId: 
     const portal = (process.env.PORTAL_PUBLIC_URL ?? '').replace(/\/$/, '');
     const day = new Date(now).toISOString().slice(0, 10);
     const name = form?.name ?? formId;
-    const subject = `Attempts to send the form "${name}" failed`;
-    const body = [
-      `${attempts(recent.total)} to send the form "${name}" failed within the last hour: ${describeFailureKinds(recent)}. In the last 24 hours ${failures.last_24_hours.total === 1 ? 'there was 1 report' : `there were ${failures.last_24_hours.total} reports`}.`,
-      'The visitors\' browsers reported it. An attempt is counted each time: one visitor who tries twice is two attempts, but only the first from an address in an hour counts toward this message.',
-      ...describeFailureConsequences(recent),
-      'A form that cannot reach the form service is usually stopped by the visitor\'s own network or content blocker, but several reports in a short time can also mean that the form service or the spam check is unavailable. Send the form yourself from its page to check.',
-      ...(portal ? [`Form: ${portal}/app/sites/${siteId}/forms/${formId}`] : []),
-      'You get at most one of these messages per form in 24 hours.',
-    ].join('\n\n');
+    const link = portal ? `${portal}/app/sites/${siteId}/forms/${formId}` : null;
+    // Each person reads it in their own language, else in the Site's (lib/mail-language.ts).
+    const siteLanguage = people.length ? await formSiteLanguage(orgId, siteId) : null;
     let sent = 0, configured = true, failed = false;
     for (const person of people) {
       try {
+        const notice = failureNotice(await siteMailLanguage({ recipientUserId: person.user_id, siteLanguage }), name, failures, recent, link);
         const receipt = await send({ orgId, siteId, installationId: 'core-form-failures' }, {
-          idempotency_key: hash(JSON.stringify(['form-failures', orgId, siteId, formId, day, person.user_id])), to: person.email!, subject, text: body,
+          idempotency_key: hash(JSON.stringify(['form-failures', orgId, siteId, formId, day, person.user_id])), to: person.email!, subject: notice.subject, text: notice.body,
         });
         // An uncertain send is not repeated (email/delivery.ts); only a definite failure counts as one.
         if (receipt.status === 'failed') failed = true; else sent++;

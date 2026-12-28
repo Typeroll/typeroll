@@ -14,6 +14,9 @@ import { organizationMembership } from '../../../lib/organization-session';
 import { getSiteTransfer, listSiteTransfers } from '../../../lib/site-transfer/service';
 import { roleCanManageOrganization } from '@typeroll/shared';
 import { accessProviderDescription, externalAccessActive } from '../../../lib/access-provider';
+import { labelsFor, type MessageKey } from '../../../i18n';
+import { orgPage } from '../../../lib/org-page';
+import { segments } from '../../../components/org-i18n';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 const session = await getSession(Astro.cookies);
@@ -35,45 +38,45 @@ for (const transfer of transfers.filter(item => open.has(item.status) && !item.m
   details.set(transfer.id, await getSiteTransfer(transfer.id, orgId).catch(fallBack('transfers/getSiteTransfer', {})) as Record<string, any>);
 }
 const highlighted = Astro.url.searchParams.get('transfer');
-const date = (value: string | null | undefined) => value ? new Date(value).toLocaleDateString('en-GB', { dateStyle: 'medium' }) : '';
-const STATUS: Record<string, string> = {
-  pending: 'Waiting for the receiver', executing: 'Moving', completed: 'Completed', declined: 'Declined', cancelled: 'Cancelled', expired: 'Expired',
-};
-const CLEANUP: Record<string, string> = {
-  in_progress: 'Removing what is left with the sender', waiting_for_target: 'Waiting until the receiver serves the site', remaining: 'Some items remain with the sender', clean: 'Nothing is left with the sender',
-};
-const ITEM: Record<string, string> = { pending: 'Pending', waiting: 'Waiting', removed: 'Removed', remaining: 'Remaining', not_applicable: 'Nothing to remove' };
+const { t, locale, language } = orgPage(Astro);
+// The words the page's script shows (lib/site-transfer-form.ts); English is in the script itself.
+const scriptLabels = language === 'en' ? undefined : JSON.stringify(labelsFor(language, 'site.shared.transfer.'));
+const date = (value: string | null | undefined) => value ? new Date(value).toLocaleDateString(locale, { dateStyle: 'medium' }) : '';
+/** A word of the catalog for a state the API names, or the API's own value for one this page does not know. */
+const word = (prefix: string, known: string[], value: string) => known.includes(value) ? t(`${prefix}${value}` as MessageKey) : value;
+const status = (value: string) => word('org.transfers.status_', ['pending', 'executing', 'completed', 'declined', 'cancelled', 'expired'], value);
+const cleanup = (value: string) => word('org.transfers.cleanup_', ['in_progress', 'waiting_for_target', 'remaining', 'clean'], value);
+const itemStatus = (value: string) => word('org.transfers.item_', ['pending', 'waiting', 'removed', 'remaining', 'not_applicable'], value);
 const bytes = (value: number) => value >= 1_048_576 ? `${(value / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(value / 1024))} KB`;
 const endpoint = (id: string) => `/api/orgs/${encodeURIComponent(orgId)}/site-transfers/${encodeURIComponent(id)}`;
 const lists = (inventory: any) => [
-  ['Moves', inventory?.moves], ['Stays with the sender', inventory?.stays], ['Revoked', inventory?.revoked], ['The receiver connects again', inventory?.needs_reconnect],
-  ['Backed up before anything moves', inventory?.backup], ['Removed from the sender afterwards', inventory?.removed_from_source],
+  [t('org.transfers.list_moves'), inventory?.moves], [t('org.transfers.list_stays'), inventory?.stays], [t('org.transfers.list_revoked'), inventory?.revoked], [t('org.transfers.list_reconnect'), inventory?.needs_reconnect],
+  [t('org.transfers.list_backup'), inventory?.backup], [t('org.transfers.list_removed'), inventory?.removed_from_source],
 ].filter(([, items]) => Array.isArray(items) && items.length) as Array<[string, Array<{ message: string }>]>;
 ---
-<AppLayout title="Site transfers">
+<AppLayout title={t('org.transfers.title')}>
   <div class="app-header">
     <div>
-      <h1>Site transfers</h1>
+      <h1>{t('org.transfers.title')}</h1>
       <p class="muted" style="max-width: 720px;">
-        Sites moving between <strong>{membership?.name ?? 'your organization'}</strong> and other Organizations. An owner
-        proposes a transfer under a site’s <em>Settings › Advanced</em>; an owner or administrator of the receiving
-        Organization accepts it here. Your Organization id is <code>{orgId}</code>.
+        {segments(t('org.transfers.intro')).map(part => part.slot === 'organization' ? <strong>{membership?.name ?? t('org.common.your_organization')}</strong>
+          : part.slot === 'where' ? <em>{t('org.transfers.intro_where')}</em> : part.slot === 'id' ? <code>{orgId}</code> : part.text)}
       </p>
     </div>
   </div>
 
   {!manager && (
     <section class="card" style="max-width: 860px;" data-transfers-not-allowed>
-      <p style="margin: 0 0 6px;">Only owners and administrators of this Organization see and accept its site transfers.</p>
+      <p style="margin: 0 0 6px;">{t('org.transfers.managers_only')}</p>
       <p class="muted text-sm" style="margin: 0;">
-        Roles are managed in {provider?.name ?? 'your identity provider'}.
-        {provider?.manage_url && <> Ask an owner, or <a href={provider.manage_url} rel="noopener">open {provider.name}</a> to check your role.</>}
+        {t('org.transfers.roles_managed_in', { provider: provider?.name ?? t('org.members.your_identity_provider') })}
+        {provider?.manage_url && <> {segments(t('org.transfers.ask_owner')).map(part => part.slot === 'link' ? <a href={provider.manage_url} rel="noopener">{t('org.transfers.open_provider', { provider: provider.name })}</a> : part.text)}</>}
       </p>
     </section>
   )}
-  {manager && transfers.length === 0 && <section class="card" style="max-width: 860px;"><p class="muted text-sm" style="margin: 0;">No site transfers yet.</p></section>}
+  {manager && transfers.length === 0 && <section class="card" style="max-width: 860px;"><p class="muted text-sm" style="margin: 0;">{t('org.transfers.none')}</p></section>}
 
-  <div class="stack" style="max-width: 860px;">
+  <div class="stack" style="max-width: 860px;" data-transfer-labels data-labels={scriptLabels}>
     {transfers.map(transfer => {
       const incoming = transfer.direction === 'incoming';
       const info = details.get(transfer.id) ?? {};
@@ -86,22 +89,22 @@ const lists = (inventory: any) => [
           data-transfer-hosts={(transfer.cleanup?.served_hosts ?? []).join(', ')}>
           <div class="site-transfer__head">
             <h2 style="font-size: 1.0625rem; margin: 0;">{transfer.source.site_name}</h2>
-            <span class="muted text-sm">{transfer.status === 'executing' && transfer.cancel_requested ? 'Being cancelled' : STATUS[transfer.status] ?? transfer.status}</span>
+            <span class="muted text-sm">{transfer.status === 'executing' && transfer.cancel_requested ? t('org.transfers.being_cancelled') : status(transfer.status)}</span>
           </div>
           <p class="text-sm" style="margin: 0;">
             {incoming
-              ? <>From <strong>{transfer.source.organization_id}</strong> to this Organization.</>
-              : <>To <strong>{transfer.target.organization_name}</strong> (<code>{transfer.target.organization_id}</code>).</>}
-            {' '}Form submissions: {transfer.submissions === 'follow' ? 'move with the site' : 'exported for the sender, then deleted'}.
-            {' '}Proposed {date(transfer.created_at)}{transfer.status === 'pending' && <>, expires {date(transfer.expires_at)}</>}.
-            {transfer.close_reason && <> Reason: {transfer.close_reason}</>}
+              ? segments(t('org.transfers.from')).map(part => part.slot === 'organization' ? <strong>{transfer.source.organization_id}</strong> : part.text)
+              : segments(t('org.transfers.to')).map(part => part.slot === 'organization' ? <strong>{transfer.target.organization_name}</strong> : part.slot === 'id' ? <code>{transfer.target.organization_id}</code> : part.text)}
+            {' '}{transfer.submissions === 'follow' ? t('org.transfers.submissions_follow') : t('org.transfers.submissions_export')}
+            {' '}{transfer.status === 'pending' ? t('org.transfers.proposed_expires', { date: date(transfer.created_at), expires: date(transfer.expires_at) }) : t('org.transfers.proposed', { date: date(transfer.created_at) })}
+            {transfer.close_reason && <> {t('org.transfers.reason', { reason: transfer.close_reason })}</>}
           </p>
           {transfer.move_domain && (
-            <p class="text-sm" style="margin: 0;"><a class="btn" href={`/app/settings/transfers/${encodeURIComponent(transfer.id)}`}>{transfer.status === 'pending' && incoming ? 'Review and accept' : 'Open the move'}</a></p>
+            <p class="text-sm" style="margin: 0;"><a class="btn" href={`/app/settings/transfers/${encodeURIComponent(transfer.id)}`}>{transfer.status === 'pending' && incoming ? t('org.transfers.review_accept') : t('org.transfers.open_move')}</a></p>
           )}
           {transfer.status === 'pending' && (
             <details open={incoming && !transfer.move_domain}>
-              <summary class="text-sm">What the transfer moves, keeps and revokes</summary>
+              <summary class="text-sm">{t('org.transfers.what_moves')}</summary>
               {lists(transfer.inventory).map(([heading, items]) => (
                 <div class="stack" style="margin-top: .5rem;">
                   <h3 class="site-transfer__heading">{heading}</h3>
@@ -111,7 +114,7 @@ const lists = (inventory: any) => [
             </details>
           )}
           {transfer.status === 'pending' && info.inventory_changed && (
-            <p class="text-sm lifecycle-notice--error" style="margin: 0;">The site changed since it was proposed. {incoming ? 'Ask the sender to cancel and propose it again.' : 'Cancel and propose it again.'}</p>
+            <p class="text-sm lifecycle-notice--error" style="margin: 0;">{incoming ? t('org.transfers.changed_incoming') : t('org.transfers.changed_outgoing')}</p>
           )}
           {transfer.status === 'pending' && Array.isArray(info.current_blockers) && info.current_blockers.length > 0 && (
             <ul class="text-sm site-transfer__list lifecycle-notice--error">{info.current_blockers.map((blocker: { message: string }) => <li>{blocker.message}</li>)}</ul>
@@ -119,70 +122,70 @@ const lists = (inventory: any) => [
           {transfer.status === 'pending' && incoming && requirements && (
             <div class="stack text-sm">
               {!requirements.site_id_available && (
-                <label>The site id <code>{requirements.site_id}</code> is taken here. New site id
+                <label>{segments(t('org.transfers.site_id_taken')).map(part => part.slot === 'id' ? <code>{requirements.site_id}</code> : part.text)}
                   <input type="text" value={requirements.suggested_site_id ?? ''} autocomplete="off" spellcheck="false" data-transfer-site-id />
                 </label>
               )}
               {requirements.hosting_groups?.length > 1 && (
-                <label>Hosting Group
+                <label>{t('org.transfers.hosting_group')}
                   <select data-transfer-group>
-                    <option value="">Default</option>
+                    <option value="">{t('org.transfers.default')}</option>
                     {requirements.hosting_groups.map((group: { id: string; name: string }) => <option value={group.id}>{group.name}</option>)}
                   </select>
                 </label>
               )}
               {requirements.media_copy_needed && !requirements.target_media_storage_ready && (
-                <p class="lifecycle-notice--error" style="margin: 0;">The site’s files must be copied into your media storage. Connect it under <a href="/app/settings/publishing">Publishing</a> first.</p>
+                <p class="lifecycle-notice--error" style="margin: 0;">{segments(t('org.transfers.media_storage_needed')).map(part => part.slot === 'link' ? <a href="/app/settings/publishing">{t('org.publishing.title')}</a> : part.text)}</p>
               )}
             </div>
           )}
           {execution && transfer.status === 'executing' && execution.step === 'move_domain' && !transfer.cancel_requested && (
-            <p class="text-sm" style="margin: 0;">The domain moves first. The site stays with the sender until it is handed over.</p>
+            <p class="text-sm" style="margin: 0;">{t('org.transfers.domain_first')}</p>
           )}
           {execution && transfer.status === 'executing' && (execution.step !== 'move_domain' || transfer.cancel_requested) && (
             <p class="text-sm" style="margin: 0;">
               {transfer.cancel_requested
-                ? <>Cancelled by request: the receiver’s copy is being removed and the site unfrozen here.</>
-                : <>Step: {execution.step.replace(/_/g, ' ')} · {execution.counts.copied} records copied. Typeroll continues by itself; the site stays frozen until it has finished.</>}
-              {execution.waiting && <> Waiting: {execution.waiting.message}</>}
+                ? t('org.transfers.cancelled_by_request')
+                : t('org.transfers.step', { step: execution.step.replace(/_/g, ' '), copied: execution.counts.copied })}
+              {execution.waiting && <> {t('org.transfers.waiting', { message: execution.waiting.message })}</>}
             </p>
           )}
           {transfer.held_posts && transfer.held_posts.held > 0 && (
             <p class="text-sm" style="margin: 0;">
-              Form posts received while the site moved: {transfer.held_posts.held}, {transfer.held_posts.delivered} delivered{transfer.held_posts.failed ? <>, <span class="lifecycle-notice--error">{transfer.held_posts.failed} refused by the form</span></> : ''}.
+              {t('org.transfers.held_posts', { held: transfer.held_posts.held, delivered: transfer.held_posts.delivered })}{transfer.held_posts.failed ? <>, <span class="lifecycle-notice--error">{t('org.transfers.held_refused', { failed: transfer.held_posts.failed })}</span></> : ''}.
             </p>
           )}
           {transfer.backup && (
             <p class="text-sm" style="margin: 0;">
-              Backup: {transfer.backup.status === 'verified'
-                ? <>{transfer.backup.documents} documents and {transfer.backup.media_objects} media files ({bytes(transfer.backup.bytes)}), checked. Kept until {date(transfer.backup.expires_at)}.</>
-                : transfer.backup.status === 'deleted' ? <>deleted at the end of its retention.</>
-                : transfer.backup.status === 'failed' ? <span class="lifecycle-notice--error">did not check out ({transfer.backup.problems.slice(0, 2).join(' ')}). Nothing has moved; continue to take it again.</span>
-                : <>being taken.</>}
+              {t('org.transfers.backup_label')} {transfer.backup.status === 'verified'
+                ? t('org.transfers.backup_verified', { documents: transfer.backup.documents, media: transfer.backup.media_objects, size: bytes(transfer.backup.bytes), date: date(transfer.backup.expires_at) })
+                : transfer.backup.status === 'deleted' ? t('org.transfers.backup_deleted')
+                : transfer.backup.status === 'failed' ? <span class="lifecycle-notice--error">{t('org.transfers.backup_failed', { problems: transfer.backup.problems.slice(0, 2).join(' ') })}</span>
+                : t('org.transfers.backup_taking')}
             </p>
           )}
           {transfer.verification && transfer.verification.status !== 'in_progress' && (
             <details open={transfer.verification.status === 'failed'}>
               <summary class:list={['text-sm', transfer.verification.status === 'failed' && 'lifecycle-notice--error']}>
-                Verification {transfer.verification.status === 'passed' ? 'passed' : 'failed'} (attempt {transfer.verification.attempt})
+                {transfer.verification.status === 'passed' ? t('org.transfers.verification_passed', { attempt: transfer.verification.attempt }) : t('org.transfers.verification_failed', { attempt: transfer.verification.attempt })}
               </summary>
               <ul class="text-sm site-transfer__list" style="margin-top: .5rem;">
-                {Object.entries(transfer.verification.collections).map(([name, counts]) => <li>{name}: {counts.matched} of {counts.source} match{counts.missing ? `, ${counts.missing} missing` : ''}{counts.mismatched ? `, ${counts.mismatched} differ` : ''}</li>)}
-                <li>Media files: {transfer.verification.media.matched} of {transfer.verification.media.source_objects} present in the receiver’s storage{transfer.verification.media.note ? ` (${transfer.verification.media.note})` : ''}</li>
-                <li>Site members: {transfer.verification.members.target} in the receiver, {transfer.verification.members.via_organization} through its Organization</li>
-                <li>Forwarding of published pages: {transfer.verification.forwarding.ok ? 'works' : 'does not work'}{transfer.verification.forwarding.note ? ` (${transfer.verification.forwarding.note})` : ''}</li>
+                {Object.entries(transfer.verification.collections).map(([name, counts]) => <li>{name}: {[t('org.transfers.match', { matched: counts.matched, source: counts.source }), counts.missing ? t('org.transfers.missing', { count: counts.missing }) : '', counts.mismatched ? t('org.transfers.differ', { count: counts.mismatched }) : ''].filter(Boolean).join(', ')}</li>)}
+                <li>{t('org.transfers.media_present', { matched: transfer.verification.media.matched, source: transfer.verification.media.source_objects })}{transfer.verification.media.note ? ` (${transfer.verification.media.note})` : ''}</li>
+                <li>{t('org.transfers.members', { target: transfer.verification.members.target, via: transfer.verification.members.via_organization })}</li>
+                <li>{transfer.verification.forwarding.ok ? t('org.transfers.forwarding_works') : t('org.transfers.forwarding_broken')}{transfer.verification.forwarding.note ? ` (${transfer.verification.forwarding.note})` : ''}</li>
                 {transfer.verification.problems.map(problem => <li class="lifecycle-notice--error">{problem.message}</li>)}
               </ul>
             </details>
           )}
           {transfer.cleanup && (
             <details open={transfer.cleanup.status === 'remaining'}>
-              <summary class:list={['text-sm', transfer.cleanup.status === 'remaining' && 'lifecycle-notice--error']}>Removed from the sender: {CLEANUP[transfer.cleanup.status] ?? transfer.cleanup.status}</summary>
+              <summary class:list={['text-sm', transfer.cleanup.status === 'remaining' && 'lifecycle-notice--error']}>{t('org.transfers.cleanup_label', { status: cleanup(transfer.cleanup.status) })}</summary>
               <ul class="text-sm site-transfer__list" style="margin-top: .5rem;">
                 {transfer.cleanup.items.map(item => (
                   <li>
-                    <strong>{ITEM[item.status] ?? item.status}</strong> · {item.message}
-                    {item.status === 'remaining' && item.instruction && <><br /><span class="lifecycle-notice--error">To do: {item.instruction}</span></>}
+                    <strong>{itemStatus(item.status)}</strong> · {item.message}
+                    {item.status === 'remaining' && item.instruction && <><br /><span class="lifecycle-notice--error">{t('org.transfers.to_do', { instruction: item.instruction })}</span></>}
                   </li>
                 ))}
               </ul>
@@ -192,28 +195,28 @@ const lists = (inventory: any) => [
             <ul class="text-sm site-transfer__list">{execution.notes.map(note => <li>{note}</li>)}</ul>
           )}
           {transfer.status === 'completed' && incoming && transfer.target.site_id && (
-            <p class="text-sm" style="margin: 0;"><a href={`/app/sites/${encodeURIComponent(transfer.target.site_id)}`}>Open the site</a></p>
+            <p class="text-sm" style="margin: 0;"><a href={`/app/sites/${encodeURIComponent(transfer.target.site_id)}`}>{t('org.transfers.open_site')}</a></p>
           )}
           <div class="site-transfer__actions">
-            {transfer.status === 'pending' && incoming && !transfer.move_domain && <button type="button" class="btn" data-transfer-action="accept" disabled={Boolean(info.inventory_changed)}>Accept and move the site</button>}
-            {transfer.status === 'pending' && incoming && <button type="button" class="btn btn--secondary" data-transfer-action="decline">Decline</button>}
-            {transfer.status === 'pending' && !incoming && <button type="button" class="btn btn--secondary" data-transfer-action="cancel">Cancel transfer</button>}
-            {transfer.status === 'executing' && execution?.step !== 'move_domain' && <button type="button" class="btn" data-transfer-action="continue">{transfer.cancel_requested ? 'Continue cancelling now' : 'Continue now'}</button>}
-            {transfer.status === 'executing' && transfer.cancellable && !transfer.move_domain && <button type="button" class="btn btn--secondary" data-transfer-action="cancel">Cancel transfer</button>}
+            {transfer.status === 'pending' && incoming && !transfer.move_domain && <button type="button" class="btn" data-transfer-action="accept" disabled={Boolean(info.inventory_changed)}>{t('org.transfers.accept')}</button>}
+            {transfer.status === 'pending' && incoming && <button type="button" class="btn btn--secondary" data-transfer-action="decline">{t('org.transfers.decline')}</button>}
+            {transfer.status === 'pending' && !incoming && <button type="button" class="btn btn--secondary" data-transfer-action="cancel">{t('org.transfers.cancel')}</button>}
+            {transfer.status === 'executing' && execution?.step !== 'move_domain' && <button type="button" class="btn" data-transfer-action="continue">{transfer.cancel_requested ? t('org.transfers.continue_cancelling') : t('org.transfers.continue_now')}</button>}
+            {transfer.status === 'executing' && transfer.cancellable && !transfer.move_domain && <button type="button" class="btn btn--secondary" data-transfer-action="cancel">{t('org.transfers.cancel')}</button>}
             {transfer.status === 'completed' && !incoming && !transfer.move_domain && (transfer.cleanup?.served_hosts?.length ?? 0) > 0 && !transfer.cleanup!.serving_released && !transfer.cleanup!.domain_moved_confirmed && (
-              <button type="button" class="btn btn--secondary" data-transfer-action="confirm_domain_moved">The domain moved</button>
+              <button type="button" class="btn btn--secondary" data-transfer-action="confirm_domain_moved">{t('org.transfers.domain_moved')}</button>
             )}
             {transfer.status === 'completed' && transfer.cleanup && transfer.cleanup.status !== 'clean' && (
-              <button type="button" class="btn btn--secondary" data-transfer-action="continue">Try the removal again</button>
+              <button type="button" class="btn btn--secondary" data-transfer-action="continue">{t('org.transfers.retry_removal')}</button>
             )}
             {!incoming && transfer.backup?.download && (
-              <a class="btn btn--secondary" href={`${endpoint(transfer.id)}/backup?format=zip`} download>Download the backup</a>
+              <a class="btn btn--secondary" href={`${endpoint(transfer.id)}/backup?format=zip`} download>{t('org.transfers.download_backup')}</a>
             )}
             {!incoming && transfer.backup?.download && (
-              <a class="btn btn--secondary" href={`${endpoint(transfer.id)}/backup`} target="_blank" rel="noopener">Backup manifest</a>
+              <a class="btn btn--secondary" href={`${endpoint(transfer.id)}/backup`} target="_blank" rel="noopener">{t('org.transfers.backup_manifest')}</a>
             )}
             {transfer.status === 'completed' && !incoming && transfer.submissions === 'export_then_delete' && (
-              <a class="btn btn--secondary" href={`${endpoint(transfer.id)}/submissions-export`} download>Download exported submissions</a>
+              <a class="btn btn--secondary" href={`${endpoint(transfer.id)}/submissions-export`} download>{t('org.transfers.download_submissions')}</a>
             )}
           </div>
           <p class="text-sm lifecycle-status" role="status" data-transfer-row-status hidden></p>

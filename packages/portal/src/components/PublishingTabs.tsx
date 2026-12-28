@@ -7,23 +7,26 @@ import HostingGroups from './HostingGroups';
 import PublishingDomains from './PublishingDomains';
 import OrganizationAnalytics from './OrganizationAnalytics';
 import './PublishingTabs.css';
+import { OrgLabels, orgTranslator, type Labels, type OrgKey } from './org-i18n';
 
-const TABS: Array<{ id: PublishingTab; label: string }> = [
+/** A tab under a product's own name, or under a word of the catalog. */
+const TABS: Array<{ id: PublishingTab; label?: string; key?: OrgKey }> = [
   { id: 'github', label: 'GitHub' },
   { id: 'cloudflare', label: 'Cloudflare' },
-  { id: 'builds', label: 'Builds' },
-  { id: 'hosting', label: 'Hosting Groups' },
-  { id: 'domains', label: 'Domains' },
-  { id: 'analytics', label: 'Analytics' },
+  { id: 'builds', key: 'org.publishing.tab_builds' },
+  { id: 'hosting', key: 'org.publishing.tab_hosting' },
+  { id: 'domains', key: 'org.publishing.tab_domains' },
+  { id: 'analytics', key: 'org.publishing.tab_analytics' },
 ];
 const CONNECTION_TABS: PublishingTab[] = ['github', 'cloudflare'];
 const RANK: PublishingState[] = ['error', 'waiting', 'ready', 'neutral'];
-const STATUS_TEXT: Record<PublishingState, string> = { error: 'Needs attention', waiting: 'In progress', ready: 'Ready', neutral: 'No setup needed' };
+const STATUS_TEXT: Record<PublishingState, OrgKey> = { error: 'org.publishing.state_error', waiting: 'org.publishing.state_waiting', ready: 'org.publishing.state_ready', neutral: 'org.publishing.state_neutral' };
 
 /** The organization Publishing page, one tab per setup area. Panels stay mounted so polling and OAuth returns keep working. */
-export default function PublishingTabs({ initialTab = 'github', refreshAfterCloudflareReturn = false }: {
-  initialTab?: PublishingTab; refreshAfterCloudflareReturn?: boolean;
+export default function PublishingTabs({ initialTab = 'github', refreshAfterCloudflareReturn = false, labels }: {
+  initialTab?: PublishingTab; refreshAfterCloudflareReturn?: boolean; labels?: Labels;
 }) {
+  const t = orgTranslator(labels);
   const [active, setActive] = useState<PublishingTab>(initialTab);
   const [states, setStates] = useState<Record<string, PublishingState>>({});
   const tabRefs = useRef<Partial<Record<PublishingTab, HTMLButtonElement | null>>>({});
@@ -77,8 +80,8 @@ export default function PublishingTabs({ initialTab = 'github', refreshAfterClou
   }
   const panel = (tab: PublishingTab) => ({ role: 'tabpanel', id: `publishing-panel-${tab}`, 'aria-labelledby': `publishing-tab-${tab}`, hidden: active !== tab });
 
-  return <PublishingTabContext.Provider value={context}>
-    <div className="publishing-tabs" role="tablist" aria-label="Publishing setup" onKeyDown={onKeyDown}>
+  return <OrgLabels.Provider value={labels ?? null}><PublishingTabContext.Provider value={context}>
+    <div className="publishing-tabs" role="tablist" aria-label={t('org.publishing.tabs_label')} onKeyDown={onKeyDown}>
       {TABS.map(tab => {
         const state = tabState(tab.id);
         const selected = tab.id === active;
@@ -87,8 +90,8 @@ export default function PublishingTabs({ initialTab = 'github', refreshAfterClou
           aria-controls={CONNECTION_TABS.includes(tab.id) ? 'publishing-panel-connections' : `publishing-panel-${tab.id}`}
           className="publishing-tabs__tab" data-state={state} onClick={() => select(tab.id)}>
           <span className={`publishing-tabs__symbol publishing-card__symbol--${state}`} aria-hidden="true"><PublishingStateIcon state={state} size={14} /></span>
-          <span>{tab.label}</span>
-          <span className="publishing-tabs__status">{`, ${STATUS_TEXT[state]}`}</span>
+          <span>{tab.key ? t(tab.key) : tab.label}</span>
+          <span className="publishing-tabs__status">{`, ${t(STATUS_TEXT[state])}`}</span>
         </button>;
       })}
     </div>
@@ -96,8 +99,8 @@ export default function PublishingTabs({ initialTab = 'github', refreshAfterClou
       <PublishingConnections />
     </div>
     <div {...panel('builds')}><PublishingBuilds refreshAfterCloudflareReturn={refreshAfterCloudflareReturn} /><BuildAgents /></div>
-    <div {...panel('hosting')}><HostingGroups /></div>
-    <div {...panel('domains')}><PublishingDomains /></div>
+    <div {...panel('hosting')}><HostingGroups labels={labels} /></div>
+    <div {...panel('domains')}><PublishingDomains labels={labels} /></div>
     <div {...panel('analytics')}><div style={{ maxWidth: 760 }}><OrganizationAnalytics /></div></div>
-  </PublishingTabContext.Provider>;
+  </PublishingTabContext.Provider></OrgLabels.Provider>;
 }

@@ -231,7 +231,9 @@ an AI connection gets `403` `app_device_required`.
 | Accept a Site invitation          | `POST /api/v1/account/site-invitations` `{ "token" }`         |
 
 `GET /api/v1/account` answers
-`{ "account": { "id", "email", "name", "name_editable", "can_create_organization", "can_accept_invitations", "account_deletion_url"? }, "device_id" }`.
+`{ "account": { "id", "email", "name", "language", "name_editable", "can_create_organization", "can_accept_invitations", "account_deletion_url"? }, "device_id" }`.
+`language` is the person's [interface language](../../guides/interface-language/)
+(`en`, `sv`, `es`, `de`, `fr` or `nl`), or `null` when they have chosen none.
 A device is `{ id, name, platform, signed_in_at, last_used_at, current }`; a
 session is `{ id, client, signed_in_at, last_active_at }`. No route answers a
 token. `token` for an invitation is the token or the whole invitation link.

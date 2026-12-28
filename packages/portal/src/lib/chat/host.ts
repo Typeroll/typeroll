@@ -10,18 +10,19 @@
 
 import { TyperollClient } from '@typeroll/mcp-server/client';
 import { chatTools, chatToolWrites, type ChatTool } from '@typeroll/mcp-server/chat-tools';
-import { MAIN_VERSION_ID, paths, type SharePermission } from '@typeroll/shared';
+import { MAIN_VERSION_ID, paths, type InterfaceLanguage, type SharePermission } from '@typeroll/shared';
 import { ASSISTANT_MODEL, REVIEW_MODEL, modelProvider } from '../ai/models';
 import { MAX_VIEWED_TOTAL_BYTES, viewedAttachments, viewedMedia } from '../ai/chat-attachments';
 import { resolveProviderKey } from '../ai/organization-ai';
 import { organizationModels } from '../ai/provider-models';
+import type { ModelUsageTotal } from '../ai/usage-ledger';
 import { getStore } from '../datastore';
 import { logError, logSkipped } from '../runtime/error-log';
 import { portalFetch } from '../runtime/loopback';
 import { asInvocation } from '../runtime/request-owned';
 import { chatActionFor } from './actions';
 import {
-  ASSISTANT_TOOLS, BRANCH_TOOL_NAMES, CREATE_BRANCH, GENERATE_IMAGE, MAX_GENERATED_IMAGES, MAX_VIEWED_PER_CALL, MAX_VIEWED_PER_MESSAGE, MERGE_BRANCH, SHOW_MEDIA, VIEW_MEDIA,
+  ASSISTANT_TOOLS, BRANCH_TOOL_NAMES, CREATE_BRANCH, GENERATE_IMAGE, IMAGE_PROVIDER, MAX_GENERATED_IMAGES, MAX_VIEWED_PER_CALL, MAX_VIEWED_PER_MESSAGE, MERGE_BRANCH, SHOW_MEDIA, VIEW_MEDIA,
   createBranch, generateImage, mergeBranch, showMedia, useVersion, type BranchToolResult, type ImageUsage, type WorkingBranch,
 } from './assistant-tools';
 import { largeChangeRemark, newTurnChanges, type TurnChanges } from './change-guard';
@@ -55,6 +56,9 @@ export interface TurnContext {
   reviewModel?: string;
   /** The message as the model is given it, and its pictures. */
   content: string;
+  /** What the person wrote, and their interface language when the request named one: the second check writes its remarks in that language. */
+  text?: string;
+  language?: InterfaceLanguage;
   attachments: ChatAttachmentRef[];
   /** The Organization has a key that makes pictures. */
   images?: boolean;
@@ -76,6 +80,8 @@ export interface ChatHostState {
   turn(): TurnContext | null;
   reviewed?(usage: ReviewUsage): void;
   imaged?(usage: ImageUsage): void;
+  /** What each of the assistant's models has answered so far (engine.ts). */
+  spent?(totals: ModelUsageTotal[]): void;
   /** The branch the conversation works in instead of its own version, kept from message to message. */
   branch?(): WorkingBranch | null;
   setBranch?(branch: WorkingBranch | null): void;
@@ -173,7 +179,7 @@ export function createChatHost(state: ChatHostState): ChatEngineHost {
     }
     if (tools!.made >= MAX_GENERATED_IMAGES) return { text: `This message has made ${MAX_GENERATED_IMAGES} pictures, which is the most one message makes. Show the user what there is and let them choose or ask for more.`, isError: true, wrote: false };
     tools!.made += 1;
-    const result = await asInvocation(() => generateImage(client, meta.siteId, args, { key: () => key('openai'), used: usage => state.imaged?.(usage) }));
+    const result = await asInvocation(() => generateImage(client, meta.siteId, args, { key: () => key(IMAGE_PROVIDER), used: usage => state.imaged?.(usage) }));
     return result.isError ? result : { ...result, action: chatActionFor(meta.siteId, GENERATE_IMAGE, args, result.text) };
   };
 
@@ -261,8 +267,13 @@ export function createChatHost(state: ChatHostState): ChatEngineHost {
         blockTypes: types && !types.isError ? types.text.slice(0, 12_000) : '',
         guidance: turn.guidance,
         htmlBlockAllowed: turn.htmlBlockAllowed,
+        ...(turn.text ? { userText: turn.text } : {}),
+        ...(turn.language ? { language: turn.language } : {}),
       }, { ...(turn.reviewModel ? { model: turn.reviewModel } : {}), used: usage => state.reviewed?.(usage) });
     },
+
+    // A transcript written before answers named their provider is counted under the model's own.
+    ...(state.spent ? { spent: (totals: ModelUsageTotal[]) => state.spent!(totals.map(total => total.provider ? total : { ...total, provider: modelProvider(total.model) })) } : {}),
 
     changed(working) {
       const meta = state.meta();

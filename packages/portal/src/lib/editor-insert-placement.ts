@@ -12,6 +12,7 @@
 //   after the frame at full width.
 
 import type { Block, BlockType } from '@typeroll/shared';
+import type { ContentT } from '../components/content-i18n';
 
 /** The block-tree position the add and insert-template routes take. */
 export interface InsertTarget { parent_id: string | null; slot_index?: number; position?: number }
@@ -49,12 +50,16 @@ function findById(blocks: readonly Block[], id: string): Block | null {
   return null;
 }
 
-const quoted = (label: string) => `“${label.length > 40 ? `${label.slice(0, 39)}…` : label}”`;
+/** A block's name in quotation marks, the language's own; long names are cut. */
+const quoted = (label: string, t?: ContentT) => {
+  const name = label.length > 40 ? `${label.slice(0, 39)}…` : label;
+  return t ? t('content.editor.quoted', { name }) : `“${name}”`;
+};
 
 /** A slot container's slots, by label. */
-export function slotNames(block: Block, type: BlockType | undefined): string[] {
+export function slotNames(block: Block, type: BlockType | undefined, t?: ContentT): string[] {
   const count = Math.max(block.slots?.length ?? 0, type?.slot_count ?? 0);
-  return Array.from({ length: count }, (_, index) => type?.slot_labels?.[index] ?? `Column ${index + 1}`);
+  return Array.from({ length: count }, (_, index) => type?.slot_labels?.[index] ?? (t ? t('content.editor.column_n', { n: index + 1 }) : `Column ${index + 1}`));
 }
 
 /** Whether new blocks can go inside the block as children (a repeater without an item block repeats its children). */
@@ -67,6 +72,8 @@ export interface PlacementSettings {
   endLabel?: string;
   /** With nothing selected, offer (and default to) the inside of a single top-level frame. */
   frame?: boolean;
+  /** The interface language's words; English without it. */
+  t?: ContentT;
 }
 
 /** The only top-level block, when it is a container that takes children (a starter template's frame section). */
@@ -85,6 +92,7 @@ export function placementOptions(
   settings: PlacementSettings = {},
 ): PlacementOption[] {
   const options: PlacementOption[] = [];
+  const { t } = settings;
   if (slotTarget) {
     options.push({
       key: 'slot-target', label: slotTarget.label,
@@ -95,20 +103,20 @@ export function placementOptions(
   const location = selected ? locateBlock(blocks, selected.id) : null;
   if (selected && location) {
     const type = registry.get(selected.type);
-    const name = quoted(labelOf(selected));
+    const name = quoted(labelOf(selected), t);
     if (type?.container === 'slots' || selected.slots) {
-      slotNames(selected, type).forEach((slot, index) => options.push({ key: `slot:${index}`, label: `In ${slot} of ${name}`, target: { parent_id: selected.id, slot_index: index } }));
+      slotNames(selected, type, t).forEach((slot, index) => options.push({ key: `slot:${index}`, label: t ? t('content.editor.insert.in_slot', { slot, name }) : `In ${slot} of ${name}`, target: { parent_id: selected.id, slot_index: index } }));
     } else if (takesChildren(selected, type)) {
-      options.push({ key: 'inside', label: `Inside ${name}`, target: { parent_id: selected.id } });
+      options.push({ key: 'inside', label: t ? t('content.editor.insert.inside', { name }) : `Inside ${name}`, target: { parent_id: selected.id } });
     }
     options.push({
-      key: 'after', label: `After ${name}`,
+      key: 'after', label: t ? t('content.editor.insert.after', { name }) : `After ${name}`,
       target: { parent_id: location.parentId, ...(location.slotIndex === undefined ? {} : { slot_index: location.slotIndex }), position: location.index + 1 },
     });
   }
   const frame = !selected && settings.frame ? singleFrame(blocks, registry) : null;
-  if (frame) options.push({ key: 'frame', label: `Inside ${quoted(labelOf(frame))}`, target: { parent_id: frame.id } });
-  options.push({ key: 'end', label: settings.endLabel ?? 'At the end of the page', target: { parent_id: null } });
+  if (frame) options.push({ key: 'frame', label: t ? t('content.editor.insert.inside', { name: quoted(labelOf(frame), t) }) : `Inside ${quoted(labelOf(frame))}`, target: { parent_id: frame.id } });
+  options.push({ key: 'end', label: settings.endLabel ?? (t ? t('content.editor.insert.end') : 'At the end of the page'), target: { parent_id: null } });
   return options;
 }
 

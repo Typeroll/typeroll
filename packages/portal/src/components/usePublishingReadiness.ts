@@ -10,7 +10,7 @@ export interface PublishingSetup {
 }
 
 /** Fail closed while checking, on errors and when the selected site/version changes. */
-export function usePublishingReadiness(siteId: string, enabled = true) {
+export function usePublishingReadiness(siteId: string, enabled = true, checkFailed = 'Publishing setup could not be checked. Try again.') {
   const [state, setState] = useState<{ siteId: string; value: PublishingSetup } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const active = useRef<AbortController | null>(null);
@@ -23,15 +23,15 @@ export function usePublishingReadiness(siteId: string, enabled = true) {
     try {
       const response = await fetch(`/api/sites/${siteId}/publishing${checkContent ? '' : '?content=unchecked'}`, { cache: 'no-store', signal: controller.signal });
       const data = await response.json();
-      if (!response.ok || typeof data.ready !== 'boolean' || !Array.isArray(data.required)) throw new Error('Publishing setup could not be checked. Try again.');
+      if (!response.ok || typeof data.ready !== 'boolean' || !Array.isArray(data.required)) throw new Error(checkFailed);
       if (controller.signal.aborted) return null;
       setState({ siteId, value: data });
       return data;
     } catch {
-      if (!controller.signal.aborted) setError('Publishing setup could not be checked. Try again.');
+      if (!controller.signal.aborted) setError(checkFailed);
       return null;
     }
-  }, [siteId]);
+  }, [siteId, checkFailed]);
   /** The full check, with the saved content: before a publication starts and when one was refused. */
   const refresh = useCallback(() => load(true), [load]);
   useEffect(() => {

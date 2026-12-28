@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { OrganizationChoice } from '../lib/organization-session';
 import './OrganizationSwitcher.css';
+import { clientTranslator, type Labels } from '../i18n/client';
+import english from '../i18n/catalogs/en/core.json' with { type: 'json' };
 
 // Shown once on the page the switch lands on, so the change never goes unnoticed.
 const SWITCHED_KEY = 'typeroll:organization-switched';
@@ -10,11 +12,16 @@ const SWITCHED_KEY = 'typeroll:organization-switched';
  * nothing changes until a person picks an organization in the open menu:
  * arrow keys on a closed control, or a stray scroll, cannot switch it.
  */
-export default function OrganizationSwitcher({ organizations, currentOrgId, managed = false }: {
+export default function OrganizationSwitcher({ organizations, currentOrgId, managed = false, label = 'Organization', text }: {
+  /** The level's name in the person's interface language; English when left out. */
+  label?: string;
+  /** The other words of the switcher (`core.switcher.org.`, `nav.join_organization`); English when left out. */
+  text?: Labels;
   /** An external access provider decides access: Organizations are not created here. */
   managed?: boolean;
   organizations: OrganizationChoice[]; currentOrgId?: string;
 }) {
+  const t = clientTranslator<keyof typeof english>(english, text);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [hydrated, setHydrated] = useState(false);
@@ -23,7 +30,7 @@ export default function OrganizationSwitcher({ organizations, currentOrgId, mana
   const ref = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const current = organizations.find((org) => org.id === currentOrgId);
-  const currentName = current?.name ?? currentOrgId ?? 'Choose organization';
+  const currentName = current?.name ?? currentOrgId ?? t('core.switcher.org.choose');
   // A session's organization missing from the membership list is still shown, as the active choice.
   const choices: Array<Pick<OrganizationChoice, 'id' | 'name'>> = current || !currentOrgId ? organizations : [{ id: currentOrgId, name: currentOrgId }, ...organizations];
 
@@ -80,11 +87,11 @@ export default function OrganizationSwitcher({ organizations, currentOrgId, mana
       const response = await fetch('/api/orgs/switch', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orgId: org.id }),
       });
-      if (!response.ok) throw new Error('Could not switch organization. Reload and try again.');
+      if (!response.ok) throw new Error(t('core.switcher.org.switch_failed_reload'));
       try { sessionStorage.setItem(SWITCHED_KEY, org.name); } catch { /* See above. */ }
       window.location.href = '/app';
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not switch organization.');
+      setError(cause instanceof Error ? cause.message : t('core.switcher.org.switch_failed'));
       setBusy(false);
       setOpen(false);
       // The focused option is gone with the menu; return focus to the button once it is enabled again.
@@ -102,16 +109,16 @@ export default function OrganizationSwitcher({ organizations, currentOrgId, mana
       disabled={busy || !hydrated}
       onClick={() => setOpen((value) => !value)}
     >
-      <span className="organization-switcher__label">Organization</span>
+      <span className="organization-switcher__label">{label}</span>
       <span className="organization-switcher__current">
-        <span className="organization-switcher__name">{busy ? 'Switching…' : currentName}</span>
+        <span className="organization-switcher__name">{busy ? t('core.switcher.org.switching') : currentName}</span>
         <svg className="organization-switcher__chevron" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
           <path d="M2.5 4.5L6 8l3.5-3.5" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </span>
     </button>
     {open && <div className="organization-switcher__menu" onKeyDown={moveFocus}>
-      <div className="organization-switcher__menu-label" id="organization-switcher-menu-label">Organizations</div>
+      <div className="organization-switcher__menu-label" id="organization-switcher-menu-label">{t('core.switcher.org.organizations')}</div>
       <div role="listbox" aria-labelledby="organization-switcher-menu-label">
         {choices.map((org) => <button
           key={org.id}
@@ -129,10 +136,10 @@ export default function OrganizationSwitcher({ organizations, currentOrgId, mana
       </div>
       <a href="/onboarding?add=1" className="organization-switcher__add">
         <span className="organization-switcher__add-icon" aria-hidden="true">+</span>
-        {managed ? 'Join an organization' : 'Create or join organization'}
+        {managed ? t('nav.join_organization') : t('core.switcher.org.create_or_join')}
       </a>
     </div>}
-    {switched && <p role="status" className="organization-switcher__notice">Switched to {switched}.</p>}
+    {switched && <p role="status" className="organization-switcher__notice">{t('core.switcher.org.switched', { name: switched })}</p>}
     {error && <p role="alert" className="organization-switcher__error">{error}</p>}
   </div>;
 }

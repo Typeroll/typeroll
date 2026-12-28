@@ -2,6 +2,8 @@
 // what is shown and what is sent can be tested without a browser.
 
 import type { ExtensionJsonSchemaProperty, ExtensionObjectSchema } from '@typeroll/shared';
+import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
+import { clientTranslator, type ClientTranslator } from '../i18n/client';
 
 export type ConfigControl = 'secret' | 'text' | 'url' | 'email' | 'number' | 'checkbox' | 'select' | 'lines' | 'json';
 export interface ConfigField {
@@ -51,9 +53,10 @@ export function configValues(fields: readonly ConfigField[], config: Record<stri
 /**
  * What to send, or what is wrong per field. Only changed fields are sent; an
  * emptied one as null, which clears it. An empty secret is left out, so the
- * stored one stays.
+ * stored one stays. The messages are in the language of `t`, English when
+ * left out.
  */
-export function configPatch(fields: readonly ConfigField[], values: ConfigValues, before: ConfigValues): { config: Record<string, unknown>; errors: Record<string, string> } {
+export function configPatch(fields: readonly ConfigField[], values: ConfigValues, before: ConfigValues, t: ClientTranslator = clientTranslator(english)): { config: Record<string, unknown>; errors: Record<string, string> } {
   const config: Record<string, unknown> = {}, errors: Record<string, string> = {};
   for (const field of fields) {
     const value = values[field.name];
@@ -61,21 +64,21 @@ export function configPatch(fields: readonly ConfigField[], values: ConfigValues
       // `false` stands for taking the stored one away.
       if (value === false && field.stored && !field.required) config[field.name] = null;
       else if (typeof value === 'string' && value.trim()) config[field.name] = value.trim();
-      else if (field.required && !field.stored) errors[field.name] = 'Enter a value.';
+      else if (field.required && !field.stored) errors[field.name] = t('site.extensions.config.error_value');
       continue;
     }
     const text = typeof value === 'string' ? value.trim() : '';
-    if (field.control !== 'checkbox' && field.required && !text) { errors[field.name] = 'Enter a value.'; continue; }
+    if (field.control !== 'checkbox' && field.required && !text) { errors[field.name] = t('site.extensions.config.error_value'); continue; }
     if (value === before[field.name]) continue;
     if (field.control === 'checkbox') config[field.name] = value === true;
     else if (!text) config[field.name] = null;
     else if (field.control === 'number') {
       const number = Number(text);
-      if (!Number.isFinite(number) || (field.schema.type === 'integer' && !Number.isInteger(number))) errors[field.name] = field.schema.type === 'integer' ? 'Enter a whole number.' : 'Enter a number.';
+      if (!Number.isFinite(number) || (field.schema.type === 'integer' && !Number.isInteger(number))) errors[field.name] = t(field.schema.type === 'integer' ? 'site.extensions.config.error_whole_number' : 'site.extensions.config.error_number');
       else config[field.name] = number;
     } else if (field.control === 'lines') config[field.name] = text.split('\n').map(line => line.trim()).filter(Boolean);
     else if (field.control === 'select') config[field.name] = field.schema.enum!.find(option => String(option) === text);
-    else if (field.control === 'json') { try { config[field.name] = JSON.parse(text); } catch { errors[field.name] = 'This is not valid JSON.'; } }
+    else if (field.control === 'json') { try { config[field.name] = JSON.parse(text); } catch { errors[field.name] = t('site.extensions.config.error_json'); } }
     else config[field.name] = text;
   }
   return { config, errors };

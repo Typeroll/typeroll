@@ -3,7 +3,9 @@
 // this site (lib/site-deletion-form.ts), which opens /app?deleted=1. The text is fixed, never taken from the address.
 // The parameter is dropped from the address, so a reload does not repeat it.
 import { siteDeletedNotice } from '../lib/site-deletion-form';
-const notice = siteDeletedNotice(Astro.url.searchParams.get('deleted'));
+import { corePage } from '../i18n/core-page';
+// Whether to show it is the form module's decision; the words are the person's language.
+const notice = siteDeletedNotice(Astro.url.searchParams.get('deleted')) ? corePage(Astro).t('core.site_deleted.notice') : null;
 ---
 {notice && <p class="site-deleted-notice" role="status">{notice}</p>}
 <script>

@@ -20,6 +20,9 @@ import { DeliveryError, reserveDailyTransactionalMail } from './delivery';
 import { setInboundRoute, siteInboundRoutes } from './inbound';
 import { resolveSmtpHost, SmtpConfigError } from './providers/smtp';
 import { bulkEmailPolicy, readSiteEmailConfiguration, resolveSiteEmailConnector } from './configuration';
+import { translator } from '../../i18n';
+import { siteMailLanguage } from '../mail-language';
+import { formSiteLanguage } from '../forms/default-texts';
 
 /** A refusal with the HTTP status every surface reports it with. */
 export class EmailSettingsError extends Error {
@@ -183,12 +186,14 @@ export async function sendTestEmail(orgId: string, site: { id: string; name: str
   catch (error) { throw new EmailSettingsError(error instanceof DeliveryError ? error.message : 'Mail quota is busy', error instanceof DeliveryError ? error.status : 503); }
   if (!reserved) throw new EmailSettingsError('Daily transactional mail limit reached', 429);
   try {
+    // In the recipient's language, else the Site's (lib/mail-language.ts).
+    const t = translator(await siteMailLanguage({ recipientEmail: to, siteLanguage: await formSiteLanguage(orgId, site.id) }));
     const res = await sendViaConnector(connector, {
       from: connector.from,
       to,
-      subject: `Test email from ${site.name}`,
-      html: `<p>This is a test email from your Typeroll site <strong>${escapeHtml(site.name)}</strong>.</p><p>If you received it, your email connector is working.</p>`,
-      text: `Test email from your Typeroll site ${site.name}. If you received it, your email connector is working.`,
+      subject: t('system.email.test.subject', { name: site.name }),
+      html: `<p>${t('system.email.test.html_intro', { name: `<strong>${escapeHtml(site.name)}</strong>` })}</p><p>${t('system.email.test.html_working')}</p>`,
+      text: t('system.email.test.text', { name: site.name }),
     });
     // Provider errors are fixed, classified messages (no raw transport text).
     if (!res.ok) throw new EmailSettingsError(res.error ?? 'Send failed', 502);

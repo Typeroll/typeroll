@@ -1,5 +1,9 @@
 import { useState } from 'react';
+import { words } from '../i18n/model-words';
+import { TRANSFER_ENGLISH } from '../i18n/shared/transfer';
 import { transferFailureMessage, transferSections, type TransferInventory } from '../lib/site-transfer-form';
+import { clientTranslator, type Labels } from '../i18n/client';
+import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
 import './SiteMove.css';
 
 // The page where an owner moves a site to another Organization, with its live
@@ -9,7 +13,9 @@ import './SiteMove.css';
 
 export interface ManagedOrganization { id: string; name: string; groups: Array<{ id: string; name: string }> }
 
-export function SiteMoveProposal({ siteId, domain, organizations }: { siteId: string; domain: string | null; organizations: ManagedOrganization[] }) {
+export function SiteMoveProposal({ siteId, domain, organizations, labels }: { siteId: string; domain: string | null; organizations: ManagedOrganization[]; labels?: Labels }) {
+  const t = clientTranslator(english, labels);
+  const tw = words(TRANSFER_ENGLISH, labels);
   const url = `/api/sites/${encodeURIComponent(siteId)}/transfer`;
   const [target, setTarget] = useState('');
   const [moveDomain, setMoveDomain] = useState(Boolean(domain));
@@ -31,7 +37,7 @@ export function SiteMoveProposal({ siteId, domain, organizations }: { siteId: st
     const response = await fetch(`${url}?${query}`, { cache: 'no-store', headers: { accept: 'application/json' } }).catch(() => null);
     const body = response ? await response.json().catch(() => null) : null;
     setBusy(false);
-    if (!response?.ok) { setError(transferFailureMessage(response?.status ?? 0, body)); return; }
+    if (!response?.ok) { setError(transferFailureMessage(response?.status ?? 0, body, tw)); return; }
     setInventory(body as TransferInventory);
     setGroup(own?.groups[0]?.id ?? '');
   };
@@ -44,45 +50,45 @@ export function SiteMoveProposal({ siteId, domain, organizations }: { siteId: st
     const id = (body as { transfer?: { id?: string } } | null)?.transfer?.id;
     if (response?.ok && id) { window.location.assign(moveDomain ? `/app/settings/transfers/${encodeURIComponent(id)}` : `/app/settings/transfers?transfer=${encodeURIComponent(id)}`); return; }
     setBusy(false);
-    setError(transferFailureMessage(response?.status ?? 0, body));
+    setError(transferFailureMessage(response?.status ?? 0, body, tw));
   };
 
   return <div className="stack site-move" data-site-move-proposal>
-    <section className="card stack" aria-label="What moves">
-      <label className="site-move__field">Receiving Organization
-        <input list="site-move-organizations" value={target} autoComplete="off" spellCheck={false} onChange={event => change(setTarget)(event.currentTarget.value)} placeholder="Organization id" />
+    <section className="card stack" aria-label={t('site.move.what_moves')}>
+      <label className="site-move__field">{t('site.move.receiving')}
+        <input list="site-move-organizations" value={target} autoComplete="off" spellCheck={false} onChange={event => change(setTarget)(event.currentTarget.value)} placeholder={t('site.move.organization_id')} />
         <datalist id="site-move-organizations">{organizations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</datalist>
       </label>
       {domain && <label className="site-move__confirm"><input type="checkbox" checked={moveDomain} onChange={event => change(setMoveDomain)(event.currentTarget.checked)} />
-        <span>Move {domain} too, with no break for visitors where Cloudflare allows it</span></label>}
+        <span>{t('site.move.move_domain', { domain })}</span></label>}
       <fieldset className="site-move__group">
-        <legend>Existing form submissions</legend>
-        <label className="site-move__confirm"><input type="radio" name="submissions" checked={submissions === 'follow'} onChange={() => change(setSubmissions)('follow')} /><span>Move with the site</span></label>
-        <label className="site-move__confirm"><input type="radio" name="submissions" checked={submissions === 'export_then_delete'} onChange={() => change(setSubmissions)('export_then_delete')} /><span>Export for this Organization, then delete</span></label>
+        <legend>{t('site.move.submissions')}</legend>
+        <label className="site-move__confirm"><input type="radio" name="submissions" checked={submissions === 'follow'} onChange={() => change(setSubmissions)('follow')} /><span>{t('site.move.submissions_follow')}</span></label>
+        <label className="site-move__confirm"><input type="radio" name="submissions" checked={submissions === 'export_then_delete'} onChange={() => change(setSubmissions)('export_then_delete')} /><span>{t('site.move.submissions_export')}</span></label>
       </fieldset>
-      {!inventory && <div className="site-move__actions"><button type="button" className="btn" disabled={busy || !target.trim()} onClick={read}>{busy ? 'Reading…' : 'Show what moves'}</button></div>}
+      {!inventory && <div className="site-move__actions"><button type="button" className="btn" disabled={busy || !target.trim()} onClick={read}>{busy ? t('site.common.reading') : t('site.move.show')}</button></div>}
     </section>
 
-    {inventory && <section className="card stack" aria-label="Review">
-      <h2>Review</h2>
-      {transferSections(inventory).map(section => <div className="stack" key={section.heading}>
+    {inventory && <section className="card stack" aria-label={t('site.move.review')}>
+      <h2>{t('site.move.review')}</h2>
+      {transferSections(inventory, tw).map(section => <div className="stack" key={section.heading}>
         <h3>{section.heading}</h3>
         <ul>{section.lines.map(line => <li key={line}>{line}</li>)}</ul>
       </div>)}
       {inventory.confirm && <>
         {own && moveDomain && <fieldset className="site-move__group">
-          <legend>You also run {own.name}</legend>
-          <label className="site-move__confirm"><input type="checkbox" checked={forBoth} onChange={event => setForBoth(event.currentTarget.checked)} /><span>Accept for {own.name} now</span></label>
+          <legend>{t('site.move.also_run', { name: own.name })}</legend>
+          <label className="site-move__confirm"><input type="checkbox" checked={forBoth} onChange={event => setForBoth(event.currentTarget.checked)} /><span>{t('site.move.accept_now', { name: own.name })}</span></label>
           {forBoth && <>
-            <label className="site-move__field">Hosting Group
+            <label className="site-move__field">{t('site.move.hosting_group')}
               <select value={group} onChange={event => setGroup(event.currentTarget.value)}>{own.groups.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-            <label className="site-move__field">Site id there, if it must change
+            <label className="site-move__field">{t('site.move.site_id')}
               <input value={siteName} autoComplete="off" spellCheck={false} placeholder={siteId} onChange={event => setSiteName(event.currentTarget.value)} /></label>
           </>}
         </fieldset>}
-        <label className="site-move__confirm"><input type="checkbox" checked={approved} onChange={event => setApproved(event.currentTarget.checked)} /><span>{forBoth ? `I approve this for both Organizations.` : 'I approve this as an owner.'}</span></label>
+        <label className="site-move__confirm"><input type="checkbox" checked={approved} onChange={event => setApproved(event.currentTarget.checked)} /><span>{forBoth ? t('site.move.approve_both') : t('site.move.approve_owner')}</span></label>
         <div className="site-move__actions">
-          <button type="button" className="btn" disabled={busy || !approved} onClick={propose}>{busy ? 'Working…' : forBoth ? 'Approve and start' : 'Send to the receiver'}</button>
+          <button type="button" className="btn" disabled={busy || !approved} onClick={propose}>{busy ? t('site.move.working') : forBoth ? t('site.move.approve_start') : t('site.move.send')}</button>
         </div>
       </>}
     </section>}

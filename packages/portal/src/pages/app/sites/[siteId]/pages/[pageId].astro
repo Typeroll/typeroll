@@ -16,8 +16,12 @@ import { paths, resolveRenderVersion, structureLocked } from '@typeroll/shared';
 import type { Page, SiteVersion } from '@typeroll/shared';
 import { canUseAiChat } from '../../../../../lib/ai/organization-ai';
 import { canUseSiteAi } from '../../../../../lib/site-authority';
+import { chatLabels } from '../../../../../i18n';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../lib/interface-language';
 import { contentTypeOptions } from '../../../../../lib/content-type-options';
 import { contentTypeLabels } from '../../../../../components/ContentTypeChoice';
+import { contentPage } from '../../../../../lib/content-labels';
+import { blockLabelTableFor } from '../../../../../i18n/block-label-table';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -72,7 +76,9 @@ const globalBlocks = (await vstore.partials(orgId, siteId, versionId)).filter(pa
 const blockTemplates = await listBlockTemplates({ orgId, siteId });
 // The editor's AI panel follows the same rule as the AI chat page.
 const aiChatEnabled = canUseSiteAi(ctx) && await canUseAiChat({ orgId, siteId }, permission);
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
 
+const i18n = contentPage(Astro);
 // Set by the New page form when the title-derived slug was already in use.
 const requestedSlug = Astro.url.searchParams.get('slug_adjusted');
 const conflictingId = Astro.url.searchParams.get('conflicting_page_id');
@@ -84,29 +90,29 @@ const slugNotice = requestedSlug && page.slug !== requestedSlug ? {
 } : null;
 // Someone who may only read this page (a viewer, or a person limited to other content types) is told before they type.
 const readOnlyNotice = permission !== 'read' ? null : ctx.content_types?.length
-  ? `You can read this page but not change it. You can change: ${contentTypeLabels(ctx.content_types, await contentTypeOptions({ orgId, siteId }))}.`
-  : 'You can read this page but not change it.';
+  ? i18n.t('content.editor.page.read_only_types', { types: contentTypeLabels(ctx.content_types, await contentTypeOptions({ orgId, siteId })) })
+  : i18n.t('content.editor.page.read_only');
+// The sentence around the link to the page that already has the slug.
+const slugText = slugNotice ? i18n.t(slugNotice.address ? 'content.editor.page.slug_taken_at' : 'content.editor.page.slug_taken', { requested: slugNotice.requested, page: '\u0001', slug: page.slug, address: slugNotice.address ?? '' }).split('\u0001') : null;
 ---
 <AppLayout title={`${page.title} — ${site.name}`} siteId={siteId} bare>
   {page.content_mode === 'blocks' || recordOnly ? (
-    <BlockPageEditor responsiveBreakpoints={editorSettings?.responsive_breakpoints} siteStyles={editorSettings?.styles ?? []} renderVersion={resolveRenderVersion(editorSettings?.render_version)} siteFonts={editorSettings?.fonts} siteColors={editorSettings?.colors} globalBlocks={globalBlocks} blockTemplates={blockTemplates} canManageBlockTypes={permission !== 'read' && !locked} structureLocked={locked} address={address} canWrite={permission !== 'read'} permission={permission} client:load siteId={siteId} page={page} contentType={contentType ?? undefined} workingCopy={workingCopy} previewUrl={previewUrl} previewOrigin={previewOrigin} liveUrl={liveUrl} visibility={visibility} lastDeployedAt={lastDeployedAt} />
+    <BlockPageEditor labels={i18n.labels('editor', 'fields', 'publish', 'pages', 'collection', 'partials', 'templates', 'block_types', 'taxonomies')} responsiveBreakpoints={editorSettings?.responsive_breakpoints} siteStyles={editorSettings?.styles ?? []} renderVersion={resolveRenderVersion(editorSettings?.render_version)} siteFonts={editorSettings?.fonts} siteColors={editorSettings?.colors} globalBlocks={globalBlocks} blockTemplates={blockTemplates} canManageBlockTypes={permission !== 'read' && !locked} structureLocked={locked} address={address} canWrite={permission !== 'read'} permission={permission} client:load siteId={siteId} page={page} contentType={contentType ?? undefined} workingCopy={workingCopy} previewUrl={previewUrl} previewOrigin={previewOrigin} liveUrl={liveUrl} visibility={visibility} lastDeployedAt={lastDeployedAt} blockLabels={blockLabelTableFor(i18n.language)} />
   ) : (
-    <HtmlPageEditor client:load structureLocked={locked} canWrite={permission !== 'read'} permission={permission} siteId={siteId} aiChatEnabled={aiChatEnabled} ownPageOptional={Boolean(contentType && contentType.id !== 'page' && contentType.route_template)} contentTypeHasExcerpt={contentType?.fields.some(field => field.name === 'excerpt') ?? false} page={page} workingCopy={workingCopy} previewUrl={previewUrl} previewOrigin={previewOrigin} liveUrl={liveUrl} visibility={visibility} lastDeployedAt={lastDeployedAt} />
+    <HtmlPageEditor client:load labels={i18n.labels('html_editor', 'fields', 'editor', 'publish', 'pages')} structureLocked={locked} canWrite={permission !== 'read'} permission={permission} siteId={siteId} aiChatEnabled={aiChatEnabled} chatLabels={aiChatEnabled ? chatLabels(language) : undefined} ownPageOptional={Boolean(contentType && contentType.id !== 'page' && contentType.route_template)} contentTypeHasExcerpt={contentType?.fields.some(field => field.name === 'excerpt') ?? false} page={page} workingCopy={workingCopy} previewUrl={previewUrl} previewOrigin={previewOrigin} liveUrl={liveUrl} visibility={visibility} lastDeployedAt={lastDeployedAt} />
   )}
   {readOnlyNotice && (
     <div class="slug-adjusted-notice" role="status" id="read-only-notice" data-read-only-page>
       <p>{readOnlyNotice}</p>
-      <button type="button" class="btn btn--secondary" data-dismiss>OK</button>
+      <button type="button" class="btn btn--secondary" data-dismiss>{i18n.t('content.editor.page.ok')}</button>
     </div>
   )}
   {slugNotice && (
     <div class="slug-adjusted-notice" role="status" id="slug-adjusted-notice">
       <p>
-        The slug “{slugNotice.requested}” is already used by
-        {slugNotice.conflicting ? <> <a href={slugNotice.conflicting.href}>{slugNotice.conflicting.title || 'another page'}</a>{slugNotice.conflicting.address ? ` (${slugNotice.conflicting.address})` : ''}</> : ' another page'},
-        so this page was created as “{page.slug}”{slugNotice.address ? ` at ${slugNotice.address}` : ''}. Change the slug in the page settings if needed.
+        {slugText![0]}{slugNotice.conflicting ? <><a href={slugNotice.conflicting.href}>{slugNotice.conflicting.title || i18n.t('content.editor.page.another_page')}</a>{slugNotice.conflicting.address ? ` (${slugNotice.conflicting.address})` : ''}</> : i18n.t('content.editor.page.another_page')}{slugText![1]}
       </p>
-      <button type="button" class="btn btn--secondary" data-dismiss>Dismiss</button>
+      <button type="button" class="btn btn--secondary" data-dismiss>{i18n.t('content.editor.bar.dismiss')}</button>
     </div>
   )}
 </AppLayout>

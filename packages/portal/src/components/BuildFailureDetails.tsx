@@ -1,4 +1,5 @@
 import type { DeployJob } from '@typeroll/shared';
+import { useContentT } from './content-i18n';
 
 /**
  * What the failed build step printed, under its one-line error. The engine's
@@ -6,11 +7,12 @@ import type { DeployJob } from '@typeroll/shared';
  * that predate it. Both are redacted before they are stored.
  */
 export function BuildFailureDetails({ failure }: { failure?: Partial<NonNullable<DeployJob['failure']>> | null }) {
+  const t = useContentT();
   const lines = failure?.diagnostic?.lines?.length ? failure.diagnostic.lines : failure?.provider_log?.lines ?? [];
   if (!lines.length) return null;
   return (
     <details className="build-failure-details text-sm">
-      <summary>Build output</summary>
+      <summary>{t('content.publish.build_output')}</summary>
       <pre>{lines.join('\n')}</pre>
       <style>{`
         .build-failure-details { margin-top: 4px; max-width: 100%; }

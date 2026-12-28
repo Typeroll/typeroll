@@ -11,12 +11,19 @@ import { siteSubmissionRetentionDays } from '../../../../../lib/form-submissions
 import FormSpamProtection from '../../../../../components/FormSpamProtection.tsx';
 import { readFormSpamProtection } from '../../../../../lib/forms/turnstile';
 import FormDeliveryFailures from '../../../../../components/FormDeliveryFailures.astro';
+import { formSiteLanguage, newFormEditorDefaults } from '../../../../../lib/forms/default-texts';
 import { listFormDeliveryFailures } from '../../../../../lib/forms/delivery-failures';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../lib/interface-language';
+import { labelsFor, translator } from '../../../../../i18n';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
 const { site, owner_org_id: orgId, permission } = ctx;
 const siteId = site.id;
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
+// A message cut where its {link} goes.
+const [introBefore = '', introAfter = ''] = t('forms.list.intro', { link: '\u0001' }).split('\u0001');
 
 const store = getStore();
 const forms = await store.listDocs<Form>(paths.forms(orgId, siteId));
@@ -41,29 +48,27 @@ const formNames = Object.fromEntries(forms.map((f) => [f.id, f.name]));
 const deliveryFailures = (await listFormDeliveryFailures(orgId, siteId)).filter((entry) => formNames[entry.form_id] !== undefined)
   .map((failures) => ({ failures, name: formNames[failures.form_id], href: `/app/sites/${siteId}/forms/${failures.form_id}` }));
 ---
-<AppLayout title={`Forms — ${site.name}`} siteId={siteId}>
+<AppLayout title={t('forms.list.page_title', { site: site.name })} siteId={siteId}>
   <div class="app-header">
     <div>
-      <h1>Forms</h1>
+      <h1>{t('forms.list.heading')}</h1>
       <p class="muted text-sm" style="max-width: 720px;">
-        Contact forms, lead funnels and their submissions. Open a form to edit its fields,
-        its email and webhook actions and to read its submissions. Email actions need an{' '}
-        <a href={`/app/sites/${siteId}/settings/email`}>email connector</a>.
+        {introBefore}<a href={`/app/sites/${siteId}/settings/email`}>{t('forms.list.intro_link')}</a>{introAfter}
       </p>
     </div>
   </div>
 
   <div style="max-width: 860px;">
     <FormDeliveryFailures entries={deliveryFailures} />
-    <FormsManager client:load siteId={siteId} initialForms={initialForms} canWrite={permission !== 'read'} canDeleteSubmissions={hasSiteCapability(ctx, 'forms')} startCreating={Astro.url.searchParams.get('new') === '1'} />
+    <FormsManager client:load siteId={siteId} initialForms={initialForms} canWrite={permission !== 'read'} canDeleteSubmissions={hasSiteCapability(ctx, 'forms')} startCreating={Astro.url.searchParams.get('new') === '1'} emailFieldLabel={newFormEditorDefaults(await formSiteLanguage(orgId, siteId)).email_field_label} labels={labelsFor(language, 'forms.common.', 'forms.manager.')} />
     {permission === 'admin' && spamProtection && (
       <div style="margin-top: 1.5rem;">
-        <FormSpamProtection client:load siteId={siteId} initial={spamProtection} formNames={formNames} />
+        <FormSpamProtection client:load siteId={siteId} initial={spamProtection} formNames={formNames} labels={labelsFor(language, 'forms.common.', 'forms.spam.')} />
       </div>
     )}
     {permission === 'admin' && (
       <div style="margin-top: 1.5rem;">
-        <FormSubmissionRetention client:load siteId={siteId} initialDays={siteSubmissionRetentionDays(site)} />
+        <FormSubmissionRetention client:load siteId={siteId} initialDays={siteSubmissionRetentionDays(site)} labels={labelsFor(language, 'forms.common.', 'forms.retention.')} />
       </div>
     )}
   </div>

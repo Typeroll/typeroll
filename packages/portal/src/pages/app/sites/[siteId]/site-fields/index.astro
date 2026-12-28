@@ -4,6 +4,7 @@ import SiteFieldsEditor from '../../../../../components/SiteFieldsEditor.tsx';
 import { vstore } from '../../../../../lib/version-store';
 import { loadSiteContext } from '../../../../../lib/access';
 import { siteTimeZone } from '@typeroll/shared';
+import { contentPage } from '../../../../../lib/content-labels';
 
 // Settings pages shared by the whole site. Everyone with access sees them;
 // editors fill in the values of the pages open to editors, administrators
@@ -11,6 +12,7 @@ import { siteTimeZone } from '@typeroll/shared';
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
 const { site, versionId, owner_org_id: orgId, permission } = ctx;
+const i18n = contentPage(Astro);
 const siteId = site.id;
 const [initial, settings] = await Promise.all([
   vstore.siteFields(orgId, siteId, versionId),
@@ -19,6 +21,6 @@ const [initial, settings] = await Promise.all([
 // Opening hours say which time zone "today" follows; older sites without the setting get the shared default.
 const timeZone = siteTimeZone(settings ?? undefined);
 ---
-<AppLayout title={`Site fields — ${site.name}`} siteId={siteId}>
-  <SiteFieldsEditor client:load siteId={siteId} versionId={versionId} permission={permission} canDefine={ctx.design} initial={initial} timeZone={timeZone} />
+<AppLayout title={`${i18n.t('content.site_fields.title')} — ${site.name}`} siteId={siteId}>
+  <SiteFieldsEditor client:load siteId={siteId} versionId={versionId} permission={permission} canDefine={ctx.design} initial={initial} timeZone={timeZone} labels={i18n.labels('site_fields', 'fields', 'editor', 'taxonomies')} />
 </AppLayout>

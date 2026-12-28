@@ -8,6 +8,8 @@ import VerifyEmailPanel from '../components/VerifyEmailPanel.tsx';
 import { getSessionIdentity } from '../lib/auth';
 import { safeReturnPath } from '../lib/return-path';
 import { signInMode } from '../lib/identity/portal-auth';
+import { corePage } from '../i18n/core-page';
+import { coreLabels } from '../i18n/core';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 const next = safeReturnPath(Astro.url.searchParams.get('next'));
@@ -18,13 +20,14 @@ const identity = await getSessionIdentity(Astro.cookies);
 if (!identity) return Astro.redirect(`/login${next ? `?next=${encodeURIComponent(next)}` : ''}`);
 // Already confirmed: continue the same way /login does.
 if (identity.emailVerified) return Astro.redirect(identity.orgId ? next ?? '/app' : next?.startsWith('/onboarding') || next?.startsWith('/join/') ? next : `/onboarding${next ? `?next=${encodeURIComponent(next)}` : ''}`);
+const { language, t } = corePage(Astro);
 const sent = Astro.url.searchParams.get('sent') === '1';
 ---
-<MarketingLayout title="Check your email — Typeroll">
+<MarketingLayout title={t('core.verify_email.title')}>
   <section class="container--narrow" style="padding: 4rem 1.5rem;">
     <div class="card stack">
-      <h1 style="font-size: 1.5rem;">Check your email</h1>
-      <VerifyEmailPanel client:load email={identity.email} next={next} sent={sent} />
+      <h1 style="font-size: 1.5rem;">{t('core.verify_email.heading')}</h1>
+      <VerifyEmailPanel client:load email={identity.email} next={next} sent={sent} labels={coreLabels(language, 'verify_email', 'auth_error')} />
     </div>
   </section>
 </MarketingLayout>

@@ -1,7 +1,7 @@
 import { useContext, useEffect, useId, useState, type ReactNode } from 'react';
-import type { BlockPart, BlockType, Breakpoint, FieldDefinition, ImageGuide, ResponsiveBreakpoints, SiteStyle } from '@typeroll/shared';
+import type { BlockPart, BlockType, Breakpoint, FieldDefinition, ImageGuide, InterfaceLanguage, ResponsiveBreakpoints, SiteStyle } from '@typeroll/shared';
 import {
-  COLOR_TOKENS, TOKEN_SCALES, tokenScale, scaleValue, validColor, ownColorNames, BREAKPOINTS, BREAKPOINTS_ABOVE_MOBILE, blockPartRef, instanceStyleParts, partStylesNeedRenderVersion, PART_SCOPE_ROOTS_RENDER_VERSION, resolveBreakpointWidths, responsiveBreakpointsError, styleFitsPart, stylesForTarget,
+  COLOR_TOKENS, TOKEN_SCALES, tokenScale, scaleValue, validColor, ownColorNames, BREAKPOINTS_ABOVE_MOBILE, blockPartRef, instanceStyleParts, partStylesNeedRenderVersion, PART_SCOPE_ROOTS_RENDER_VERSION, resolveBreakpointWidths, responsiveBreakpointsError, styleFitsPart, stylesForTarget,
 } from '@typeroll/shared';
 import { Monitor } from 'lucide-react';
 import RichTextInput from './RichTextInput';
@@ -19,6 +19,10 @@ import { CategoryFieldPicker, ContentTypesChecklist } from './ListSourcePickers'
 
 import { EditedBlockDataContext, EditedBlockTypeContext, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext } from './editor-context';
 import { fontRoleChoices, isFontRoleField } from './font-picker-model';
+import { useMediaWords } from './use-media-words';
+import { englishContent, useContentLanguage, useContentT, type ContentKey, type ContentT } from './content-i18n';
+import englishMessages from '../i18n/catalogs/en/content.json' with { type: 'json' };
+import { slotted } from './field-text';
 export { EditedBlockDataContext, EditedBlockTypeContext, fieldAvailable, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext } from './editor-context';
 
 export default function FieldInput({
@@ -40,6 +44,9 @@ export default function FieldInput({
   hasOwn?: boolean;
   triState?: boolean;
 }) {
+  const t = useContentT();
+  // The font roles' names are the media area's words (the Fonts page shows the same ones).
+  const fontWords = useMediaWords();
   const fieldId = useId();
   const helpId = `${fieldId}-help`;
   // Help text sits between the label and the control and describes the control.
@@ -47,7 +54,7 @@ export default function FieldInput({
   const describedBy = field.help ? helpId : undefined;
   const labelOnly = (
     <label htmlFor={fieldId} style={fieldLabel}>
-      {field.label}{field.required && <span aria-hidden="true"> *</span>}{!field.required && field.recommended && <span> Recommended</span>}
+      {field.label}{field.required && <span aria-hidden="true"> *</span>}{!field.required && field.recommended && <span> {t('content.fields.input.recommended')}</span>}
       {responsive && activeBp && (
         <ResponsiveBadge activeBp={activeBp} hasOwn={!!hasOwn} onReset={() => onChange('')} />
       )}
@@ -91,12 +98,12 @@ export default function FieldInput({
         <div style={fieldGroup}>
           {label}
           <select id={fieldId} aria-label={field.label} value={v} onChange={(e) => onChange(e.target.value || undefined)} style={selectInput}>
-            <option value="">Choose a global block…</option>
-            {options.map(block => <option key={block.id} value={block.id}>{block.name}{block.status === 'draft' ? ' (draft, not shown)' : ''}</option>)}
-            {v && !current && <option value={v}>{v} (missing)</option>}
+            <option value="">{t('content.fields.input.global_block.choose')}</option>
+            {options.map(block => <option key={block.id} value={block.id}>{block.status === 'draft' ? t('content.fields.input.global_block.draft_option', { name: block.name }) : block.name}</option>)}
+            {v && !current && <option value={v}>{t('content.fields.shared.missing', { id: v })}</option>}
           </select>
-          {current?.status === 'draft' && <p role="alert" style={{ fontSize: '.8rem', color: '#fcd34d', margin: '.25rem 0 0' }}>Draft global blocks are not shown on pages. Publish it in the global block's editor.</p>}
-          {v && globalBlocks && <a href={`/app/sites/${globalBlocks.siteId}/partials/${encodeURIComponent(v)}`} target="_blank" rel="noopener" style={{ fontSize: '.8rem', color: '#a5b4fc' }}>Edit this global block (changes every page using it)</a>}
+          {current?.status === 'draft' && <p role="alert" style={{ fontSize: '.8rem', color: '#fcd34d', margin: '.25rem 0 0' }}>{t('content.fields.input.global_block.draft_note')}</p>}
+          {v && globalBlocks && <a href={`/app/sites/${globalBlocks.siteId}/partials/${encodeURIComponent(v)}`} target="_blank" rel="noopener" style={{ fontSize: '.8rem', color: '#a5b4fc' }}>{t('content.fields.input.global_block.edit')}</a>}
         </div>
       );
     }
@@ -109,11 +116,11 @@ export default function FieldInput({
         <div style={fieldGroup}>
           {label}
           <select id={fieldId} aria-label={field.label} value={v} onChange={(e) => onChange(e.target.value || undefined)} style={selectInput}>
-            <option value="">{roleDefault ? `Site default (${roleDefault.name})` : 'Default look'}</option>
+            <option value="">{roleDefault ? t('content.fields.input.style.site_default_named', { name: roleDefault.name }) : t('content.fields.input.style.default_look')}</option>
             {options.map(style => <option key={style.id} value={style.id}>{style.name}</option>)}
-            {missing && <option value={v}>{v} (missing style)</option>}
+            {missing && <option value={v}>{t('content.fields.input.style.missing', { id: v })}</option>}
           </select>
-          {siteId && <a href={`/app/sites/${siteId}/styles`} target="_blank" rel="noopener" style={{ fontSize: '.75rem', color: '#a5b4fc' }}>Manage styles</a>}
+          {siteId && <a href={`/app/sites/${siteId}/styles`} target="_blank" rel="noopener" style={{ fontSize: '.75rem', color: '#a5b4fc' }}>{t('content.fields.input.style.manage')}</a>}
         </div>
       );
     }
@@ -136,7 +143,7 @@ export default function FieldInput({
     case 'content_type_ref':
       return <div style={fieldGroup}>{label}{siteId
         ? <ContentReferenceInput id={fieldId} siteId={siteId} value={value} onChange={onChange} multiple={field.type === 'page_ref_list'} contentType={field.ref_content_type} types={field.type === 'content_type_ref'} />
-        : <p>Choose a site to select content.</p>}</div>;
+        : <p>{t('content.fields.input.choose_site')}</p>}</div>;
     case 'richtext':
       return <div style={fieldGroup}>{label}<RichTextInput id={fieldId} label={field.label} required={field.required} value={v} onChange={onChange} /></div>;
     case 'textarea': {
@@ -164,14 +171,14 @@ export default function FieldInput({
     case 'select': {
       // A font role: name each role's family, and hide display and accent below render version 15.
       const choices = isFontRoleField(field)
-        ? fontRoleChoices(field.options ?? [], siteFonts, renderVersion, v).map(choice => ({ value: choice.value, label: siteFonts || !field.option_labels ? choice.label : field.option_labels[(field.options ?? []).indexOf(choice.value)] ?? choice.label }))
-        : (field.options ?? []).map((opt, index) => ({ value: opt, label: optionLabel(field, opt, index) }));
+        ? fontRoleChoices(field.options ?? [], siteFonts, renderVersion, v, fontWords).map(choice => ({ value: choice.value, label: siteFonts || !field.option_labels ? choice.label : field.option_labels[(field.options ?? []).indexOf(choice.value)] ?? choice.label }))
+        : (field.options ?? []).map((opt, index) => ({ value: opt, label: optionLabel(field, opt, index, t) }));
       return (
         <div style={fieldGroup}>
           {label}
           <select id={fieldId} aria-label={field.label} aria-required={field.required || undefined} aria-describedby={describedBy} value={v} onChange={(e) => onChange(triState && !e.target.value ? null : e.target.value)} style={selectInput}>
             {/* An empty required choice says so; without this option the browser shows the first choice as if it were chosen. */}
-            {(triState ? !field.required || !v : !field.required && field.default == null) && !choices.some(choice => choice.value === '') && <option value="" disabled={triState && field.required}>{field.editor_group ? 'Default' : 'Choose…'}</option>}
+            {(triState ? !field.required || !v : !field.required && field.default == null) && !choices.some(choice => choice.value === '') && <option value="" disabled={triState && field.required}>{field.editor_group ? t('content.fields.shared.default') : t('content.fields.shared.choose')}</option>}
             {choices.map(choice => (
               <option key={choice.value} value={choice.value}>{choice.label}</option>
             ))}
@@ -187,17 +194,17 @@ export default function FieldInput({
         {help}
         {(field.options ?? []).map((option, index) => <label key={option} style={{ display: 'flex', gap: 8, alignItems: 'center', minHeight: 44 }}>
           <input type="checkbox" checked={selected.includes(option)} onChange={event => onChange(event.target.checked ? [...selected, option] : selected.filter(item => item !== option))} />
-          {optionLabel(field, option, index)}
+          {optionLabel(field, option, index, t)}
         </label>)}
       </fieldset>;
     }
     case 'boolean':
       if (triState) return <fieldset style={{ ...fieldGroup, border: 0, padding: 0 }}>
-        <legend style={fieldLabel}>{field.label}{field.required && <span aria-hidden="true"> *</span>}{!field.required && field.recommended && <span> Recommended</span>}</legend>
+        <legend style={fieldLabel}>{field.label}{field.required && <span aria-hidden="true"> *</span>}{!field.required && field.recommended && <span> {t('content.fields.input.recommended')}</span>}</legend>
         {[true, false].map(answer => <label key={String(answer)} style={{ display: 'flex', gap: 8, alignItems: 'center', minHeight: 44 }}>
-          <input type="radio" name={fieldId} checked={value === answer} onChange={() => onChange(answer)} />{answer ? 'Yes' : 'No'}
+          <input type="radio" name={fieldId} checked={value === answer} onChange={() => onChange(answer)} />{answer ? t('content.common.yes') : t('content.common.no')}
         </label>)}
-        <button type="button" style={smallActionBtn} onClick={() => onChange(null)}>Clear answer</button>
+        <button type="button" style={smallActionBtn} onClick={() => onChange(null)}>{t('content.fields.input.clear_answer')}</button>
       </fieldset>;
       return (
         <div style={fieldGroup}>
@@ -232,7 +239,7 @@ export default function FieldInput({
           <textarea id={fieldId} aria-label={field.label} aria-required={field.required || undefined}
             rows={5}
             value={Array.isArray(value) ? value.map(String).join('\n') : ''}
-            placeholder={field.placeholder ?? 'One value per line'}
+            placeholder={field.placeholder ?? t('content.fields.input.list_placeholder')}
             onChange={(e) => onChange(e.target.value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean))}
             style={textareaInput}
           />
@@ -336,6 +343,7 @@ function PartStylesInput({ id, siteId, field, value, onChange, help, describedBy
   parts: readonly BlockPart[];
   renderVersion?: number | null;
 }) {
+  const t = useContentT();
   if (!type || !parts.length) return null;
   const current = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
   const names = parts.map(part => part.name);
@@ -346,8 +354,8 @@ function PartStylesInput({ id, siteId, field, value, onChange, help, describedBy
       <legend style={{ ...fieldLabel, padding: 0 }}>{field.label}</legend>
       {help}
       {unscoped && <p role="note" style={{ fontSize: '.75rem', color: '#fbbf24', margin: '0 0 6px' }}>
-        Part styles of this block take effect from render version {PART_SCOPE_ROOTS_RENDER_VERSION}. This site renders at version {renderVersion}, so a style chosen here does not change the page.
-        {siteId ? <> Preview the upgrade, then change it under <a href={`/app/sites/${encodeURIComponent(siteId)}/settings?section=advanced`} target="_blank" rel="noopener" style={{ color: '#a5b4fc' }}>Site settings › Advanced</a>.</> : ' Preview the upgrade, then change it under Site settings › Advanced.'}
+        {t('content.fields.input.part_styles.version_note', { from: PART_SCOPE_ROOTS_RENDER_VERSION, current: renderVersion ?? '' })}{' '}
+        {slotted(t('content.fields.input.part_styles.upgrade'), { link: siteId ? <a href={`/app/sites/${encodeURIComponent(siteId)}/settings?section=advanced`} target="_blank" rel="noopener" style={{ color: '#a5b4fc' }}>{t('content.fields.input.part_styles.upgrade_link')}</a> : t('content.fields.input.part_styles.upgrade_link') })}
       </p>}
       {parts.map(part => {
         const controlId = `${id}-${part.name}`;
@@ -361,36 +369,40 @@ function PartStylesInput({ id, siteId, field, value, onChange, help, describedBy
           <div key={part.name} style={{ marginBottom: 6 }}>
             <label htmlFor={controlId} style={fieldLabel}>{part.label}</label>
             <select id={controlId} value={selected} onChange={(e) => onChange(setPartStyle(current, part.name, e.target.value, names))} style={selectInput}>
-              <option value="">{siteWide ? `Site default (${siteWide.name})` : 'Site default'}</option>
+              <option value="">{siteWide ? t('content.fields.input.style.site_default_named', { name: siteWide.name }) : t('content.fields.input.style.site_default')}</option>
               {options.map(style => <option key={style.id} value={style.id}>{style.name}</option>)}
-              {missing && <option value={selected}>{selected} (missing style)</option>}
+              {missing && <option value={selected}>{t('content.fields.input.style.missing', { id: selected })}</option>}
             </select>
           </div>
         );
       })}
-      {siteId && <a href={`/app/sites/${siteId}/styles`} target="_blank" rel="noopener" style={{ fontSize: '.75rem', color: '#a5b4fc' }}>Manage styles</a>}
+      {siteId && <a href={`/app/sites/${siteId}/styles`} target="_blank" rel="noopener" style={{ fontSize: '.75rem', color: '#a5b4fc' }}>{t('content.fields.input.style.manage')}</a>}
     </fieldset>
   );
 }
 
 /** Save all widths together so autosave never persists a half-edited map. */
 function BlockWidthsInput({ value, siteWidths, onChange }: { value: unknown; siteWidths?: ResponsiveBreakpoints | null; onChange: (value: unknown) => void }) {
+  const t = useContentT();
+  const language = useContentLanguage();
+  // English names a width by its id, as before; another language by the breakpoint's name without its default width.
+  const named = (key: Breakpoint): string => breakpointName(key, t, language);
   const initial = () => Object.fromEntries(BREAKPOINTS_ABOVE_MOBILE.map(key => [key, String(resolveBreakpointWidths(value ?? siteWidths)[key])]));
   const [draft, setDraft] = useState(initial);
   useEffect(() => setDraft(initial()), [JSON.stringify(value), JSON.stringify(siteWidths)]);
   const next = Object.fromEntries(BREAKPOINTS_ABOVE_MOBILE.map(key => [key, Number(draft[key])]));
   const error = responsiveBreakpointsError(next);
   return <details style={fieldGroup}>
-    <summary>Block viewport widths {value ? '(custom)' : '(Site default)'}</summary>
-    <p>Overrides only this block. Child blocks and other components keep their own widths.</p>
+    <summary>{value ? t('content.fields.input.widths.summary_custom') : t('content.fields.input.widths.summary_default')}</summary>
+    <p>{t('content.fields.input.widths.help')}</p>
     {BREAKPOINTS_ABOVE_MOBILE.map(key => <label key={key} style={fieldLabel}>
-      {key} starts at (px)
-      <input aria-label={`Block ${key} starts at (px)`} type="number" min={320} max={2560} step={1}
+      {t('content.fields.input.widths.starts_at', { breakpoint: named(key) })}
+      <input aria-label={t('content.fields.input.widths.starts_at_aria', { breakpoint: named(key) })} type="number" min={320} max={2560} step={1}
         value={draft[key]} style={textInput} onChange={event => setDraft(current => ({ ...current, [key]: event.target.value }))} />
     </label>)}
-    {error && <p role="alert">Use four increasing whole numbers between 320 and 2560.</p>}
-    <button type="button" disabled={!!error} onClick={() => onChange(next)}>Apply block widths</button>
-    <button type="button" onClick={() => onChange(null)}>Use Site widths</button>
+    {error && <p role="alert">{t('content.fields.input.widths.error')}</p>}
+    <button type="button" disabled={!!error} onClick={() => onChange(next)}>{t('content.fields.input.widths.apply')}</button>
+    <button type="button" onClick={() => onChange(null)}>{t('content.fields.input.widths.use_site')}</button>
   </details>;
 }
 
@@ -435,6 +447,7 @@ function JsonFieldInput({
   triState?: boolean;
   expected: 'array' | 'object';
 }) {
+  const t = useContentT();
   const serialized = JSON.stringify(value, null, 2);
   const [draft, setDraft] = useState(serialized);
   const [error, setError] = useState('');
@@ -446,11 +459,11 @@ function JsonFieldInput({
       const valid = expected === 'array'
         ? Array.isArray(parsed)
         : Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed));
-      if (!valid) throw new Error(`Expected a JSON ${expected}`);
+      if (!valid) throw new Error(t(expected === 'array' ? 'content.fields.input.json.expected_array' : 'content.fields.input.json.expected_object'));
       setError('');
       onChange(parsed);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : `Invalid JSON ${expected}`);
+      setError(caught instanceof Error ? caught.message : t(expected === 'array' ? 'content.fields.input.json.invalid_array' : 'content.fields.input.json.invalid_object'));
     }
   };
 
@@ -473,6 +486,7 @@ function JsonFieldInput({
 function VariantInput({ id, siteId, installationId, componentId, value, onChange, describedBy }: {
   id: string; siteId: string; installationId: string; componentId: string; value: string; onChange: (value: unknown) => void; describedBy?: string;
 }) {
+  const t = useContentT();
   const [variants, setVariants] = useState<Array<{ id: string; label: string }> | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -487,10 +501,10 @@ function VariantInput({ id, siteId, installationId, componentId, value, onChange
   if (failed || !variants) {
     return <>
       <input id={id} type="text" value={value} placeholder="standard" aria-describedby={describedBy} onChange={(e) => onChange(e.target.value)} style={textInput} />
-      {failed && <p className="field-help" style={fieldHelp}>The app did not list its variants. Type a variant id.</p>}
+      {failed && <p className="field-help" style={fieldHelp}>{t('content.fields.input.variant.unavailable')}</p>}
     </>;
   }
-  const options = variants.some((variant) => variant.id === current) ? variants : [...variants, { id: current, label: `${current} (not listed by the app)` }];
+  const options = variants.some((variant) => variant.id === current) ? variants : [...variants, { id: current, label: t('content.fields.input.variant.not_listed', { id: current }) }];
   return <select id={id} value={current} aria-describedby={describedBy} onChange={(e) => onChange(e.target.value)} style={selectInput}>
     {options.map((variant) => <option key={variant.id} value={variant.id}>{variant.label}</option>)}
   </select>;
@@ -532,6 +546,7 @@ function UrlFieldInput({
   label: React.ReactNode;
   triState?: boolean;
 }) {
+  const t = useContentT();
   const [pages, setPages] = useState<InternalPageOption[]>([]);
   useEffect(() => {
     if (!siteId) return;
@@ -548,12 +563,12 @@ function UrlFieldInput({
       <input id={id} type="text" inputMode="url" aria-required={field.required || undefined} aria-describedby={describedBy} value={value} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} style={textInput} />
       {siteId && pages.length > 0 && (
         <select
-          aria-label={`Choose internal page for ${field.label}`}
+          aria-label={t('content.fields.input.url.choose_internal_aria', { label: field.label })}
           value={pages.some((page) => page.url === value) ? value : ''}
           onChange={(e) => { if (e.target.value) onChange(e.target.value); }}
           style={{ ...selectInput, marginTop: 6 }}
         >
-          <option value="">Choose internal page…</option>
+          <option value="">{t('content.fields.input.url.choose_internal')}</option>
           {pages.map((page) => <option key={page.id} value={page.url}>{page.title} ({page.url})</option>)}
         </select>
       )}
@@ -574,18 +589,30 @@ function ResponsiveBadge({
   hasOwn: boolean;
   onReset: () => void;
 }) {
-  const label = BREAKPOINTS[activeBp].label;
+  const t = useContentT();
+  const label = t(BREAKPOINT_LABEL_KEYS[activeBp]);
   return (
-    <span style={respBadge} title={`Value for ${label}. Use the device controls to set other breakpoints.`}>
+    <span style={respBadge} title={t('content.fields.input.responsive.title', { breakpoint: label })}>
       <Monitor size={10} style={{ opacity: 0.7 }} />
-      <span>{hasOwn ? label : `${label} · inherited`}</span>
+      <span>{hasOwn ? label : t('content.fields.input.responsive.inherited', { breakpoint: label })}</span>
       {hasOwn && (
-        <button type="button" onClick={onReset} style={respReset} title="Reset to inherited value" aria-label={`Reset ${label} value to inherited`}>
+        <button type="button" onClick={onReset} style={respReset} title={t('content.fields.input.responsive.reset')} aria-label={t('content.fields.input.responsive.reset_aria', { breakpoint: label })}>
           ✕
         </button>
       )}
     </span>
   );
+}
+
+/** The breakpoints' names (shared BREAKPOINTS[…].label) in the person's language. */
+export const BREAKPOINT_LABEL_KEYS = {
+  mobile: 'content.fields.breakpoint.mobile', tablet: 'content.fields.breakpoint.tablet', laptop: 'content.fields.breakpoint.laptop',
+  desktop: 'content.fields.breakpoint.desktop', wide: 'content.fields.breakpoint.wide',
+} as const satisfies Record<Breakpoint, ContentKey>;
+
+/** A breakpoint inside a sentence: its id in English, as before; in another language its name without the default width. */
+export function breakpointName(key: Breakpoint, t: ContentT, language: InterfaceLanguage): string {
+  return language === 'en' ? key : t(BREAKPOINT_LABEL_KEYS[key]).replace(/\s*\([^)]*\)$/, '');
 }
 
 // Words for option values a field definition does not label itself.
@@ -594,30 +621,55 @@ const OPTION_WORDS: Record<string, string> = {
   auto: 'automatic', asc: 'ascending', desc: 'descending', bg: 'background', inherit: 'inherit from container', nowrap: 'no wrapping',
   url: 'URL', html: 'HTML', css: 'CSS', svg: 'SVG', pdf: 'PDF',
 };
-const FONT_WEIGHT_NAMES: Record<string, string> = {
-  100: 'Thin', 200: 'Extra light', 300: 'Light', 400: 'Regular', 500: 'Medium', 600: 'Semibold', 700: 'Bold', 800: 'Extra bold', 900: 'Black',
-};
+/** The whole-value words that read in the person's language; parts of a longer value stay as written. */
+const OPTION_WORD_KEYS = {
+  xs: 'content.fields.option.word_xs', sm: 'content.fields.option.word_sm', md: 'content.fields.option.word_md', lg: 'content.fields.option.word_lg', xl: 'content.fields.option.word_xl',
+  '2xl': 'content.fields.option.word_2xl', '3xl': 'content.fields.option.word_3xl', auto: 'content.fields.option.word_auto', asc: 'content.fields.option.word_asc', desc: 'content.fields.option.word_desc',
+  bg: 'content.fields.option.word_bg', inherit: 'content.fields.option.word_inherit', nowrap: 'content.fields.option.word_nowrap',
+} as const;
+const FONT_WEIGHT_KEYS = {
+  100: 'content.fields.option.weight_100', 200: 'content.fields.option.weight_200', 300: 'content.fields.option.weight_300', 400: 'content.fields.option.weight_400', 500: 'content.fields.option.weight_500',
+  600: 'content.fields.option.weight_600', 700: 'content.fields.option.weight_700', 800: 'content.fields.option.weight_800', 900: 'content.fields.option.weight_900',
+} as const;
+
+/**
+ * The option values the built-in block types leave unlabelled ("narrow",
+ * "space-between", "date_published"), worded in each language as
+ * `content.fields.option.value_<value>`. The English entry is what the value
+ * reads as anyway. A Site's own option with the same value reads the same.
+ */
+const OPTION_VALUE_KEY_PREFIX = 'content.fields.option.value_';
+function optionValueKey(value: string): ContentKey | null {
+  if (value !== value.toLowerCase()) return null;
+  const key = `${OPTION_VALUE_KEY_PREFIX}${value.replace(/[-_ ]+/g, '_')}`;
+  return Object.hasOwn(englishMessages, key) ? key as ContentKey : null;
+}
 
 /**
  * A readable name for a stored option value that has no label of its own:
  * "two-columns" becomes "Two columns", "h2" "Heading 2", "sm" "Small". Values
  * with digits or symbols (16:9, 768, 1px, video/mp4) read best as written.
  */
-export function humanizeOptionValue(value: string, fieldName = ''): string {
-  if (value === '') return 'Default';
-  if (/weight/.test(fieldName) && FONT_WEIGHT_NAMES[value]) return `${FONT_WEIGHT_NAMES[value]} (${value})`;
+export function humanizeOptionValue(value: string, fieldName = '', t: ContentT = englishContent): string {
+  if (value === '') return t('content.fields.shared.default');
+  const weight = /weight/.test(fieldName) ? FONT_WEIGHT_KEYS[value as unknown as keyof typeof FONT_WEIGHT_KEYS] : undefined;
+  if (weight) return `${t(weight)} (${value})`;
   const heading = /^h([1-6])$/i.exec(value);
-  if (heading) return `Heading ${heading[1]}`;
+  if (heading) return t('content.fields.shared.heading', { level: heading[1]! });
+  const wordKey = OPTION_WORD_KEYS[value.toLowerCase() as keyof typeof OPTION_WORD_KEYS];
+  if (wordKey) return t(wordKey);
   const word = OPTION_WORDS[value.toLowerCase()];
   if (word) return word.charAt(0).toUpperCase() + word.slice(1);
   if (!/^[a-z][a-z0-9]*(?:[-_ ][a-z0-9]+)*$/i.test(value)) return value;
+  const valueKey = optionValueKey(value);
+  if (valueKey) return t(valueKey);
   const text = value.split(/[-_ ]+/).map(part => OPTION_WORDS[part.toLowerCase()] ?? part).join(' ');
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /** The label of a select option: the field's own `option_labels` win, else a readable form of the value. */
-export function optionLabel(field: Pick<FieldDefinition, 'name' | 'options' | 'option_labels'>, value: string, index = field.options?.indexOf(value) ?? -1): string {
-  return (index >= 0 ? field.option_labels?.[index] : undefined) || humanizeOptionValue(value, field.name);
+export function optionLabel(field: Pick<FieldDefinition, 'name' | 'options' | 'option_labels'>, value: string, index = field.options?.indexOf(value) ?? -1, t: ContentT = englishContent): string {
+  return (index >= 0 ? field.option_labels?.[index] : undefined) || humanizeOptionValue(value, field.name, t);
 }
 
 export const fieldGroup: React.CSSProperties = { marginBottom: '0.75rem' };
@@ -652,7 +704,17 @@ const smallActionBtn: React.CSSProperties = {
   background: '#1f1f23', color: '#d4d4d8', border: '1px solid #3f3f46', borderRadius: 5,
 };
 
+/** The theme colours' names (shared COLOR_TOKENS) in the person's language. A colour the Site named itself is shown as written. */
+const COLOR_TOKEN_KEYS: Readonly<Record<string, ContentKey>> = {
+  primary: 'content.fields.color.primary', secondary: 'content.fields.color.secondary', accent: 'content.fields.color.accent', background: 'content.fields.color.background',
+  surface: 'content.fields.color.surface', surface_hover: 'content.fields.color.surface_hover', text: 'content.fields.color.text', text_light: 'content.fields.color.text_light',
+  on_primary: 'content.fields.color.on_primary', on_secondary: 'content.fields.color.on_secondary', on_accent: 'content.fields.color.on_accent',
+};
+/** A theme colour's name in the language of `t`; a token without words reads as written. */
+export const colorTokenName = (token: string, t: ContentT): string => Object.hasOwn(COLOR_TOKEN_KEYS, token) ? t(COLOR_TOKEN_KEYS[token]!) : token.replaceAll('_', ' ');
+
 function PaletteField({ id, label, value, onChange }: { id: string; label: string; value: string; onChange: (value: unknown) => void }) {
+  const t = useContentT();
   const [custom, setCustom] = useState(false);
   useEffect(() => { if (value === undefined || value === null || value === '') setCustom(false); }, [value]);
   // The site's own colours (render version 23) are chosen by name like the theme colours; a name it does not have stays an error.
@@ -665,19 +727,20 @@ function PaletteField({ id, label, value, onChange }: { id: string; label: strin
       setCustom(next === '__custom');
       if (next !== '__custom') onChange(next || undefined);
     }}>
-      <option value="">Default</option>
-      <optgroup label="Site palette">{COLOR_TOKENS.map(token => <option key={token} value={token}>{token.replaceAll('_', ' ')}</option>)}</optgroup>
-      {own.length > 0 && <optgroup label="Own colours">{own.map(name => <option key={name} value={name}>{name.replaceAll('_', ' ')}</option>)}</optgroup>}
-      <option value="__custom">Custom colour (exception)…</option>
+      <option value="">{t('content.fields.shared.default')}</option>
+      <optgroup label={t('content.fields.input.palette.site')}>{COLOR_TOKENS.map(token => <option key={token} value={token}>{colorTokenName(token, t)}</option>)}</optgroup>
+      {own.length > 0 && <optgroup label={t('content.fields.input.palette.own')}>{own.map(name => <option key={name} value={name}>{name.replaceAll('_', ' ')}</option>)}</optgroup>}
+      <option value="__custom">{t('content.fields.input.palette.custom')}</option>
     </select>
     {isCustom && <>
-      <input aria-label={`${label} custom colour`} type="text" value={value} placeholder="#ffffff or color-mix(in srgb, var(--color-surface) 92%, var(--color-primary))" style={textInput} onChange={event => onChange(event.target.value)} />
-      <p style={fieldHelp}>Exception: a fixed colour does not follow palette changes. Record the reason as a decision in the Site's notebook.</p>
-      {value && !validColor(value) && <p role="alert">Unknown colour. Choose a palette name or a valid CSS colour.</p>}
+      <input aria-label={t('content.fields.input.palette.custom_aria', { label })} type="text" value={value} placeholder="#ffffff or color-mix(in srgb, var(--color-surface) 92%, var(--color-primary))" style={textInput} onChange={event => onChange(event.target.value)} />
+      <p style={fieldHelp}>{t('content.fields.input.palette.exception')}</p>
+      {value && !validColor(value) && <p role="alert">{t('content.fields.input.palette.unknown')}</p>}
     </>}
   </>;
 }
 function ScaleField({ id, field, scale, value, onChange }: { id: string; field: FieldDefinition; scale: keyof typeof TOKEN_SCALES; value: unknown; onChange: (value: unknown) => void }) {
+  const t = useContentT();
   const [custom, setCustom] = useState(false);
   useEffect(() => { if (value === undefined || value === null || value === '') setCustom(false); }, [value]);
   const isCustom = custom || (value !== undefined && value !== null && value !== '' && !scaleValue(scale, value));
@@ -685,13 +748,13 @@ function ScaleField({ id, field, scale, value, onChange }: { id: string; field: 
     <select id={id} aria-label={field.label} style={selectInput} value={isCustom ? '__custom' : String(value ?? '')} onChange={event => {
       const next = event.target.value; setCustom(next === '__custom'); if (next !== '__custom') onChange(next || undefined);
     }}>
-      <option value="">Default</option>
-      {Object.keys(TOKEN_SCALES[scale]).map(step => <option key={step} value={step}>{humanizeOptionValue(step)}</option>)}
-      <option value="__custom">Custom {scale === 'leading' ? 'line height' : field.label.includes('(em)') ? 'em' : 'pixels'} (exception)…</option>
+      <option value="">{t('content.fields.shared.default')}</option>
+      {Object.keys(TOKEN_SCALES[scale]).map(step => <option key={step} value={step}>{humanizeOptionValue(step, '', t)}</option>)}
+      <option value="__custom">{t(scale === 'leading' ? 'content.fields.input.scale.custom_line_height' : field.label.includes('(em)') ? 'content.fields.input.scale.custom_em' : 'content.fields.input.scale.custom_pixels')}</option>
     </select>
     {isCustom && <>
-      <input aria-label={`${field.label} custom value`} type="number" min={field.min} max={field.max} step="any" value={typeof value === 'number' ? value : ''} style={textInput} onChange={event => onChange(event.target.value === '' ? undefined : Number(event.target.value))} />
-      <p style={fieldHelp}>Exception: this value does not follow the site scale.</p>
+      <input aria-label={t('content.fields.input.scale.custom_aria', { label: field.label })} type="number" min={field.min} max={field.max} step="any" value={typeof value === 'number' ? value : ''} style={textInput} onChange={event => onChange(event.target.value === '' ? undefined : Number(event.target.value))} />
+      <p style={fieldHelp}>{t('content.fields.input.scale.exception')}</p>
     </>}
   </>;
 }

@@ -4,6 +4,8 @@ import { vstore } from '../../../../../lib/version-store';
 import PartialEditor from '../../../../../components/PartialEditor.tsx';
 import TemplateEditor from '../../../../../components/TemplateEditor.tsx';
 import { loadSiteContext } from '../../../../../lib/access';
+import { contentPage } from '../../../../../lib/content-labels';
+import { blockLabelTableFor } from '../../../../../i18n/block-label-table';
 import { getStore } from '../../../../../lib/datastore';
 import { readWorkingCopy } from '../../../../../lib/working-copy';
 import { globalBlockPreviewPage } from '../../../../../lib/editor-preview-page';
@@ -39,7 +41,9 @@ const editorSettings = useBlockEditor ? await vstore.settings(orgId, siteId, ver
 // The block editor previews a page showing the block (read-only, like the page editor's canvas).
 const preview = useBlockEditor ? await globalBlockPreviewPage({ orgId, siteId, versionId }, { id: partialId, kind: defaultDoc.kind ?? inferKind }) : null;
 const previewOrigin = useBlockEditor ? isolatedPreviewOrigin({ org_id: orgId, site_id: siteId, version_id: versionId }, 'canvas') : null;
-const kindLabel = defaultDoc.kind === 'free' ? 'Free block' : defaultDoc.kind === 'header' ? 'Header' : 'Footer';
+const i18n = contentPage(Astro);
+const t = i18n.t;
+const kindLabel = defaultDoc.kind === 'free' ? t('content.partials.kind.free') : defaultDoc.kind === 'header' ? t('content.partials.kind.header') : t('content.partials.kind.footer');
 const workingCopy = await readWorkingCopy(
   { orgId, siteId, versionId },
   { kind: 'partial', id: partialId },
@@ -53,12 +57,12 @@ const globalBlockSummaries = (await vstore.partials(orgId, siteId, versionId)).f
 <AppLayout title={`${defaultDoc.name} — ${site.name}`} siteId={siteId} bare={useBlockEditor}>
   {defaultDoc.content_mode !== 'blocks' && <div class="app-header">
     <div>
-      <a href={`/app/sites/${siteId}/partials`} class="muted text-sm">← Global blocks</a>
+      <a href={`/app/sites/${siteId}/partials`} class="muted text-sm">← {t('content.partials.index.title')}</a>
       <h1>{defaultDoc.name}</h1>
       <p class="muted">{kindLabel}</p>
     </div>
   </div>}
   {useBlockEditor
-    ? <TemplateEditor globalBlocks={globalBlockSummaries} client:load kind="global_block" partialKind={defaultDoc.kind} siteId={siteId} responsiveBreakpoints={editorSettings?.responsive_breakpoints} siteStyles={editorSettings?.styles ?? []} renderVersion={resolveRenderVersion(editorSettings?.render_version)} siteFonts={editorSettings?.fonts} siteColors={editorSettings?.colors} template={{ id: defaultDoc.id, name: defaultDoc.id, label: defaultDoc.name, status: defaultDoc.status, blocks: (workingCopy?.fields?.blocks as PartialDoc['blocks']) ?? defaultDoc.blocks ?? [] } as unknown as PageTemplate} pendingDraft={!!workingCopy} preview={preview} previewOrigin={previewOrigin} />
-    : <PartialEditor client:load siteId={siteId} partial={defaultDoc} workingCopy={workingCopy} lastDeployedAt={lastDeployedAt} />}
+    ? <TemplateEditor labels={i18n.labels('templates', 'partials', 'editor', 'fields', 'publish', 'pages', 'taxonomies', 'collection')} globalBlocks={globalBlockSummaries} client:load kind="global_block" partialKind={defaultDoc.kind} siteId={siteId} responsiveBreakpoints={editorSettings?.responsive_breakpoints} siteStyles={editorSettings?.styles ?? []} renderVersion={resolveRenderVersion(editorSettings?.render_version)} siteFonts={editorSettings?.fonts} siteColors={editorSettings?.colors} template={{ id: defaultDoc.id, name: defaultDoc.id, label: defaultDoc.name, status: defaultDoc.status, blocks: (workingCopy?.fields?.blocks as PartialDoc['blocks']) ?? defaultDoc.blocks ?? [] } as unknown as PageTemplate} pendingDraft={!!workingCopy} preview={preview} previewOrigin={previewOrigin} blockLabels={blockLabelTableFor(i18n.language)} />
+    : <PartialEditor client:load labels={i18n.labels('partials', 'editor', 'publish')} siteId={siteId} partial={defaultDoc} workingCopy={workingCopy} lastDeployedAt={lastDeployedAt} />}
 </AppLayout>

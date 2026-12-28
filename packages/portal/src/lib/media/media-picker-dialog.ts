@@ -8,6 +8,7 @@ import { MediaFinalizeError, type UploadInfo } from './client-upload';
 import { describeLibraryFile, LIBRARY_ACCEPT, libraryFilename, sendToLibrary, uploadContentType, uploadProblem, verifyLibraryUpload } from './library-upload';
 import { fileImageContentProblem, heicWarning } from './image-content';
 import { prepareImageUpload } from './heic-conversion';
+import { knownText, mediaT } from './media-words';
 
 /**
  * The media picker: the site's media library in a dialog, searched on the
@@ -47,21 +48,21 @@ export interface MediaPickerOptions {
 /** What the file input offers for each kind the library takes uploads of. */
 const UPLOAD_ACCEPT: Partial<Record<MediaKind, string>> = LIBRARY_ACCEPT;
 
-const KIND_LABELS: Record<MediaKind, string> = { image: 'Images', video: 'Videos', pdf: 'PDFs', document: 'Documents', audio: 'Audio', other: 'Other files' };
-const KIND_NOUNS: Record<MediaKind, string> = { image: 'an image', video: 'a video', pdf: 'a PDF', document: 'a document', audio: 'a sound file', other: 'a file' };
+/** "an image", "a sound file": the kind as a sentence names it. */
+const kindNoun = (kind: MediaKind) => mediaT(`media.noun.${kind}`);
 const DEBOUNCE_MS = 250;
 const THUMB = 240;
 
 
 const extension = (item: Media) => (/\.([a-z0-9]{1,5})$/i.exec(item.filename ?? '')?.[1] ?? item.mime_type?.split('/')[1] ?? 'file').toUpperCase();
 /** The words a tile shows and a screen reader reads. */
-export const mediaLabel = (item: Pick<Media, 'title' | 'filename'>) => item.title || item.filename || 'Untitled file';
+export const mediaLabel = (item: Pick<Media, 'title' | 'filename'>) => item.title || item.filename || mediaT('media.untitled_file');
 
 function thumbnail(item: Media): HTMLElement {
   const kind = mediaKind(item);
   const box = el('span', `tr-mp__thumb tr-mp__thumb--${kind}`);
   // An unverified file is never requested.
-  if (!mediaReadiness(item).selectable) { box.textContent = 'PENDING'; return box; }
+  if (!mediaReadiness(item).selectable) { box.textContent = mediaT('media.dialog.pending'); return box; }
   if (kind === 'image') {
     if (/\.(png|svg|gif|ico)$/i.test(item.filename ?? '') || /svg|png|gif|icon/.test(item.mime_type ?? '')) box.classList.add('tr-mp__thumb--graphic');
     const image = el('img');
@@ -95,7 +96,7 @@ export async function openMediaUpload(options: { siteId: string; file: File; tit
   return (await openDialog({ ...options, upload: true }, true))?.[0] ?? null;
 }
 
-const fileNoun = (type: string) => type.startsWith('image/') ? 'an image' : type.startsWith('video/') ? 'a video' : type.startsWith('audio/') ? 'a sound file' : type === 'application/pdf' ? 'a PDF' : isOfficeDocumentType(type) ? 'a document' : 'a file';
+const fileKind = (type: string): MediaKind => type.startsWith('image/') ? 'image' : type.startsWith('video/') ? 'video' : type.startsWith('audio/') ? 'audio' : type === 'application/pdf' ? 'pdf' : isOfficeDocumentType(type) ? 'document' : 'other';
 
 function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<Media[] | null> {
   injectMediaDialogStyles();
@@ -109,21 +110,21 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
   const dialog = el('dialog', 'tr-mp');
   const titleId = `tr-mp-title-${Math.random().toString(36).slice(2, 8)}`;
   dialog.setAttribute('aria-labelledby', titleId);
-  const heading = el('h2', '', options.title ?? (kinds.length === 1 ? `Choose ${KIND_NOUNS[kinds[0]!]}` : multiple ? 'Choose files' : 'Choose a file'));
+  const heading = el('h2', '', options.title ?? (kinds.length === 1 ? mediaT(`media.dialog.choose.${kinds[0]!}`) : multiple ? mediaT('media.dialog.choose_files') : mediaT('media.dialog.choose.other')));
   heading.id = titleId;
-  const close = button('Close');
+  const close = button(mediaT('media.close'));
   const head = el('div', 'tr-mp__head'); head.append(heading, close);
 
   const search = el('input', 'tr-mp__search');
-  search.type = 'search'; search.placeholder = 'Search files';
-  search.setAttribute('aria-label', 'Search the media library'); search.autocomplete = 'off';
+  search.type = 'search'; search.placeholder = mediaT('media.dialog.search_files');
+  search.setAttribute('aria-label', mediaT('media.search_label')); search.autocomplete = 'off';
   const bar = el('div', 'tr-mp__bar'); bar.append(search);
   let kind: MediaKind | '' = kinds.length === 1 ? kinds[0]! : '';
   if (kinds.length !== 1) {
     const group = el('div', 'tr-mp__kinds');
-    group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'Kind of file');
+    group.setAttribute('role', 'group'); group.setAttribute('aria-label', mediaT('media.dialog.kind_of_file'));
     const offered = kinds.length ? kinds : ['image', 'video', 'pdf', 'document', 'audio', 'other'] as MediaKind[];
-    const choices: [MediaKind | '', string][] = [['', 'All'], ...offered.map((value): [MediaKind, string] => [value, KIND_LABELS[value]])];
+    const choices: [MediaKind | '', string][] = [['', mediaT('media.kind.all')], ...offered.map((value): [MediaKind, string] => [value, mediaT(`media.kind.${value}`)])];
     const buttons = choices.map(([value, label]) => {
       const node = button(label);
       node.setAttribute('aria-pressed', String(value === kind));
@@ -141,11 +142,11 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
   const grid = el('ul', 'tr-mp__grid');
   grid.setAttribute('role', 'listbox'); grid.setAttribute('aria-labelledby', titleId);
   if (multiple) grid.setAttribute('aria-multiselectable', 'true');
-  const keysHelp = el('p', '', multiple ? 'Enter opens a file\'s details; Space chooses it or leaves it out.' : 'Enter opens a file\'s details; Space chooses it.');
+  const keysHelp = el('p', '', multiple ? mediaT('media.dialog.keys_multiple') : mediaT('media.dialog.keys'));
   keysHelp.id = `${titleId}-keys`; keysHelp.hidden = true;
   if (manage) grid.setAttribute('aria-describedby', keysHelp.id);
   const status = el('p', 'tr-mp__status'); status.setAttribute('role', 'status');
-  const more = button('Show more', 'tr-mp__more'); more.hidden = true;
+  const more = button(mediaT('media.show_more'), 'tr-mp__more'); more.hidden = true;
   const library = el('div'); library.append(keysHelp, grid, status, more);
   const panel = el('form', 'tr-mp__up'); panel.hidden = true; panel.noValidate = true;
   const body = el('div', 'tr-mp__body'); body.append(library, panel);
@@ -155,13 +156,13 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
   const fileInput = el('input');
   fileInput.type = 'file'; fileInput.hidden = true; fileInput.tabIndex = -1;
   fileInput.accept = uploadKinds.map(value => UPLOAD_ACCEPT[value]).join(',');
-  const uploadButton = button('Upload');
-  uploadButton.setAttribute('aria-label', 'Upload from this device');
+  const uploadButton = button(mediaT('media.upload'));
+  uploadButton.setAttribute('aria-label', mediaT('media.dialog.upload_from_device'));
   if (options.upload !== false && uploadKinds.length && !uploadOnly) search.after(uploadButton, fileInput);
 
   const count = el('span', 'tr-mp__count');
-  const cancel = button('Cancel');
-  const confirm = button(options.confirmLabel ?? 'Choose', 'tr-mp__primary');
+  const cancel = button(mediaT('media.cancel'));
+  const confirm = button(options.confirmLabel ?? mediaT('media.choose'), 'tr-mp__primary');
   const foot = el('div', 'tr-mp__foot'); foot.append(count, cancel, confirm); foot.hidden = !multiple;
   dialog.append(head, bar, body, foot);
 
@@ -170,7 +171,7 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
   let generation = 0;
   let loading = false;
 
-  const updateCount = () => { count.textContent = chosen.size ? `${chosen.size} chosen` : ''; confirm.disabled = !chosen.size; };
+  const updateCount = () => { count.textContent = chosen.size ? mediaT('media.dialog.chosen_count', { count: chosen.size }) : ''; confirm.disabled = !chosen.size; };
   const tiles = () => [...grid.querySelectorAll<HTMLButtonElement>('.tr-mp__tile')];
   const rove = (target: HTMLButtonElement | undefined) => {
     if (!target) return;
@@ -185,12 +186,12 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     const readiness = mediaReadiness(item);
     const label = mediaLabel(item);
     const meta = item.width && item.height ? `${item.width} × ${item.height}` : '';
-    tile.append(thumbnail(item), el('span', 'tr-mp__name', label), el('span', 'tr-mp__meta', readiness.selectable ? meta || extension(item) : readiness.state === 'failed' ? 'Unavailable' : 'Not ready yet'));
+    tile.append(thumbnail(item), el('span', 'tr-mp__name', label), el('span', 'tr-mp__meta', readiness.selectable ? meta || extension(item) : readiness.state === 'failed' ? mediaT('media.thumb.unavailable') : mediaT('media.not_ready_yet')));
     const mark = Object.hasOwn(marks, item.id) ? String(marks[item.id]).slice(0, 24) : '';
     if (mark) tile.querySelector('.tr-mp__thumb')?.append(el('span', 'tr-mp__mark', mark));
     if (multiple && !manage) tile.append(el('span', 'tr-mp__check', '✓'));
-    tile.setAttribute('aria-label', [label, mark, readiness.selectable ? '' : readiness.state === 'failed' ? 'unavailable' : 'not ready yet'].filter(Boolean).join(', '));
-    if (!readiness.selectable) { tile.setAttribute('aria-disabled', 'true'); if (readiness.message) tile.title = readiness.message; }
+    tile.setAttribute('aria-label', [label, mark, readiness.selectable ? '' : readiness.state === 'failed' ? mediaT('media.dialog.unavailable_lower') : mediaT('media.dialog.not_ready_lower')].filter(Boolean).join(', '));
+    if (!readiness.selectable) { tile.setAttribute('aria-disabled', 'true'); if (readiness.message) tile.title = knownText(readiness.message); }
     if (mediaKind(item) === 'video') {
       const video = tile.querySelector('video');
       const play = () => { if (video) void video.play().catch(() => {}); };
@@ -210,7 +211,7 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
       const pick = button('✓', 'tr-mp__select');
       pick.tabIndex = -1; pick.setAttribute('aria-hidden', 'true');
       pick.setAttribute('aria-pressed', String(chosen.has(item.id)));
-      pick.title = 'Choose'; pick.disabled = !readiness.selectable;
+      pick.title = mediaT('media.choose'); pick.disabled = !readiness.selectable;
       pick.addEventListener('click', () => choose(item, tile));
       li.append(pick);
     }
@@ -221,7 +222,7 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     if (!reset && (loading || !cursor)) return;
     const mine = reset ? ++generation : generation;
     loading = true; more.disabled = true;
-    status.textContent = reset ? 'Searching…' : 'Loading more…';
+    status.textContent = reset ? mediaT('media.dialog.searching') : mediaT('media.loading_more');
     const query = new URLSearchParams();
     if (search.value.trim()) query.set('q', search.value.trim());
     if (kind) query.set('type', kind); else if (kinds.length) query.set('type', kinds.join(','));
@@ -238,10 +239,10 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
       cursor = page.next_cursor;
       const first = tiles()[0];
       if (first && !tiles().some(tile => tile.tabIndex === 0)) first.tabIndex = 0;
-      status.textContent = items.length ? '' : search.value.trim() ? 'Nothing matches. Try other words.' : uploadButton.isConnected ? 'There are no files here yet. Upload one from this device.' : 'There are no files here yet. Upload one in the media library first.';
+      status.textContent = items.length ? '' : search.value.trim() ? mediaT('media.dialog.nothing_matches') : uploadButton.isConnected ? mediaT('media.dialog.empty_upload') : mediaT('media.dialog.empty_library');
       updateCount();
     } catch {
-      if (mine === generation) status.textContent = 'The media library could not be loaded. Try again in a moment.';
+      if (mine === generation) status.textContent = mediaT('media.dialog.load_failed');
     } finally {
       if (mine === generation) {
         loading = false; more.disabled = false; more.hidden = !cursor;
@@ -281,7 +282,7 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     const next = old?.nextElementSibling?.querySelector<HTMLButtonElement>('.tr-mp__tile') ?? old?.previousElementSibling?.querySelector<HTMLButtonElement>('.tr-mp__tile');
     old?.remove();
     if (next) rove(next); else search.focus();
-    if (!items.length) status.textContent = 'There are no more files here.';
+    if (!items.length) status.textContent = mediaT('media.dialog.no_more_files');
   };
   const added = (item: Media) => {
     if (mediaReadiness(item).selectable) {
@@ -289,28 +290,28 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
       chosen.set(item.id, item);
     }
     search.value = '';
-    void reload().then(() => { if (!mediaReadiness(item).selectable) status.textContent = `${mediaLabel(item)} is saved. It can be chosen when it is ready.`; });
+    void reload().then(() => { if (!mediaReadiness(item).selectable) status.textContent = mediaT('media.dialog.saved_not_ready', { name: mediaLabel(item) }); });
   };
   async function details(item: Media) {
     const outcome = await openMediaDetail({
       siteId: options.siteId, item, signal: options.signal,
-      chooseLabel: multiple ? (chosen.has(item.id) ? 'Leave out' : 'Choose') : 'Choose',
-      variantLabel: multiple ? 'Save variant' : 'Save and choose',
-      pickReplacement: async (fileKind) => (await openMediaPicker({ siteId: options.siteId, kinds: [fileKind], title: 'Choose or upload the new file', manage: false }))?.[0] ?? null,
+      chooseLabel: multiple ? (chosen.has(item.id) ? mediaT('media.dialog.leave_out') : mediaT('media.choose')) : mediaT('media.choose'),
+      variantLabel: multiple ? mediaT('media.variant.save') : mediaT('media.dialog.save_and_choose'),
+      pickReplacement: async (fileKind) => (await openMediaPicker({ siteId: options.siteId, kinds: [fileKind], title: mediaT('media.dialog.replacement_title'), manage: false }))?.[0] ?? null,
     });
     if (done) return;
     if (outcome.action === 'closed') { if (outcome.changed) redraw(outcome.item); else tileOf(item.id)?.focus(); return; }
     if (outcome.action === 'chosen') { if (outcome.item !== item) redraw(outcome.item); const tile = tileOf(item.id); if (tile) choose(outcome.item, tile); return; }
     if (outcome.action === 'created') { added(outcome.item); return; }
     forget(item.id);
-    const shown = outcome.usages ? ` Pages that used it show ${typeof outcome.usages === 'string' ? outcome.usages : mediaLabel(outcome.usages)}.` : '';
-    const publishing = outcome.publication ? ' The site is being built and published; follow it under Publish.' : '';
-    status.textContent = `${mediaLabel(item)} is deleted.${shown}${publishing}${outcome.warnings.length ? ` ${outcome.warnings.join(' ')}` : ''}`;
+    const shown = outcome.usages ? ` ${mediaT('media.dialog.pages_show', { target: typeof outcome.usages === 'string' ? outcome.usages : mediaLabel(outcome.usages) })}` : '';
+    const publishing = outcome.publication ? ` ${mediaT('media.publication_started')}` : '';
+    status.textContent = `${mediaT('media.dialog.is_deleted', { name: mediaLabel(item) })}${shown}${publishing}${outcome.warnings.length ? ` ${outcome.warnings.join(' ')}` : ''}`;
   }
 
   function choose(item: Media, tile: HTMLButtonElement) {
     const readiness = mediaReadiness(item);
-    if (!readiness.selectable) { status.textContent = readiness.message ?? `${mediaLabel(item)} cannot be chosen yet.`; return; }
+    if (!readiness.selectable) { status.textContent = knownText(readiness.message) ?? mediaT('media.dialog.cannot_choose_yet', { name: mediaLabel(item) }); return; }
     if (!multiple) return finish([item]);
     if (chosen.has(item.id)) chosen.delete(item.id); else chosen.set(item.id, item);
     tile.setAttribute('aria-selected', String(chosen.has(item.id)));
@@ -337,7 +338,7 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     const prepared = await prepareImageUpload(file, undefined, () => {
       showLibrary();
       library.hidden = true; bar.hidden = true; foot.hidden = true; panel.hidden = false;
-      const converting = el('p', 'tr-mp__note', 'Converting the HEIC picture to JPEG…'); converting.setAttribute('role', 'status');
+      const converting = el('p', 'tr-mp__note', mediaT('media.heic.converting')); converting.setAttribute('role', 'status');
       panel.replaceChildren(converting);
     });
     if (!done) describe(prepared.file, prepared.note);
@@ -348,11 +349,11 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     showLibrary();
     library.hidden = true; bar.hidden = true; foot.hidden = true; panel.hidden = false;
     const type = uploadContentType(file);
-    if (!uploadOnly) heading.textContent = `Upload ${fileNoun(type)}`;
+    if (!uploadOnly) heading.textContent = mediaT(`media.dialog.upload.${fileKind(type)}`);
     // A field that takes one kind says so here, next to the file, instead of taking a sound file as a picture.
-    const fileKind = mediaKind({ mime_type: type, filename: file.name });
-    const wrongKind = kinds.length && !kinds.includes(fileKind)
-      ? `${file.name} is ${KIND_NOUNS[fileKind]}, and this asks for ${kinds.map(value => KIND_NOUNS[value]).join(' or ')}. Choose ${kinds.length === 1 ? KIND_NOUNS[kinds[0]!] : 'one of those'} instead.`
+    const chosenKind = mediaKind({ mime_type: type, filename: file.name });
+    const wrongKind = kinds.length && !kinds.includes(chosenKind)
+      ? mediaT('media.dialog.wrong_kind', { filename: file.name, is: kindNoun(chosenKind), wanted: kinds.map(kindNoun).join(` ${mediaT('media.dialog.or')} `), instead: kinds.length === 1 ? kindNoun(kinds[0]!) : mediaT('media.dialog.one_of_those') })
       : null;
     const problem = uploadProblem(file) ?? wrongKind;
     const suffix = /\.[a-z0-9]{1,5}$/i.exec(file.name)?.[0]?.toLowerCase() ?? '';
@@ -376,42 +377,42 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     } else preview.textContent = label;
 
     const nameField = el('div', 'tr-mp__field');
-    const nameLabel = el('label', '', 'File name'); nameLabel.htmlFor = ids('name');
+    const nameLabel = el('label', '', mediaT('media.field.file_name')); nameLabel.htmlFor = ids('name');
     const name = el('input'); name.id = ids('name'); name.type = 'text'; name.autocomplete = 'off'; name.spellcheck = false; name.maxLength = 200;
     name.setAttribute('autocapitalize', 'off'); name.setAttribute('aria-describedby', ids('name-help'));
     name.value = file.name.replace(/\.[a-z0-9]{1,5}$/i, '');
     const nameRow = el('div', 'tr-mp__name-row'); nameRow.append(name);
     if (suffix) nameRow.append(el('span', 'tr-mp__ext', suffix));
-    const nameHelp = el('small', '', 'Part of the file\'s address. Phones call most photos “image”, so say what it shows.'); nameHelp.id = ids('name-help');
+    const nameHelp = el('small', '', mediaT('media.dialog.name_help')); nameHelp.id = ids('name-help');
     nameField.append(nameLabel, nameRow, nameHelp);
 
     let alt: HTMLTextAreaElement | null = null;
     const fields: HTMLElement[] = [nameField];
     if (type.startsWith('image/')) {
       const altField = el('div', 'tr-mp__field');
-      const altLabel = el('label', '', 'Alt text (optional)'); altLabel.htmlFor = ids('alt');
+      const altLabel = el('label', '', mediaT('media.field.alt_optional')); altLabel.htmlFor = ids('alt');
       alt = el('textarea'); alt.id = ids('alt'); alt.rows = 2; alt.setAttribute('aria-describedby', ids('alt-help'));
-      const altHelp = el('small', '', 'Describe the picture for people who cannot see it. Leave it empty when the picture is only decoration.'); altHelp.id = ids('alt-help');
+      const altHelp = el('small', '', mediaT('media.field.alt_help')); altHelp.id = ids('alt-help');
       altField.append(altLabel, alt, altHelp);
       fields.push(altField);
     }
 
     const problemBox = el('p', 'tr-mp__problem'); problemBox.setAttribute('role', 'alert');
-    problemBox.hidden = !problem; problemBox.textContent = problem ?? '';
+    problemBox.hidden = !problem; problemBox.textContent = knownText(problem) ?? '';
     const progressBox = el('div', 'tr-mp__progress'); progressBox.hidden = true;
     const progress = el('progress'); progress.max = 100;
     const progressText = el('span'); progressText.setAttribute('role', 'status');
     progressBox.append(progress, progressText);
-    const back = button(uploadOnly ? 'Cancel' : 'Back');
-    const skip = button('Continue without alt text'); skip.hidden = true;
-    const send = el('button', 'tr-mp__primary', uploadOnly || multiple ? 'Upload' : 'Upload and choose'); send.type = 'submit';
+    const back = button(uploadOnly ? mediaT('media.cancel') : mediaT('media.back'));
+    const skip = button(mediaT('media.dialog.continue_without_alt')); skip.hidden = true;
+    const send = el('button', 'tr-mp__primary', uploadOnly || multiple ? mediaT('media.upload') : mediaT('media.dialog.upload_and_choose')); send.type = 'submit';
     send.disabled = Boolean(problem);
     const actions = el('div', 'tr-mp__actions'); actions.append(back, skip, send);
     // HEIC uploads, but most visitors' browsers cannot show it: say so before it is sent.
     const heic = problem ? null : heicWarning({ type, name: file.name });
-    const warningBox = el('p', 'tr-mp__warning', heic ?? ''); warningBox.setAttribute('role', 'note');
+    const warningBox = el('p', 'tr-mp__warning', knownText(heic) ?? ''); warningBox.setAttribute('role', 'note');
     // A HEIC picture this browser turned into a JPEG (describeChosen) says so.
-    const noteBox = el('p', 'tr-mp__note', note ?? ''); noteBox.setAttribute('role', 'status');
+    const noteBox = el('p', 'tr-mp__note', knownText(note) ?? ''); noteBox.setAttribute('role', 'status');
     panel.replaceChildren(preview, ...(note ? [noteBox] : []), ...(heic ? [warningBox] : []), ...(problem ? [] : fields), problemBox, progressBox, actions);
     // A picture whose bytes are not image data is refused before it is sent (the server checks again).
     if (!problem) void fileImageContentProblem(file, type).then((found) => {
@@ -431,7 +432,7 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
     };
     const fail = (message: string, sendLabel: string) => {
       progressBox.hidden = true; busy(false);
-      problemBox.textContent = message; problemBox.hidden = false;
+      problemBox.textContent = knownText(message); problemBox.hidden = false;
       send.textContent = sendLabel;
     };
     const complete = (item: Media) => {
@@ -442,7 +443,7 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
       }
       showLibrary();
       search.value = '';
-      void reload().then(() => { if (!mediaReadiness(item).selectable) status.textContent = `${mediaLabel(item)} is uploaded. It can be chosen when it is ready.`; });
+      void reload().then(() => { if (!mediaReadiness(item).selectable) status.textContent = mediaT('media.dialog.uploaded_not_ready', { name: mediaLabel(item) }); });
       uploadButton.focus();
     };
 
@@ -453,32 +454,32 @@ function openDialog(options: MediaPickerOptions, uploadOnly: boolean): Promise<M
       try {
         if (!uploaded) {
           if (!pending) {
-            progress.value = 0; progressText.textContent = 'Uploading…';
+            progress.value = 0; progressText.textContent = mediaT('media.upload.uploading');
             pending = await sendToLibrary(options.siteId, file, {
               filename: libraryFilename(name.value, file), signal: controller.signal,
-              onProgress: (percent) => { progress.value = percent; progressText.textContent = `Uploading… ${Math.round(percent)} %`; },
+              onProgress: (percent) => { progress.value = percent; progressText.textContent = mediaT('media.upload.uploading_percent', { percent: Math.round(percent) }); },
             });
           }
-          progress.removeAttribute('value'); progressText.textContent = 'Verifying upload…';
+          progress.removeAttribute('value'); progressText.textContent = mediaT('media.upload.verifying');
           uploaded = await verifyLibraryUpload(options.siteId, pending);
           pending = null;
         }
         const altText = alt?.value.trim() ?? '';
         if (altText && altText !== (uploaded.alt_text ?? '')) {
-          progressText.textContent = 'Saving alt text…';
+          progressText.textContent = mediaT('media.dialog.saving_alt');
           await describeLibraryFile(options.siteId, uploaded.id, { alt_text: altText });
           uploaded = { ...uploaded, alt_text: altText };
         }
         complete(uploaded);
       } catch (error) {
         if (done || controller.signal.aborted) return;
-        const message = error instanceof Error ? error.message : 'The upload failed.';
-        if (uploaded) { fail(message, 'Try again'); skip.hidden = false; }
+        const message = error instanceof Error ? knownText(error.message) : mediaT('media.dialog.upload_failed');
+        if (uploaded) { fail(message, mediaT('media.try_again')); skip.hidden = false; }
         else if (error instanceof MediaFinalizeError && !error.retryable) {
           // Refused and deleted again (an SVG that cannot be made safe, say).
-          pending = null; fail(message, 'Upload'); send.disabled = true;
-        } else if (pending) fail(`${message} The upload has been kept, so you can retry verification.`, 'Retry verification');
-        else fail(message, 'Try again');
+          pending = null; fail(message, mediaT('media.upload')); send.disabled = true;
+        } else if (pending) fail(`${message} ${mediaT('media.dialog.upload_kept')}`, mediaT('media.upload.retry_verification'));
+        else fail(message, mediaT('media.try_again'));
       } finally { if (sending === controller) sending = null; }
     }
     panel.onsubmit = (event) => { event.preventDefault(); void submit(); };
