@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setRuntimeStore, type ReadWriteStore } from '../../lib/datastore';
 import { Browser, ORIGIN, memoryStore } from '../helpers/identity';
 import { OIDC_CLIENT, OIDC_ISSUER, fakeOidcProvider, type FakeOidcProvider, type OidcPerson } from '../helpers/oidc-provider';
-import { createPortalAuth, signInMode, type PortalAuth, type PortalAuthConfig } from '../../lib/identity/portal-auth';
+import { createPortalAuth, oidcSignInConfig, signInMode, type PortalAuth, type PortalAuthConfig } from '../../lib/identity/portal-auth';
 import { _setAccountMailSenderForTests } from '../../lib/identity/account-mail';
 import { signInPagePath, startProviderSignIn } from '../../lib/identity/provider-sign-up';
 import {
@@ -286,6 +286,69 @@ describe('provider-only sign-in (enforce)', () => {
       expect(await code(refused)).toBe('AUTHORIZATION_PARAMS_NOT_ALLOWED');
     }
     expect((await start(undefined)).status).toBe(200);
+  });
+
+  describe('the app parameter (OIDC_SIGNIN_APP_PARAM)', () => {
+    const APP_CONSENT = '/mcp/consent?client_id=typeroll-mobile&redirect_uri=typerollmobile%3A%2F%2Foauth';
+    const labelled = { ...OIDC, signUp: true, appParam: { name: 'surface', value: 'app' } };
+    let ip = 40;
+    const start = (auth: ReturnType<typeof portalAuth>, body: Record<string, unknown>) =>
+      new Browser(auth.handler, `198.51.100.${ip++}`).post('/api/auth/sign-in/social', { provider: PROVIDER_ID, ...body });
+    const sent = async (response: Response) => new URL(((await response.json()) as { url: string }).url).searchParams;
+
+    it('is added by Core when the sign-in returns to the app approval page, from the page and from the form', async () => {
+      const auth = portalAuth({ oidc: labelled });
+      const fromPage = await startProviderSignIn(auth, labelled, new Request(`${ORIGIN}/login`), APP_CONSENT);
+      expect(new URL(fromPage.headers.get('location')!).searchParams.get('surface')).toBe('app');
+      const fromForm = await sent(await start(auth, { callbackURL: APP_CONSENT }));
+      expect(fromForm.getAll('surface')).toEqual(['app']);
+      // Account creation at the provider keeps its own parameter.
+      const signUp = await sent(await start(auth, { callbackURL: APP_CONSENT, additionalParams: { prompt: 'create' } }));
+      expect([signUp.get('prompt'), signUp.get('surface')]).toEqual(['create', 'app']);
+    });
+
+    it('is left out of every other sign-in and when unset', async () => {
+      const auth = portalAuth({ oidc: labelled });
+      for (const callbackURL of [
+        '/app', '/mcp/consent?client_id=another-client', '/mcp/consent', '/app?client_id=typeroll-mobile',
+        '/mcp/consent/more?client_id=typeroll-mobile', '/mcp/consent?client_id=typeroll-mobile&client_id=another-client',
+      ]) {
+        const response = await start(auth, { callbackURL });
+        expect(response.status, callbackURL).toBe(200);
+        expect((await sent(response)).has('surface'), callbackURL).toBe(false);
+      }
+      const unset = await sent(await start(portalAuth(), { callbackURL: APP_CONSENT }));
+      expect(unset.has('surface')).toBe(false);
+    });
+
+    it('cannot be sent, changed or asked for by a browser', async () => {
+      const auth = portalAuth({ oidc: labelled });
+      for (const additionalParams of [{ surface: 'app' }, { surface: 'web' }, { prompt: 'create', surface: 'web' }]) {
+        for (const callbackURL of ['/app', APP_CONSENT]) {
+          const refused = await start(auth, { callbackURL, additionalParams });
+          expect(refused.status, JSON.stringify(additionalParams)).toBe(400);
+          expect(await code(refused)).toBe('AUTHORIZATION_PARAMS_NOT_ALLOWED');
+        }
+      }
+      // Fields beside the return path decide nothing.
+      const other = await sent(await start(auth, { callbackURL: '/app', surface: 'app', appParam: { name: 'surface', value: 'app' }, client_id: 'typeroll-mobile' }));
+      expect(other.has('surface')).toBe(false);
+      // Linking an account is no sign-in from the app.
+      const browser = new Browser(auth.handler);
+      await providerSignIn(browser, { sub: 'person-link', email: 'link@example.test', email_verified: true });
+      const linked = await browser.post('/api/auth/link-social', { provider: PROVIDER_ID, callbackURL: APP_CONSENT });
+      expect(linked.status).toBe(200);
+      expect((await sent(linked)).has('surface')).toBe(false);
+    });
+
+    it('is read from one validated setting', () => {
+      const env = { OIDC_SIGNIN_ISSUER: 'https://id.example.test', OIDC_SIGNIN_CLIENT_ID: 'c', OIDC_SIGNIN_CLIENT_SECRET: 's' };
+      expect(oidcSignInConfig(env)!.appParam).toBeUndefined();
+      expect(oidcSignInConfig({ ...env, OIDC_SIGNIN_APP_PARAM: ' vendor_surface=app ' })!.appParam).toEqual({ name: 'vendor_surface', value: 'app' });
+      for (const bad of ['surface', 'surface=', '=app', 'surface=a b', 'surface=a&prompt=login', 'Surface=app', 'prompt=login', 'resource=https://x', 'state=1', 'a=b=c', 'surface=app,other=1']) {
+        expect(() => oidcSignInConfig({ ...env, OIDC_SIGNIN_APP_PARAM: bad }), bad).toThrow(/OIDC_SIGNIN_APP_PARAM/);
+      }
+    });
   });
 
   it('asks the provider for its sign-up page only with provider sign-up on', async () => {
