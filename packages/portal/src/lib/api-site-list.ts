@@ -2,7 +2,9 @@
 // Organization-level answer beside the list. Kept cheap on purpose: the list
 // is the first call of every client, so each Site costs one small document
 // read (its last publication) and each Organization one settings read; the
-// person's access groups come from their kept access answer.
+// person's access groups come from their kept access answer. A Site the
+// caller administers costs one more read, of its app installations, for
+// `can.films`; only a Site with a film app enabled goes on to its release.
 
 import { fallBack } from './runtime/error-log';
 import type { OrganizationAiSettings, SharePermission, Site, SiteCapability } from '@typeroll/shared';
@@ -13,6 +15,7 @@ import { readAiSettings } from './ai/organization-ai';
 import type { ApiContext } from './api-auth';
 import { personalOrganizations } from './personal-site-access';
 import { versionPublication } from './publishing/site-preview';
+import { libraryFilmAvailability } from './media/library-films';
 import { siteActions, type SiteActions } from './site-actions';
 import type { SiteAccessKind, SiteMemberGrant } from './site-authority';
 
@@ -107,6 +110,9 @@ export async function siteListDetails(ctx: ApiContext, entries: ListedSite[]): P
         site: entry.site, ownerOrgId: entry.ownerOrgId, permission: entry.permission, access,
         siteMember: entry.siteMember ?? null, capabilities: userId ? entry.capabilities : ctx.keyCapabilities,
         contentTypes: entry.contentTypes, readOnly: ctx.tokenReadOnly === true, personalUserId: userId, aiSettings: settings,
+        // An app's own credential sends no film (library-film-callers.ts).
+        filmsAvailable: async () => !ctx.extensionIdentity && (await libraryFilmAvailability({ orgId: entry.ownerOrgId, siteId: entry.site.id, permission: 'admin' })
+          .catch(fallBack('api-site-list/libraryFilmAvailability', { available: false }))).available,
       }),
     };
   }));

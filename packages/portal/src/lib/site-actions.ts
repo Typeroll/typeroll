@@ -11,7 +11,8 @@
 //   - `media`: the content limit's own rule for the upload route
 //     (content-limit.ts), then the route's permission check;
 //   - `publish`: what POST …/deploy checks after the guard (site-authority.ts);
-//   - `assistant`: what the conversation routes check (chat/conversations.ts).
+//   - `assistant`: what the conversation routes check (chat/conversations.ts);
+//   - `films`: what the film routes check (media/library-films.ts).
 //
 // A caller's rate limit and the state of the Site's content are not part of
 // it: a person limited to some content types who holds `publish` may publish
@@ -33,6 +34,8 @@ export interface SiteActions {
   media: boolean;
   /** Talk to the built-in assistant (…/chat/conversations). */
   assistant: boolean;
+  /** Send a film too large for the library's own upload (…/media/films): a Site administrator, on a Site with the Advanced Design app. */
+  films: boolean;
 }
 
 export interface SiteActionsInput {
@@ -55,6 +58,12 @@ export interface SiteActionsInput {
   aiSettings: OrganizationAiSettings | null;
   /** Tests: whether the assistant runs on this server. Default: chatRuntime(). */
   assistantAvailable?: () => boolean;
+  /**
+   * Whether the Site has an app that takes films (libraryFilmAvailability),
+   * asked only for a caller the film routes would let through: it reads the
+   * Site's installations, which no other answer here needs.
+   */
+  filmsAvailable?: () => Promise<boolean>;
 }
 
 const route = (siteId: string, rest: string) => `/api/v1/sites/${encodeURIComponent(siteId)}${rest}`;
@@ -89,6 +98,8 @@ export async function siteActions(input: SiteActionsInput): Promise<SiteActions>
     || (siteMember ? hasSiteCapability(authority, 'publish') : canPublishSite(authority));
 
   const chatPath = route(site.id, '/chat/conversations');
+  // The film routes: a write by a Site administrator, then the app.
+  const films = permission === 'admin' && allowed(route(site.id, '/media/films'), permission) && !!input.filmsAvailable && await input.filmsAvailable();
   return {
     write: allowed(route(site.id, '/redirects'), permission),
     publish: allowed(route(site.id, '/deploy'), permission, 'publish') && publishes,
@@ -96,5 +107,6 @@ export async function siteActions(input: SiteActionsInput): Promise<SiteActions>
     // A conversation belongs to a person (chat/callers.ts apiCaller).
     assistant: !!input.personalUserId && allowed(chatPath, permission)
       && chatRefusalWith({ permission, siteMember: !!siteMember, site }, () => input.aiSettings, input.assistantAvailable) === null,
+    films,
   };
 }
