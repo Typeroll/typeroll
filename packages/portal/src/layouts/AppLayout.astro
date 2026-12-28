@@ -28,7 +28,7 @@ import Icon from '../components/Icon.astro';
 import { canUseAiChat, AI_SETTINGS_PATH } from '../lib/ai/organization-ai';
 import { siteDesignAccess } from '../lib/member-role';
 import { INTERFACE_LANGUAGES, INTERFACE_LANGUAGE_NAMES } from '@typeroll/shared';
-import { pageInterfaceLanguage } from '../lib/interface-language';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../lib/interface-language';
 import { translator } from '../i18n';
 
 interface Props {
@@ -58,7 +58,7 @@ const { title = 'Typeroll', siteId, accessSiteId, bare = false, preloaded } = As
 const session = await getSession(Astro.cookies);
 if (!session) return Astro.redirect('/login');
 // The person's own interface language; a Site's language is for its visitors.
-const language = await pageInterfaceLanguage(Astro, session.userId);
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
 const t = translator(language);
 // A person without an organization reaches the app only as a site member
 // (middleware lets them through to /app and their sites). They never see the
