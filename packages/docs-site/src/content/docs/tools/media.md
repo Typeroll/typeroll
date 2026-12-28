@@ -304,6 +304,47 @@ what works, for example `MOV videos are not supported. Export the video as MP4
 413 `media_too_large` with its size in MB. The portal says the same before
 sending the file.
 
+### Large films
+
+On a Site with the Advanced Design app, a Site administrator can send a film
+of up to 4 GB (MP4, MOV or WebM) to the library. The app prepares it: the
+library gets a re-encoded MP4 and WebM and a poster image as ordinary media
+items. The original file is not kept in the library, and the prepared files
+are new encodings, not the file that was sent.
+
+In the portal's Media library such a Site takes a film over 25 MB, or a MOV,
+like any other file: it uploads with progress, shows **Processing film…** and
+the finished files appear in the list. Through the API, with an administrator's
+key or personal connection:
+
+1. `POST /api/v1/sites/{siteId}/media/films` with
+   `{ "filename": "tour.mov", "content_type": "video/quicktime", "size": 912345678 }`
+   answers 201 `{ upload: { upload_id, part_size, parts, part_url, complete_url } }`.
+2. Send the file in `parts` pieces of `part_size` bytes (the last one shorter):
+   `PUT` each to `part_url` with `{n}` replaced by the part number from 1. Each
+   answers `{ part_number, etag }`. Then `POST` `{ "parts": [{ part_number, etag }, …] }`
+   to `complete_url`. Both addresses carry their own authority: send no
+   `Authorization` header to them and do not store or share them.
+3. `POST /api/v1/sites/{siteId}/media/films/{uploadId}/process` answers 202
+   `{ job }`.
+4. `GET /api/v1/sites/{siteId}/media/films/jobs/{jobId}` answers `{ job }` with
+   `state` (`queued`, `running`, `importing`, `done` or `failed`), `step`,
+   `progress` (0 to 1) and, when `done`, `media` (`[{ media_id, kind, format,
+   width?, height? }]`, where `kind` is `video` or `poster`) and a `block` that
+   plays the film; a `failed` job has `error`. Ask every few seconds.
+   `GET …/media/films/jobs` lists the Site's recent film jobs.
+
+`GET /api/v1/sites/{siteId}/media/films` answers
+`{ available, code?, max_bytes, content_types }` without starting anything, and
+each Site of `GET /api/v1/sites` says the same as `can.films`. Refusals carry a
+`code`: 403 `film_admin_required` (not a Site administrator), 409
+`film_app_required` (the Site has no Advanced Design app), 415
+`unsupported_film_type`, 413 `film_too_large`, 400 `filename_required` or
+`film_upload_invalid`, 404 `film_job_not_found`, and the app's own refusal
+passed on as `film_upload_refused` or `film_processing_refused` (for example
+429 when too many films are being prepared at once). On a Site without the app
+the 25 MB limit and the MOV refusal above apply.
+
 An app that needs to keep a larger file, or one of a type a site cannot
 publish, stores it as an
 [original](../../extensions/originals/) in the Organization's own storage
