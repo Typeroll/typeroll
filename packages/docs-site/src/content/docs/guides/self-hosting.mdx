@@ -1011,6 +1011,7 @@ names the contract's version as `access_provider_version` (now `1`).
 | `navigation(query)`                                              | Optional. The shared navigation for a person on a page: `{ user_id, organization_id?, group_id? }`, answer `{ data, attributes?, fallback }`. See [Shared navigation](#shared-navigation-optional).                                                                                                                                                                                                                                                          |
 | `invitations(query)`, `invite(input)`, `revokeInvitation(input)` | Optional, together. An owner invites people from Typeroll. See [Invitations from Typeroll](#invitations-from-typeroll-optional).                                                                                                                                                                                                                                                                                                                             |
 | `organizationFor(query)`                                         | Optional. Which Organization here one of the provider's is: `{ provider_organization_id }`, answer `{ organization: { id, default_group_id } }`, or `{ organization: null }` when it has none. See [Before the provider deletes an Organization](#before-the-provider-deletes-an-organization-optional).                                                                                                                                                     |
+| `setLanguage(input)`                                             | Optional. Save the interface language a person chose in Typeroll: `{ user_id, language }`, answer `{ language }`. See [The person's interface language](#the-persons-interface-language-optional).                                                                                                                                                                                                                                                           |
 
 `user_id` is Typeroll's account id. `subject` is the identity provider's
 `sub`, and `scope` is space-separated. Typeroll keeps none of the tokens it
@@ -1274,6 +1275,7 @@ the group the person works in. The answer:
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `data`       | Any JSON (at most 64 KB) the element reads. Typeroll writes it into a `<script type="application/json">` child, with `<`, `>`, `&`, U+2028 and U+2029 escaped.                                                                                                                                           |
 | `attributes` | Optional attributes of the element, at most 20: lower-case names with hyphens (not `on…`, `style`, `id`, `class`, `slot`, `is`, `part`, `nonce`, `tabindex` or other global behaviour attributes) and text values, for example URL templates; `javascript:`, `data:` and `vbscript:` values are refused. |
+| `language`   | Optional: the person's interface language at a provider that owns it. See [The person's interface language](#the-persons-interface-language-optional).                                                                                                                                                   |
 | `fallback`   | Up to 20 links `{ label, url }` with `https:` or own-origin (`/…`) addresses, rendered inside the element as a `<nav>` named after the provider. They work before the script has drawn and without JavaScript.                                                                                           |
 
 Typeroll renders, above its own navigation:
@@ -1316,6 +1318,56 @@ refusal, a failure or an answer that is invalid in any part shows Typeroll's
 own navigation only, is not kept for other instances, and is asked again after
 15 seconds; a page does not wait longer than 1.5 seconds for an answer, which
 is kept once it arrives.
+
+### The person's interface language (optional)
+
+Typeroll's portal is shown in the language each person chooses
+([Interface language](/guides/interface-language/)). A provider whose account
+already has a language can own that choice, so it is the same in every
+product. It is optional within contract version 1: without it Typeroll keeps
+the choice itself, exactly as without a provider.
+
+`describe()` says so:
+
+```json
+{ "language": { "choice_in_navigation": true } }
+```
+
+The language is one of `en`, `sv`, `es`, `de`, `fr` and `nl`. Typeroll then:
+
+- **adopts the `locale` claim** of the ID token at every sign-in, as the
+  person's stored choice and the browser's language cookie. A sign-in without
+  the claim, or with a language Typeroll does not offer, changes nothing;
+- **follows `language` in the `navigation` answer** (a field beside `data`).
+  When it differs from the language the page is shown in, the page stores it
+  and is read again in it: one extra request, only after the language was
+  changed elsewhere. An answer without the field changes nothing;
+- **sets the element's `lang`** to the language the page is shown in;
+- **saves a choice made in Typeroll** with `setLanguage({ user_id, language })`
+  before storing it itself. Answer `{ language }` with the saved value.
+
+`choice_in_navigation: true` says the navigation element offers the choice
+itself. Typeroll then hides its own selector wherever that navigation is
+shown, so a screen has one language choice, and listens on the element for
+`<element>-language` (for `acme-nav`: `acme-nav-language`; bubbling and
+composed, `detail: { language }`). It saves that choice the same way and reads
+the page again.
+
+A choice never fails on the provider, and the browser always gets the
+language the person chose:
+
+| `setLanguage` answers                               | Typeroll                                                                                                                                            |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{ ok: true, value: { language } }`                 | Stores the choice and drops the person's kept navigation answers, so the next page asks again.                                                      |
+| `not_supported`                                     | The provider's accounts cannot save a language yet. Typeroll stores the choice itself, as without a provider, and logs nothing.                     |
+| `sign_in_required`, `account_deleted`               | Keeps the choice in the browser, logs it and drops the person's kept access answer: their next request asks `access`, which acts on the ended link. |
+| anything else, no answer within 8 seconds, an error | Keeps the choice in the browser and logs it (`access_provider_language_not_saved`, `access_provider_language_unreachable`). Nothing is stored.      |
+
+A choice the provider did not take stays this browser's language even when
+the navigation answer names another one, and the page offers it to the
+provider again (at most every five minutes per tab) until an answer agrees.
+For two minutes after a saved choice a differing answer is ignored, since a
+kept answer may still name the old language.
 
 ### Organizations named at sign-in (optional)
 

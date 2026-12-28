@@ -1,6 +1,6 @@
 ---
 import { accessDecisions, externalAccessActive } from '../lib/access-provider';
-import { pageNavigation } from '../lib/access-provider/navigation';
+import { navigationMarkup, pageNavigation, type PageNavigation } from '../lib/access-provider/navigation';
 import '../styles/global.css';
 import { readOrganizationAccess } from '../lib/organization-access';
 import OrganizationAccessNotice from '../components/OrganizationAccessNotice.astro';
@@ -48,7 +48,7 @@ interface Props {
     ownedSites: Array<Site & { id: string }>;
     sharedSites: Array<{ share: SiteShare; site: Site & { id: string } }>;
     /** pageNavigation for the person's Organization and no Site, already started. */
-    navigation?: Promise<string | null>;
+    navigation?: Promise<PageNavigation | null>;
     /** currentAccessGroup for the person's Organization and no Site. */
     accessGroup?: CurrentAccessGroup | null;
   };
@@ -228,6 +228,8 @@ const siteNavigation: SidebarGroup[] = siteId ? [
 ] : [];
 
 const sharedNavigation = navigation ? await navigation : null;
+// A bar that offers the language choice itself replaces the portal's own selector: one choice per screen.
+const ownLanguageSelector = !sharedNavigation?.languageChoice;
 
 const initials = (session.displayName ?? session.email ?? 'U')
   .split(/[\s@.]+/)
@@ -253,7 +255,9 @@ const initials = (session.displayName ?? session.email ?? 'U')
     <link rel="stylesheet" href="/fonts/fonts.css" />
   </head>
   <body class:list={[bare && 'app-body--bare']} data-session-ended-text={t('core.layout.session_ended')} data-session-sign-in={t('core.layout.session_sign_in')}>
-    {sharedNavigation && <div class="app-shared-nav"><Fragment set:html={sharedNavigation} /></div>}
+    {/* The bar is drawn in the page's language. A choice made in it, and the language the provider's account
+       names, are handled by the script below (lib/account-language.ts). */}
+    {sharedNavigation && <div class="app-shared-nav" data-language-event={`${sharedNavigation.element}-language`} data-account-language={sharedNavigation.language}><Fragment set:html={navigationMarkup(sharedNavigation, language)} /></div>}
     {bare ? (
       <main class="app-main app-main--bare">{serviceAccess && !activeSiteMember && <OrganizationAccessNotice access={serviceAccess} siteId={siteId ?? accessSiteId} />}<slot /></main>
     ) : (
@@ -414,13 +418,13 @@ const initials = (session.displayName ?? session.email ?? 'U')
             </div>
           </a>
           {/* The person's own language for the portal, next to their account. */}
-          <label class="app-sidebar__language">
+          {ownLanguageSelector && <label class="app-sidebar__language">
             <span class="app-sidebar__link-icon" aria-hidden><Icon name="Languages" /></span>
             <span class="app-sidebar__language-label">{t('language.label')}</span>
             <select data-interface-language aria-label={t('language.label')}>
               {INTERFACE_LANGUAGES.map((code) => <option value={code} selected={code === language} lang={code}>{INTERFACE_LANGUAGE_NAMES[code]}</option>)}
             </select>
-          </label>
+          </label>}
           <form method="POST" action="/api/auth/logout" class="app-sidebar__signout-form">
             <button type="submit" class="app-sidebar__link app-sidebar__link--button">
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="LogOut" /></span>
@@ -1377,6 +1381,37 @@ const initials = (session.displayName ?? session.email ?? 'U')
             select.disabled = false;
           }
         });
+      })();
+    </script>
+    <script>
+      // The shared bar and the person's language (lib/account-language.ts). A language chosen in the bar is saved
+      // like one chosen in the portal's own selector, then the page is read again in it. The language the
+      // provider's account names is adopted when it differs from the page's.
+      import { LANGUAGE_HOLD_COOKIE, accountLanguageStep } from '../lib/account-language-step';
+      (() => {
+        const bar = document.querySelector<HTMLElement>('.app-shared-nav');
+        if (!bar) return;
+        const save = async (body: { language: string; adopt?: boolean }) =>
+          (await fetch('/api/account/language', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).ok;
+        const event = bar.dataset.languageEvent;
+        if (event) bar.addEventListener(event, async (chosen) => {
+          const language = (chosen as CustomEvent<{ language?: unknown }>).detail?.language;
+          if (typeof language !== 'string' || language === document.documentElement.lang) return;
+          if (await save({ language }).catch(() => false)) window.location.reload();
+        });
+        const cookie = document.cookie.split('; ').find(part => part.startsWith(`${LANGUAGE_HOLD_COOKIE}=`))?.slice(LANGUAGE_HOLD_COOKIE.length + 1);
+        const next = accountLanguageStep({ account: bar.dataset.accountLanguage, shown: document.documentElement.lang, hold: cookie && decodeURIComponent(cookie) });
+        if (!('language' in next)) {
+          if (next.step === 'release') document.cookie = `${LANGUAGE_HOLD_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`;
+          return;
+        }
+        // Once per language and five minutes in this tab: a save that does not take must not repeat on every page.
+        const key = `typeroll_language_${next.step}`;
+        const tried = (() => { try { return JSON.parse(sessionStorage.getItem(key) ?? 'null') as { language?: string; at?: number } | null; } catch { return null; } })();
+        if (tried?.language === next.language && Date.now() - (tried?.at ?? 0) < 5 * 60_000) return;
+        try { sessionStorage.setItem(key, JSON.stringify({ language: next.language, at: Date.now() })); } catch { return; }
+        if (next.step === 'adopt') void save({ language: next.language, adopt: true }).then(saved => { if (saved) window.location.reload(); }).catch(() => {});
+        else void save({ language: next.language }).catch(() => {});
       })();
     </script>
     <script>

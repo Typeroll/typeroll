@@ -50,7 +50,8 @@ type StoredDoc = (SharedNavigationDoc & { id: string }) | null;
 /** What a page found kept for every isolate: the document as read (to write over it later) and a current answer. */
 export interface SharedNavigationRead { doc: StoredDoc; answer: { value: unknown; expires: number } | null }
 
-type LocalEntry = { expires: number; html: string | null };
+/** `language`: the person's interface language the answer named (AccessNavigation.language), or null. */
+type LocalEntry = { expires: number; html: string | null; language: string | null };
 const cache = new Map<string, LocalEntry>();
 /** Drops in this isolate, as in ./external.ts: a growing counter, each person's latest, and the highest evicted. */
 let dropCount = 0;
@@ -96,10 +97,10 @@ export function localNavigation(key: string, now: number): LocalEntry | null {
   return hit && hit.expires > now ? hit : null;
 }
 
-export function rememberLocalNavigation(key: string, html: string | null, expires: number): void {
+export function rememberLocalNavigation(key: string, html: string | null, expires: number, language: string | null = null): void {
   cache.delete(key);
   if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
-  cache.set(key, { expires, html });
+  cache.set(key, { expires, html, language });
 }
 
 /** Forget this isolate's copies of a person's navigation, and mark the drop for answers being asked meanwhile. */

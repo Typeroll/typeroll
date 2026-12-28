@@ -19,7 +19,7 @@
 
 import { fallBack, logSkipped } from '../runtime/error-log';
 import { RequestOwned } from '../runtime/request-owned';
-import type { Site } from '@typeroll/shared';
+import { isInterfaceLanguage, type InterfaceLanguage, type Site } from '@typeroll/shared';
 import { isLoopbackPortal, isLoopbackUrl } from '../local-e2e';
 import type { AccessNavigation, AccessNavigationLink, AccessNavigationQuery, AccessNavigationScript, AccessProviderMethods, AccessResult } from './contract';
 import { accessDecisions, accessProviderDescription, boundAccessProvider } from './index';
@@ -88,10 +88,13 @@ function checkLink(value: unknown): AccessNavigationLink | null {
   }
 }
 
-/** A navigation answer, checked; null when anything in it is invalid. */
-export function checkNavigationAnswer(value: unknown): (AccessNavigation & { json: string; attributes: Record<string, string> }) | null {
+/**
+ * A navigation answer, checked; null when anything in it is invalid. `language` is the person's interface language
+ * when the answer names one of those Core offers, else null: it is never a reason to refuse the answer.
+ */
+export function checkNavigationAnswer(value: unknown): (AccessNavigation & { json: string; attributes: Record<string, string>; language: InterfaceLanguage | null }) | null {
   if (!value || typeof value !== 'object') return null;
-  const { data, attributes, fallback } = value as Record<string, unknown>;
+  const { data, attributes, fallback, language } = value as Record<string, unknown>;
   let json: string | undefined;
   try { json = JSON.stringify(data); } catch { return null; }
   if (typeof json !== 'string' || json.length > DATA_LIMIT) return null;
@@ -113,7 +116,7 @@ export function checkNavigationAnswer(value: unknown): (AccessNavigation & { jso
     if (!link) return null;
     links.push(link);
   }
-  return { data, json, attributes: checkedAttributes, fallback: links };
+  return { data, json, attributes: checkedAttributes, fallback: links, language: isInterfaceLanguage(language) ? language : null };
 }
 
 /** JSON for a `<script type="application/json">` element: nothing in it can end the element or start markup. */
@@ -139,10 +142,28 @@ export function renderNavigation(script: AccessNavigationScript, answer: { json:
 }
 
 /**
+ * The element's markup with `language` as its `lang` (the language the page is shown in, which the element marks
+ * as the current one). Set when the page is rendered, never kept with the answer: a kept answer serves the person
+ * in whichever language they read the next page. A `lang` the provider sent gives way.
+ */
+export function withNavigationLanguage(html: string, element: string, language: InterfaceLanguage): string {
+  const start = html.indexOf(`<${element}`);
+  const end = start < 0 ? -1 : html.indexOf('>', start);
+  // Attribute values are escaped (renderNavigation), so the first `>` ends the opening tag.
+  if (end < 0 || !/[\s>]/.test(html[start + element.length + 1] ?? '')) return html;
+  const tag = html.slice(start, end).replace(/ lang="[^"]*"/g, '');
+  return `${html.slice(0, start)}${tag} lang="${language}"${html.slice(end)}`;
+}
+
+/** A drawn navigation: its markup and the interface language the answer named for the person, or null. */
+interface DrawnNavigation { html: string; language: InterfaceLanguage | null }
+const drawn = (html: string, language: unknown): DrawnNavigation => ({ html, language: isInterfaceLanguage(language) ? language : null });
+
+/**
  * Questions being asked, each joined only by the request that started it (../runtime/request-owned.ts), with the
  * drop mark it was started at: a drop since then leaves it unjoined.
  */
-const pending = new RequestOwned<string, { inflight: Promise<string | null>; mark: number }>();
+const pending = new RequestOwned<string, { inflight: Promise<DrawnNavigation | null>; mark: number }>();
 
 /** Tests: forget every kept answer, in this isolate and shared. */
 export function _resetNavigationForTests(): void {
@@ -150,13 +171,21 @@ export function _resetNavigationForTests(): void {
   pending.clear();
 }
 
-/** The bound provider's checked navigation script and name, or null (none bound, no navigation, or invalid). */
-export async function navigationScript(): Promise<{ script: AccessNavigationScript; name: string } | null> {
+/**
+ * The bound provider's checked navigation script and name, or null (none bound, no navigation, or invalid).
+ * `ownsLanguage`: the provider's account owns the person's interface language (`describe().language`);
+ * `languageChoice`: its element also offers the choice.
+ */
+export async function navigationScript(): Promise<{ script: AccessNavigationScript; name: string; ownsLanguage: boolean; languageChoice: boolean } | null> {
   if (!boundAccessProvider()) return null;
   try {
     const description = await accessProviderDescription();
     const script = checkNavigationScript(description?.navigation);
-    return script ? { script, name: typeof description?.name === 'string' && description.name.trim() ? description.name.trim().slice(0, 80) : 'Navigation' } : null;
+    const language = description?.language && typeof description.language === 'object' ? description.language : null;
+    return script ? {
+      script, name: typeof description?.name === 'string' && description.name.trim() ? description.name.trim().slice(0, 80) : 'Navigation',
+      ownsLanguage: !!language, languageChoice: language?.choice_in_navigation === true,
+    } : null;
   } catch (error) {
     logSkipped('navigation/navigationScript/accessProviderDescription', error);
     return null;
@@ -200,6 +229,11 @@ export async function navigationContext(userId: string, page: NavigationPage): P
  * asked for, for every isolate, and failures NAVIGATION_FAILURE_MS in this isolate.
  */
 export async function sharedNavigation(query: AccessNavigationQuery, options: { now?: () => number; timeoutMs?: number } = {}): Promise<string | null> {
+  return (await sharedNavigationAnswer(query, options))?.html ?? null;
+}
+
+/** As sharedNavigation, with what the page needs besides the markup (PageNavigation). */
+async function sharedNavigationAnswer(query: AccessNavigationQuery, options: { now?: () => number; timeoutMs?: number } = {}): Promise<PageNavigation | null> {
   const now = options.now ?? Date.now;
   try {
     const service = boundAccessProvider();
@@ -208,8 +242,13 @@ export async function sharedNavigation(query: AccessNavigationQuery, options: { 
     if (!described) return null;
     const context: NavigationContext = { organization_id: query.organization_id ?? null, group_id: query.group_id ?? null, script_url: described.script.script_url };
     const key = localNavigationKey(query.user_id, context);
+    const page = (answer: DrawnNavigation | null): PageNavigation | null => answer && {
+      html: answer.html, element: described.script.element,
+      // Only a provider that owns the language is followed (contract.ts).
+      language: described.ownsLanguage ? answer.language : null, languageChoice: described.ownsLanguage && described.languageChoice,
+    };
     const hit = localNavigation(key, now());
-    if (hit) return hit.html;
+    if (hit) return page(hit.html === null ? null : drawn(hit.html, hit.language));
     // A question started before the person's navigation was dropped here (sign-out, forget) is not joined: its answer
     // may predate the drop, so this page asks again.
     const joined = pending.get(key);
@@ -223,7 +262,7 @@ export async function sharedNavigation(query: AccessNavigationQuery, options: { 
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), options.timeoutMs ?? NAVIGATION_TIMEOUT_MS); });
     try {
-      return await Promise.race([inflight, timeout]);
+      return page(await Promise.race([inflight, timeout]));
     } finally {
       clearTimeout(timer);
     }
@@ -238,7 +277,7 @@ export async function sharedNavigation(query: AccessNavigationQuery, options: { 
  * where nothing dropped it since it was asked for; an answer that cannot be kept still answers this page.
  */
 async function readOrAsk(service: AccessProviderMethods, query: AccessNavigationQuery, described: { script: AccessNavigationScript; name: string },
-  context: NavigationContext, key: string, now: () => number, mark: number): Promise<string | null> {
+  context: NavigationContext, key: string, now: () => number, mark: number): Promise<DrawnNavigation | null> {
   const userId = query.user_id;
   let shared: SharedNavigationRead | null = null;
   try {
@@ -252,32 +291,33 @@ async function readOrAsk(service: AccessProviderMethods, query: AccessNavigation
     const checked = checkNavigationAnswer(shared.answer.value);
     if (checked) {
       const html = renderNavigation(described.script, checked, described.name);
-      if (!navigationDroppedSince(userId, mark)) rememberLocalNavigation(key, html, shared.answer.expires);
-      return html;
+      if (!navigationDroppedSince(userId, mark)) rememberLocalNavigation(key, html, shared.answer.expires, checked.language);
+      return drawn(html, checked.language);
     }
   }
   const askedAt = now();
   const answer = await ask(service, query);
-  if (navigationDroppedSince(userId, mark)) return answer ? renderNavigation(described.script, answer, described.name) : null;
+  if (navigationDroppedSince(userId, mark)) return answer ? drawn(renderNavigation(described.script, answer, described.name), answer.language) : null;
   if (!answer) {
     rememberLocalNavigation(key, null, now() + NAVIGATION_FAILURE_MS);
     return null;
   }
   const html = renderNavigation(described.script, answer, described.name);
+  const result = drawn(html, answer.language);
   const expires = askedAt + NAVIGATION_CACHE_MS;
-  if (expires <= now()) return html;
+  if (expires <= now()) return result;
   if (!shared) {
-    rememberLocalNavigation(key, html, expires);
-    return html;
+    rememberLocalNavigation(key, html, expires, answer.language);
+    return result;
   }
   let kept = false;
   try {
-    kept = await keepSharedNavigation(userId, context, { data: answer.data, attributes: answer.attributes, fallback: answer.fallback }, expires, shared.doc, now());
+    kept = await keepSharedNavigation(userId, context, { data: answer.data, attributes: answer.attributes, fallback: answer.fallback, ...(answer.language ? { language: answer.language } : {}) }, expires, shared.doc, now());
   } catch (error) {
     console.warn(JSON.stringify({ event: 'navigation_answer_not_kept', error: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }));
   }
-  if (kept && !navigationDroppedSince(userId, mark)) rememberLocalNavigation(key, html, expires);
-  return html;
+  if (kept && !navigationDroppedSince(userId, mark)) rememberLocalNavigation(key, html, expires, answer.language);
+  return result;
 }
 
 /** The provider's checked answer, or null for a refusal, a failure or anything invalid (logged). */
@@ -305,11 +345,31 @@ async function ask(service: AccessProviderMethods, query: AccessNavigationQuery)
   return answer;
 }
 
+/** The shared navigation as a page of the portal draws it. */
+export interface PageNavigation {
+  /** The markup, without the page's language: navigationMarkup adds it. */
+  html: string;
+  /** The custom element the script defines; it dispatches `<element>-language` when the person chooses a language in it. */
+  element: string;
+  /**
+   * The person's interface language at a provider that owns it, as of this answer; null when the provider does
+   * not own the language or the answer names none (the page then changes nothing).
+   */
+  language: InterfaceLanguage | null;
+  /** The element offers the language choice itself: the portal's own selector is then a duplicate on this page. */
+  languageChoice: boolean;
+}
+
+/** A page's navigation markup, with the language the page is shown in as the element's `lang`. */
+export function navigationMarkup(navigation: PageNavigation, language: InterfaceLanguage): string {
+  return withNavigationLanguage(navigation.html, navigation.element, language);
+}
+
 /** The shared navigation for a page of the portal's app layout, or null; never throws. */
-export async function pageNavigation(userId: string, page: NavigationPage): Promise<string | null> {
+export async function pageNavigation(userId: string, page: NavigationPage): Promise<PageNavigation | null> {
   if (!boundAccessProvider()) return null;
   try {
-    return await sharedNavigation({ user_id: userId, ...await navigationContext(userId, page) });
+    return await sharedNavigationAnswer({ user_id: userId, ...await navigationContext(userId, page) });
   } catch (error) {
     logSkipped('navigation/pageNavigation/sharedNavigation', error);
     return null;

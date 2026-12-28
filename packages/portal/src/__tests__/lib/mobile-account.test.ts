@@ -173,7 +173,7 @@ describe('the person’s own account', () => {
     const read = await call(accountRoute.GET as Route, '/api/v1/account', phone.token);
     expect(read.headers.get('cache-control')).toBe('no-store');
     expect(await read.json()).toEqual({
-      account: { id: pat.userId, email: pat.email, name: 'Password Person', name_editable: true, can_create_organization: true, can_accept_invitations: true, account_deletion_url: `${ORIGIN}/account/delete` },
+      account: { id: pat.userId, email: pat.email, name: 'Password Person', language: null, name_editable: true, can_create_organization: true, can_accept_invitations: true, account_deletion_url: `${ORIGIN}/account/delete` },
       device_id: phone.id,
     });
     for (const name of ['', '   ', 'x'.repeat(81), '<b>Pat</b>', 7]) {

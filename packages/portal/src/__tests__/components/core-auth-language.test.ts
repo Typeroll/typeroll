@@ -110,7 +110,7 @@ describe('the pages outside the app layout', () => {
       'pages/404.astro': ["title={t('core.not_found.title')}", "{t('core.not_found.your_sites')}"],
       'pages/access-unavailable.astro': ["{t('core.access_unavailable.heading')}", "{t('core.common.sign_out')}"],
       'pages/login.astro': ["title={t('core.login.title')}", "labels={coreLabels(language, 'login.form', 'auth_error', 'password')}", "t('core.login.sign_in_with', { provider: providerName })"],
-      'pages/onboarding.astro': ["t('core.onboarding.heading_none')", 'labels={formLabels}', 'labels={continueLabels}', "t('core.onboarding.trial', { days: accessPolicy.initial_days })"],
+      'pages/onboarding.astro': ["t('core.onboarding.heading_none')", 'labels={formLabels}', 'labels={continueLabels}', "t('core.onboarding.trial', { days: accessPolicy.initial_days ?? 0 })"],
       'pages/reset-password.astro': ["labels={coreLabels(language, 'reset_password', 'auth_error', 'password')}"],
       'pages/verify-email.astro': ["labels={coreLabels(language, 'verify_email', 'auth_error')}"],
       'pages/account/delete.astro': ["t('core.account_delete.api_keys', { count: organization.apiKeys })", "t('core.account_delete.members_remain', { count: organization.members })", "{t('core.common.cancel')}"],

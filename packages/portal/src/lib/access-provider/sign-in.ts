@@ -14,12 +14,20 @@
 // may also carry the person's access (AccessSignedIn.access), which Core
 // keeps as if it had asked `access` (./external.ts), so the first page after
 // the sign-in does not ask the provider again.
+//
+// A provider whose account owns the person's interface language
+// (`describe().language`) names it in the ID token's standard `locale` claim:
+// the sign-in adopts it, in Core's stored choice and the browser's language
+// cookie (lib/account-language.ts).
 
 import { APIError } from 'better-auth/api';
 import { decryptOAuthToken } from 'better-auth/oauth2';
 import { decodeJwt } from 'jose';
+import { interfaceLanguage } from '@typeroll/shared';
+import { LANGUAGE_HOLD_COOKIE } from '../account-language-step';
+import { LANGUAGE_COOKIE, LANGUAGE_COOKIE_MAX_AGE_SECONDS, saveInterfaceLanguage } from '../interface-language';
 import { accessProviderMode, boundAccessProvider, linkedAccessProvider } from './index';
-import { externalAccess, forgetCachedAccess, keepSignedInAccess, keptAccessBefore, logSlowAccessProviderCall } from './external';
+import { externalAccess, externalAccessDescription, forgetCachedAccess, keepSignedInAccess, keptAccessBefore, logSlowAccessProviderCall } from './external';
 import { ensureProviderOrganizations } from './organizations';
 
 export const ACCESS_PROVIDER_SIGN_IN_FAILED = 'access_provider_unavailable';
@@ -41,7 +49,10 @@ type HookContext = {
     options: { account?: { encryptOAuthTokens?: boolean } };
     secretConfig?: unknown;
     internalAdapter: { findAccountByKey(key: { providerId: string; accountId: string }): Promise<{ userId: string } | null> };
+    baseURL?: string;
   };
+  /** Sets a cookie on the sign-in's response. */
+  setCookie?: (name: string, value: string, options: Record<string, unknown>) => unknown;
 } | null | undefined;
 
 const failed = (message: string) => new APIError('SERVICE_UNAVAILABLE', { code: ACCESS_PROVIDER_SIGN_IN_FAILED, message });
@@ -95,6 +106,7 @@ export async function handOverProviderSignIn(oidcProviderId: string | undefined,
     throw failed('Your access cannot be set up right now. Try signing in again in a moment.');
   }
   const { organizations, access } = (result.value ?? {}) as { organizations?: unknown; access?: unknown };
+  if (keptBefore) await adoptSignInLanguage(userId, claims?.locale, ctx);
   if (!keptBefore) {
     // Linking only: Core's own records decide, and an Organization created here now would have no members.
     if (organizations !== undefined) console.warn(JSON.stringify({ event: 'access_provider_organizations_ignored', reason: 'link_mode', user_id: userId }));
@@ -123,6 +135,30 @@ export async function handOverProviderSignIn(oidcProviderId: string | undefined,
   await forgetCachedAccess(userId, 'organization_created').catch(error => {
     console.error(JSON.stringify({ event: 'access_answer_not_dropped', error: error instanceof Error ? error.message.slice(0, 300) : 'unknown' }));
   });
+}
+
+/**
+ * The sign-in's `locale` claim becomes the person's interface language when the deciding provider's account owns
+ * it: stored, and set as the browser's language cookie on the sign-in's response, so the first page is already
+ * shown in it. A hold from an earlier choice in this browser ends: the account as of this sign-in decides.
+ * Without the claim (a provider that names none), or with a language Core does not offer, nothing changes.
+ * Never fails the sign-in.
+ */
+async function adoptSignInLanguage(userId: string, locale: unknown, ctx: NonNullable<HookContext>): Promise<void> {
+  try {
+    const language = typeof locale === 'string' ? interfaceLanguage(locale) : null;
+    if (!language) return;
+    const service = boundAccessProvider();
+    if (!service) return;
+    const support = (await externalAccessDescription(service))?.language;
+    if (!support || typeof support !== 'object') return;
+    await saveInterfaceLanguage(userId, language);
+    const secure = /^https:/i.test(ctx.context.baseURL ?? '');
+    ctx.setCookie?.(LANGUAGE_COOKIE, language, { path: '/', maxAge: LANGUAGE_COOKIE_MAX_AGE_SECONDS, sameSite: 'lax', secure, httpOnly: false });
+    ctx.setCookie?.(LANGUAGE_HOLD_COOKIE, '', { path: '/', maxAge: 0, sameSite: 'lax', secure, httpOnly: false });
+  } catch (error) {
+    console.warn(JSON.stringify({ event: 'sign_in_language_not_adopted', error: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }));
+  }
 }
 
 /**

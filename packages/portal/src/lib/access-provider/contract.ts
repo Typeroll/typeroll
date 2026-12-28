@@ -53,6 +53,12 @@
 // (./organization-sites.ts). Core finds its own Organization for the
 // provider's through `organizationFor`.
 //
+// Optional within version 1: a provider that keeps each person's interface
+// language (`describe().language`) shares it with Core: Core adopts the
+// `locale` claim of the sign-in's ID token and `AccessNavigation.language`
+// afterwards, and saves a choice made in Core with `setLanguage`. Without it
+// Core keeps the language itself (lib/interface-language.ts).
+//
 // Every value crossing the binding is plain data. Every method answers with
 // an envelope instead of throwing, because Workers RPC keeps only an error's
 // message: `{ ok: true, value }` or `{ ok: false, error }`.
@@ -233,6 +239,18 @@ export interface AccessProviderDescription {
    * trimming, no control characters; fields, routes and tool names keep saying `access_group`.
    */
   group_label?: AccessGroupLabel | null;
+  /**
+   * Optional: the provider's account owns the person's interface language, one of `en`, `sv`, `es`, `de`, `fr`
+   * and `nl`. Core then adopts the `locale` claim of the sign-in's ID token and `AccessNavigation.language`
+   * afterwards, and saves a choice made in Core with `setLanguage`. `choice_in_navigation: true`: the navigation
+   * element offers the choice itself (AccessNavigationScript), so Core hides its own selector wherever that
+   * navigation is shown. Absent or null: Core keeps the language itself, as without a provider.
+   */
+  language?: AccessLanguageSupport | null;
+}
+
+export interface AccessLanguageSupport {
+  choice_in_navigation?: boolean;
 }
 
 /** The provider's word for an access group, singular and plural, in lower case. */
@@ -312,7 +330,12 @@ export interface AccessNavigationScript {
   script_url: string;
   /** Subresource Integrity of the script: `sha256-`, `sha384-` or `sha512-` and the base64 digest, e.g. `sha384-…`. */
   integrity: string;
-  /** The custom element the script defines, e.g. `acme-nav`: lower-case, starting with a letter, with a hyphen. */
+  /**
+   * The custom element the script defines, e.g. `acme-nav`: lower-case, starting with a letter, with a hyphen.
+   * Core sets the person's interface language as its `lang`. An element that offers a language choice
+   * (`describe().language.choice_in_navigation`) dispatches `<element>-language` on itself (bubbling, composed)
+   * with `detail: { language }`; Core saves the choice (`setLanguage`) and loads the page again.
+   */
   element: string;
 }
 
@@ -344,6 +367,17 @@ export interface AccessNavigation {
   attributes?: Record<string, string>;
   /** The element's fallback links, in order. May be empty. */
   fallback: AccessNavigationLink[];
+  /**
+   * Optional (`describe().language`): the person's interface language at the provider, as of this answer. Core
+   * adopts it when it differs from its own. Absent, null or not one of the six: Core changes nothing.
+   */
+  language?: string | null;
+}
+
+/** A person's choice of interface language, made in Core. */
+export interface AccessLanguageChoice extends AccessPerson {
+  /** One of `en`, `sv`, `es`, `de`, `fr` and `nl`. */
+  language: string;
 }
 
 /** Which of the provider's Organizations, by the provider's own id. */
@@ -376,6 +410,8 @@ export interface AccessProviderError {
    * answers `sign_in_required`. Anything else means the provider
    * could not answer, and Core refuses (fails closed). The invitation methods
    * also refuse with `forbidden`, `not_found`, `conflict` and `limit_reached`.
+   * `setLanguage` refuses with `not_supported` when the provider's accounts
+   * cannot save a language (yet): Core then keeps the choice itself, silently.
    */
   code: 'sign_in_required' | 'account_deleted' | 'provider_unavailable' | 'invalid_request' | (string & {});
   status: number;
@@ -412,8 +448,14 @@ export interface AccessProviderMethods {
   revokeInvitation?(input: AccessInvitationRevocation): Promise<AccessResult<AccessInvitation>>;
   /** Optional: Core's Organization for one of the provider's, so the provider can ask which Sites it has. */
   organizationFor?(query: AccessOrganizationForQuery): Promise<AccessResult<AccessOrganizationFor>>;
+  /**
+   * Optional (`describe().language`): save the interface language the person chose in Core, for their whole
+   * account at the provider. Idempotent. Core keeps the choice for the browser whatever the answer, and never
+   * fails a page on it.
+   */
+  setLanguage?(input: AccessLanguageChoice): Promise<AccessResult<{ language: string }>>;
 }
 
 export const ACCESS_PROVIDER_METHOD_NAMES = ['describe', 'signedIn', 'access', 'members', 'forget'] as const satisfies ReadonlyArray<keyof AccessProviderMethods>;
 /** Methods a version 1 provider may leave out. */
-export const ACCESS_PROVIDER_OPTIONAL_METHOD_NAMES = ['navigation', 'invitations', 'invite', 'revokeInvitation', 'organizationFor'] as const satisfies ReadonlyArray<keyof AccessProviderMethods>;
+export const ACCESS_PROVIDER_OPTIONAL_METHOD_NAMES = ['navigation', 'invitations', 'invite', 'revokeInvitation', 'organizationFor', 'setLanguage'] as const satisfies ReadonlyArray<keyof AccessProviderMethods>;
