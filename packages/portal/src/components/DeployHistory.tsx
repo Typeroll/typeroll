@@ -160,7 +160,7 @@ function DeployHistory({ siteId }: Props) {
         const by = customerTriggeredBy(j.triggered_by, j.triggered_by_name, core);
         const phase = j.status === 'running' ? customerPhase(j, core) : null;
         // The compression note below says the same, with a link.
-        const warnings = customerDeployWarnings(j.transport_compression?.state === 'permission_required' ? j.warnings?.filter(warning => !isCompressionPermissionWarning(warning)) : j.warnings);
+        const warnings = customerDeployWarnings(j.transport_compression?.state === 'permission_required' ? j.warnings?.filter(warning => !isCompressionPermissionWarning(warning)) : j.warnings, core);
         const runner = runnerLine(j, t);
         const compression = j.transport_compression ? { note: compressionNote(j.transport_compression, t), technical: compressionTechnical(j.transport_compression, t) } : null;
         const error = j.error ? customerDeployError(j, j.error, siteId, core) : null;

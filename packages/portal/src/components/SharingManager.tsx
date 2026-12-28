@@ -238,7 +238,7 @@ export default function SharingManager({ siteId, initialShares, labels }: Props)
                       {s.label ?? <code>{s.shared_with_org_id}</code>}
                     </div>
                     <div className="shares__meta muted text-sm">
-                      <code>{s.permission}</code>
+                      <span>{t(`site.common.${s.permission}`)}</span>
                       {' · '}{t(s.state === 'declined' ? 'site.sharing.declined' : 'site.sharing.revoked')}{' '}
                       {s.revoked_at && new Date(s.revoked_at).toLocaleString(locale)}
                     </div>

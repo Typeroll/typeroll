@@ -66,8 +66,8 @@ describe('the domain parts in Swedish', () => {
   it('the shared media domain status', () => {
     const status = { state: 'pending', hostname: 'media.example.com', message: 'From the server.', account_name: 'Acme', checked_at: '2026-12-01T10:00:00Z', steps: [{ title: 'One', description: 'Two' }] };
     const html = render(OrganizationDomainStatus, { status, checking: false, onRefresh: async () => undefined, labels: sv });
-    for (const text of ['Status för den gemensamma mediadomänen', 'Väntar på att domänen aktiveras', 'Värdnamn för media: <strong>media.example.com</strong>', 'Cloudflare-konto: <strong>Acme</strong>',
-      'Senast kontrollerad: <time', 'Kontrollera domänstatus', 'En kontroll ändrar inte DNS och publicerar ingen sajt.', 'Instruktioner för inställning']) expect(html).toContain(text);
+    for (const text of ['Status för den gemensamma mediedomänen', 'Väntar på att domänen aktiveras', 'Värdnamn för media: <strong>media.example.com</strong>', 'Cloudflare-konto: <strong>Acme</strong>',
+      'Senast kontrollerad: <time', 'Kontrollera domänstatus', 'En kontroll ändrar inte DNS och publicerar ingen sajt.', 'Så ställer du in']) expect(html).toContain(text);
     // What the server says stays as it came.
     expect(html).toContain('From the server.');
     const english = render(OrganizationDomainStatus, { status, checking: false, onRefresh: async () => undefined });
@@ -84,7 +84,7 @@ describe('the domain parts in Swedish', () => {
     const english = render(PublishingDomains, {});
     for (const text of ['>Domains</h2>', 'Loading…', 'Choose addresses for your sites and media. Each site can also use its own domain.']) expect(english).toContain(text);
     const site = render(PublishingDomains, { siteId: 'cafe', currentAddress: 'cafe.sites.example.com', canPublish: false, labels: sv });
-    for (const text of ['Adresser för sajt och media', 'Sajt: ingen egen adress ännu. Sajten publiceras på cafe.sites.example.com tills den har en.', 'Flytta din sajt till en domän', 'Trafiken är inte bekräftad som live',
+    for (const text of ['Adresser för sajt och media', 'Sajt: ingen egen adress ännu. Sajten publiceras på cafe.sites.example.com tills den har en.', 'Flytta din sajt till en domän', 'Det är inte bekräftat att trafiken går till sajten',
       'Lägg till den här domänen i hostingkontot', 'Domänzon', 'Skapa eller hitta zon', 'Uppdatera kontroller']) expect(site).toContain(text);
 
     const guide = render(PublishingDomainGuide, { siteId: 'cafe', labels: labels('de') });
@@ -100,7 +100,7 @@ describe('the Cloudflare connection in Swedish', () => {
 
   it('the card', () => {
     const html = render(PublishingCloudflareConnection, { groupId: 'default', connection, available: true, returned: null, onRefresh: async () => {}, labels: sv });
-    for (const text of ['aria-label="Cloudflare-anslutning"', 'Cloudflare bygger och driftar dina sajter.', '>Anslut Cloudflare</button>']) expect(html).toContain(text);
+    for (const text of ['aria-label="Cloudflare-anslutning"', 'Cloudflare bygger dina sajter och står för hostingen.', '>Anslut Cloudflare</button>']) expect(html).toContain(text);
     const english = render(PublishingCloudflareConnection, { groupId: 'default', connection, available: true, returned: null, onRefresh: async () => {} });
     for (const text of ['aria-label="Cloudflare connection"', 'Cloudflare builds and hosts your sites.', '>Connect Cloudflare</button>']) expect(english).toContain(text);
     const choosing = render(PublishingCloudflareConnection, { groupId: 'default', connection, available: true, returned: 'session_expired', onRefresh: async () => {}, labels: sv });

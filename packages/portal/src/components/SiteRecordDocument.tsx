@@ -6,10 +6,10 @@
 // instead of lost. Read-only without write permission; the history lists
 // every save and administrators restore an earlier version.
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { splitMarkdownSections } from '@typeroll/shared';
 import RecordHistory from './RecordHistory';
-import { formatWhen, recordRequest, recordsApi, type RecordTypeView } from './site-records-model';
+import { formatWhen, recordRequest, recordsApi, recordWords, type RecordTypeView } from './site-records-model';
 import { clientTranslator, type Labels } from '../i18n/client';
 import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
 
@@ -26,6 +26,8 @@ const DOCUMENT_ID = 'default';
 
 export default function SiteRecordDocument({ siteId, view, labels }: SiteRecordDocumentProps) {
   const t = clientTranslator(english, labels);
+  // The record models' own words (a request without an answer), from the same labels.
+  const recordT = useMemo(() => recordWords(labels), [labels]);
   const locale = labels && labels.language !== 'en' ? labels.language : undefined;
   const { definition } = view;
   const baseId = useId();
@@ -39,7 +41,7 @@ export default function SiteRecordDocument({ siteId, view, labels }: SiteRecordD
   const [history, setHistory] = useState(false);
 
   async function load() {
-    const result = await recordRequest<{ document: DocumentView }>(recordsApi(siteId, definition, DOCUMENT_ID));
+    const result = await recordRequest<{ document: DocumentView }>(recordsApi(siteId, definition, DOCUMENT_ID), {}, recordT);
     if (!result.ok) { setError(result.body.error ?? t('site.notebook.document.load_failed')); return; }
     setDocument(result.body.document); setError(null);
   }
@@ -56,7 +58,7 @@ export default function SiteRecordDocument({ siteId, view, labels }: SiteRecordD
     setBusy(true); setSaveError(null);
     const result = await recordRequest<{ document: DocumentView }>(recordsApi(siteId, definition, DOCUMENT_ID), {
       method: 'PATCH', body: { section: heading, content: draft, ...(document?.exists && document.updated_at ? { expected_updated_at: document.updated_at } : {}) },
-    });
+    }, recordT);
     setBusy(false);
     if (!result.ok) {
       setSaveError(result.body.code === 'record_changed'

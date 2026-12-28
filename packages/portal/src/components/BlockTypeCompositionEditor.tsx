@@ -102,13 +102,13 @@ export default function BlockTypeCompositionEditor({ siteId, composition, schema
         <div className="bb-bound">
           <span className="bb-bound__label">{field.label}</span>
           <span className="bb-bound__value">
-            <span>{rich(t('content.block_types.compose.filled_from', { field: describeBinding(binding, scope) }))}</span>
+            <span>{rich(t('content.block_types.compose.filled_from', { field: describeBinding(binding, scope, t) }))}</span>
             <button type="button" aria-label={t('content.block_types.compose.unbind_field', { field: field.label })} onClick={() => set(undefined)}>{t('content.block_types.compose.unbind')}</button>
           </span>
         </div>
       );
     }
-    const options = bindingOptions(field, scope);
+    const options = bindingOptions(field, scope, t);
     return (
       <>
         {control}

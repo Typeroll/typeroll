@@ -1540,5 +1540,16 @@
   "site.shared.lifecycle.confirm_body": "It is hidden from the dashboard and refuses changes and publications until you restore it.",
   "site.shared.lifecycle.confirm_label": "Archive site",
   "site.shared.lifecycle.archiving": "Archiving…",
-  "site.shared.lifecycle.restoring": "Restoring…"
+  "site.shared.lifecycle.restoring": "Restoring…",
+  "site.settings.typography_preview.sample.h1": "A clear beginning",
+  "site.settings.typography_preview.sample.lead": "Good typography gives each page a comfortable rhythm. Headings guide the reader and the text has room to breathe.",
+  "site.settings.typography_preview.sample.h2": "The next idea",
+  "site.settings.typography_preview.sample.compare": "Adjust the site controls to compare the same scale at phone, tablet and desktop widths.",
+  "site.settings.typography_preview.sample.h3": "Details that matter",
+  "site.settings.typography_preview.sample.readable": "Content remains readable as the space changes.",
+  "site.settings.typography_preview.sample.h4": "A smaller heading",
+  "site.settings.typography_preview.sample.h5": "A supporting detail",
+  "site.settings.typography_preview.sample.h6": "A short label",
+  "site.settings.typography_preview.sample.boxed_heading": "A boxed heading",
+  "site.settings.typography_preview.sample.boxed_text": "The section provides its own padding. Its opening heading adds no top margin."
 }

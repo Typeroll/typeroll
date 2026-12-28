@@ -211,7 +211,7 @@ describe('site deletion, archiving and restoring', () => {
   });
 
   it('read in Swedish and Spanish', () => {
-    expect(deletionContentLine(summary, translator('sv'))).toBe('1 sida, 3 versioner, 2 mediafiler, 1 formulär, 4 formulärsvar och allt annat som finns lagrat för sajten (totalt 20 poster).');
+    expect(deletionContentLine(summary, translator('sv'))).toBe('1 sida, 3 versioner, 2 mediefiler, 1 formulär, 4 formulärsvar och allt annat som finns lagrat för sajten (totalt 20 poster).');
     expect(deletionStepsLine(summary, translator('sv'))).toContain('arkiverar sajten, tar bort dess media från organisationens lagring, återkallar dess API-nycklar och raderar dess innehåll');
     expect(lifecycleFailureMessage('archive', 403, null, translator('es'))).toBe(PORTAL_CATALOGS.es['site.shared.lifecycle.forbidden.archive']);
   });
@@ -298,7 +298,7 @@ describe('publishing connections', () => {
     const served = githubRepositoryAccessOptions('acme');
     const local = localizedRepositoryAccessOptions(served, translator('sv'));
     expect(local.map(option => option.mode)).toEqual(['placeholder', 'existing', 'all']);
-    expect(local[0]!.label).toBe('Skapa ett platshållarrepo');
+    expect(local[0]!.label).toBe('Skapa ett kodförråd som platshållare');
     expect(local[0]!.create_url).toBe(served[0]!.create_url);
     expect(local[0]!.create_instruction).toContain('acme');
     expect(local[2]!.instruction).toBe('Välj All repositories på GitHub.');

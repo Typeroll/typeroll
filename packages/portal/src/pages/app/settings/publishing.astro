@@ -11,7 +11,7 @@ if (!guard.ok) return guard.response;
 Astro.response.headers.set('Cache-Control', 'no-store');
 const organization = await organizationMembership(guard.value.userId, guard.value.orgId);
 // OAuth callbacks return with ?github= or ?cloudflare=; open the tab that shows the result.
-const { t, labels } = orgPage(Astro, 'core.common.', 'core.hosting.', 'core.domains.', 'core.domain_guide.', 'core.domain_setup.', 'core.domain_status.', 'core.domain_onboarding.', 'core.connection_menu.', 'core.cloudflare.', 'core.cloudflare_update.', 'core.github_return.');
+const { t, labels } = orgPage(Astro, 'core.common.', 'core.hosting.', 'core.domains.', 'core.domain_guide.', 'core.domain_setup.', 'core.domain_status.', 'core.domain_onboarding.', 'core.connection_menu.', 'core.cloudflare.', 'core.cloudflare_update.', 'core.github_return.', 'core.publish.queue.');
 const initialTab = Astro.url.searchParams.has('cloudflare') ? 'cloudflare' : 'github';
 ---
 <AppLayout title={t('org.publishing.title')}>

@@ -92,9 +92,9 @@ describe('SiteFieldsEditor in Swedish', () => {
     expect(empty).toContain('Skapa en inställningssida');
     expect(empty).toContain('<strong>Sajtfält</strong>-block');
     expect(empty).toContain('<code>site.fields.show_booking</code>');
-    expect(editor(swedish, 'write', { groups: [], values: {} })).toContain('En administratör för sajten skapar inställningssidor');
-    expect(editor(swedish, 'read')).toContain('För att ändra dem krävs skrivåtkomst till sajten.');
-    expect(editor(swedish, 'write', null)).toContain('Laddar sajtfälten…');
+    expect(editor(swedish, 'write', { groups: [], values: {} })).toContain('En sajtadministratör skapar inställningssidor');
+    expect(editor(swedish, 'read')).toContain('För att ändra dem krävs skrivbehörighet till sajten.');
+    expect(editor(swedish, 'write', null)).toContain('Läser in sajtfälten…');
   });
 
   it('shows the definition of a settings page in Swedish', () => {
@@ -168,7 +168,7 @@ describe('the collection in Swedish', () => {
     expect(unavailable).toContain('Samlingen är inte tillgänglig');
     expect(unavailable).toContain('organisationens ägare, administratörer och byggare');
     expect(renderToStaticMarkup(createElement(OrganizationCollection, { siteId: 'site-1', canEdit: true, initial: { entries: [] }, labels: swedish }))).toContain('Samlingen är tom.');
-    expect(renderToStaticMarkup(createElement(OrganizationCollection, { siteId: 'site-1', canEdit: true, labels: swedish }))).toContain('Laddar samlingen…');
+    expect(renderToStaticMarkup(createElement(OrganizationCollection, { siteId: 'site-1', canEdit: true, labels: swedish }))).toContain('Läser in samlingen…');
   });
 
   it('reports an insert in Swedish, with the page as a link', () => {

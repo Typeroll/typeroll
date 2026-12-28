@@ -1,7 +1,7 @@
 import type { Media } from '@typeroll/shared';
 import { MEDIA_KINDS, mediaKind, type MediaKind } from '../media/media-search';
 import { openMediaPicker, type MediaPickerOptions } from '../media/media-picker-dialog';
-import { confirmInPage, LEAVE_WITHOUT_SAVING } from '../confirm-dialog';
+import { confirmInPage, leaveWithoutSaving } from '../confirm-dialog';
 export interface AdminDescriptor {
   issuer: string; org_id: string; site_id: string; installation_id: string;
   version: string; permission: string;
@@ -150,7 +150,7 @@ export async function mountNativeAdmin(root: HTMLElement): Promise<() => void> {
     return /^https?:$/.test(target.protocol) && !(target.hash && target.href.split('#')[0] === location.href.split('#')[0]);
   };
   const leave = async (go: () => void, returnFocus?: HTMLElement | null) => {
-    if (!await confirmInPage(LEAVE_WITHOUT_SAVING, returnFocus)) return;
+    if (!await confirmInPage(leaveWithoutSaving(), returnFocus)) return;
     // Answered here: the browser's own question on unload does not ask again.
     dirty = false;
     go();

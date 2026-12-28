@@ -18,6 +18,12 @@ import {
   type PageUrlResolver,
 } from '@typeroll/shared';
 import { newBlockId, withFreshIds } from './block-tree-ops';
+import { words, type Words } from '../i18n/model-words';
+import { BLOCK_TYPE_BUILDER_ENGLISH } from '../i18n/shared/block-type-builder';
+
+/** The builder's own words (binding names, CSS hints, markup suggestions); the content area's translator fits. English without one. */
+export type BlockTypeBuilderT = Words<typeof BLOCK_TYPE_BUILDER_ENGLISH>;
+const ENGLISH: BlockTypeBuilderT = words(BLOCK_TYPE_BUILDER_ENGLISH);
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
@@ -82,7 +88,7 @@ export interface BindOption {
  * bound to. Item fields come first: inside a list item they are what the
  * author usually means.
  */
-export function bindingOptions(inner: FieldDefinition, scope: { props: readonly FieldDefinition[]; item?: readonly FieldDefinition[]; itemLabel?: string }): BindOption[] {
+export function bindingOptions(inner: FieldDefinition, scope: { props: readonly FieldDefinition[]; item?: readonly FieldDefinition[]; itemLabel?: string }, t: BlockTypeBuilderT = ENGLISH): BindOption[] {
   const sources = SOURCES_FOR[inner.type] ?? [];
   const options: BindOption[] = [];
   const collect = (fields: readonly FieldDefinition[], namespace: 'props' | 'item', prefix: string) => {
@@ -91,24 +97,27 @@ export function bindingOptions(inner: FieldDefinition, scope: { props: readonly 
         if (field.type !== source.type) continue;
         if (inner.type === 'select' && field.type === 'select' && !(field.options ?? []).every(option => (inner.options ?? []).includes(option))) continue;
         const path = source.suffix ? `${field.name}.${source.suffix}` : field.name;
-        const detail = source.suffix === 'href' ? ' (address)' : source.suffix === 'new_tab' ? ' (opens in a new tab)' : '';
-        options.push({ value: bindingToken(namespace, path), label: `${prefix}${field.label}${detail}` });
+        const label = source.suffix === 'href' ? t('content.block_types.builder.bind.address', { field: field.label })
+          : source.suffix === 'new_tab' ? t('content.block_types.builder.bind.opens_new_tab', { field: field.label }) : field.label;
+        options.push({ value: bindingToken(namespace, path), label: `${prefix}${label}` });
       }
     }
   };
-  if (scope.item) collect(scope.item, 'item', `${scope.itemLabel ?? 'Item'} › `);
+  if (scope.item) collect(scope.item, 'item', `${scope.itemLabel ?? t('content.block_types.builder.item')} › `);
   collect(scope.props, 'props', '');
   return options;
 }
 
 /** Human label of a binding against the schema, e.g. "Items › Heading". */
-export function describeBinding(binding: ParsedBinding, scope: { props: readonly FieldDefinition[]; item?: readonly FieldDefinition[]; itemLabel?: string }): string {
+export function describeBinding(binding: ParsedBinding, scope: { props: readonly FieldDefinition[]; item?: readonly FieldDefinition[]; itemLabel?: string }, t: BlockTypeBuilderT = ENGLISH): string {
   const fields = binding.namespace === 'item' ? scope.item ?? [] : scope.props;
   const field = fields.find(candidate => candidate.name === binding.path[0]);
   const head = field?.label ?? binding.path[0] ?? '';
   const rest = binding.path.slice(1).join('.');
-  const prefix = binding.namespace === 'item' ? `${scope.itemLabel ?? 'Item'} › ` : '';
-  return `${prefix}${head}${rest === 'href' ? ' (address)' : rest === 'new_tab' ? ' (new tab)' : rest ? ` › ${rest}` : ''}${field ? '' : ' (missing field)'}`;
+  const prefix = binding.namespace === 'item' ? `${scope.itemLabel ?? t('content.block_types.builder.item')} › ` : '';
+  const named = rest === 'href' ? t('content.block_types.builder.bind.address', { field: head })
+    : rest === 'new_tab' ? t('content.block_types.builder.bind.new_tab', { field: head }) : rest ? `${head} › ${rest}` : head;
+  return `${prefix}${field ? named : t('content.block_types.builder.bind.missing', { field: named })}`;
 }
 
 /**
@@ -491,15 +500,15 @@ export interface CssHint {
 }
 
 /** Selectors worth styling in a composition: custom classes and the inner block kinds. */
-export function compositionCssHints(composition: readonly Block[], registry: ReadonlyMap<string, BlockType>): CssHint[] {
+export function compositionCssHints(composition: readonly Block[], registry: ReadonlyMap<string, BlockType>, t: BlockTypeBuilderT = ENGLISH): CssHint[] {
   const hints = new Map<string, CssHint>();
   const visit = (blocks: readonly Block[]) => {
     for (const block of blocks) {
       const classes = [block.data?.css_class, block.style_overrides?.custom_class].filter((value): value is string => typeof value === 'string');
-      for (const token of classes.join(' ').split(/\s+/)) if (token) hints.set(`.${token}`, { className: token, label: `Class on ${registry.get(block.type)?.label ?? block.type}` });
+      for (const token of classes.join(' ').split(/\s+/)) if (token) hints.set(`.${token}`, { className: token, label: t('content.block_types.builder.css.class_on', { block: registry.get(block.type)?.label ?? block.type }) });
       const name = registry.get(block.type)?.name ?? block.type.split('/').pop()!;
       const selector = `[data-block="${name}"]`;
-      if (!hints.has(selector)) hints.set(selector, { className: name, label: `Every ${registry.get(block.type)?.label ?? name} block inside`, selector });
+      if (!hints.has(selector)) hints.set(selector, { className: name, label: t('content.block_types.builder.css.every_block', { block: registry.get(block.type)?.label ?? name }), selector });
       if (block.children) visit(block.children);
       for (const slot of block.slots ?? []) visit(slot);
     }
@@ -509,12 +518,12 @@ export function compositionCssHints(composition: readonly Block[], registry: Rea
 }
 
 /** Classes used in template markup. */
-export function templateCssHints(template: string): CssHint[] {
+export function templateCssHints(template: string, t: BlockTypeBuilderT = ENGLISH): CssHint[] {
   const classes = new Set<string>();
   for (const match of template.matchAll(/class\s*=\s*"([^"]*)"/g)) {
     for (const token of match[1]!.replace(/\{\{[^}]*\}\}/g, ' ').split(/\s+/)) if (/^-?[A-Za-z_][\w-]*$/.test(token)) classes.add(token);
   }
-  return [...classes].slice(0, 40).map(className => ({ className, label: 'Class in the markup' }));
+  return [...classes].slice(0, 40).map(className => ({ className, label: t('content.block_types.builder.css.class_in_markup') }));
 }
 
 // ─── Template autocomplete ───────────────────────────────────────────────
@@ -527,12 +536,12 @@ export interface Completion {
   detail: string;
 }
 
-function valueNames(fields: readonly FieldDefinition[]): Completion[] {
+function valueNames(fields: readonly FieldDefinition[], t: BlockTypeBuilderT): Completion[] {
   const out: Completion[] = [];
   for (const field of fields) {
     out.push({ label: field.name, insert: `${field.name}}}`, detail: field.label });
-    if (field.type === 'icon') out.push({ label: `{${field.name}_svg}`, insert: `{${field.name}_svg}}}`, detail: `${field.label} as SVG (raw)` });
-    if (field.type === 'richtext') out.push({ label: `{${field.name}}`, insert: `{${field.name}}}}`, detail: `${field.label} as HTML (raw)` });
+    if (field.type === 'icon') out.push({ label: `{${field.name}_svg}`, insert: `{${field.name}_svg}}}`, detail: t('content.block_types.builder.completion.svg', { field: field.label }) });
+    if (field.type === 'richtext') out.push({ label: `{${field.name}}`, insert: `{${field.name}}}}`, detail: t('content.block_types.builder.completion.html', { field: field.label }) });
     if (field.type === 'link') for (const key of ['href', 'target', 'rel']) out.push({ label: `${field.name}.${key}`, insert: `${field.name}.${key}}}`, detail: `${field.label} ${key}` });
   }
   return out;
@@ -543,7 +552,9 @@ function valueNames(fields: readonly FieldDefinition[]): Completion[] {
  * up to the cursor), or null when the cursor is not inside `{{`. Inside an
  * `{{#each list}}` the list's item fields and loop values are offered too.
  */
-export function templateCompletions(schema: readonly FieldDefinition[], before: string): { from: number; items: Completion[] } | null {
+export function templateCompletions(schema: readonly FieldDefinition[], before: string, t: BlockTypeBuilderT = ENGLISH, language = 'en'): { from: number; items: Completion[] } | null {
+  // A field's name inside a sentence: lower case, except in German, where nouns keep their capital.
+  const inSentence = (label: string) => language === 'de' ? label : language === 'en' ? label.toLowerCase() : label.toLocaleLowerCase(language);
   const match = /\{\{(\{?[#^/]?)((?:each |link )?[\w.@]*)$/.exec(before);
   if (!match) return null;
   const typed = `${match[1]}${match[2]}`;
@@ -558,18 +569,18 @@ export function templateCompletions(schema: readonly FieldDefinition[], before: 
   const loops = open.filter(section => section.kind === 'each').map(section => schema.find(field => field.name === section.name)?.fields ?? []);
   const scopes = [...loops.reverse(), schema];
   const items: Completion[] = [];
-  for (const fields of scopes) items.push(...valueNames(fields));
+  for (const fields of scopes) items.push(...valueNames(fields, t));
   const flat = scopes.flat();
   for (const field of flat) {
-    if (field.type === 'array') items.push({ label: `#each ${field.name}`, insert: `#each ${field.name}}}\n  \n{{/each}}`, detail: `Repeat for each ${field.label.toLowerCase()} item` });
-    if (field.type === 'link' || field.type === 'url') items.push({ label: `#link ${field.name}`, insert: `#link ${field.name}}}{{/link}}`, detail: `Wrap in a link to ${field.label.toLowerCase()}` });
-    items.push({ label: `#${field.name}`, insert: `#${field.name}}}{{/${field.name}}}`, detail: `Shown when ${field.label.toLowerCase()} is set` });
-    items.push({ label: `^${field.name}`, insert: `^${field.name}}}{{/${field.name}}}`, detail: `Shown when ${field.label.toLowerCase()} is empty` });
+    if (field.type === 'array') items.push({ label: `#each ${field.name}`, insert: `#each ${field.name}}}\n  \n{{/each}}`, detail: t('content.block_types.builder.completion.each', { field: inSentence(field.label) }) });
+    if (field.type === 'link' || field.type === 'url') items.push({ label: `#link ${field.name}`, insert: `#link ${field.name}}}{{/link}}`, detail: t('content.block_types.builder.completion.link', { field: inSentence(field.label) }) });
+    items.push({ label: `#${field.name}`, insert: `#${field.name}}}{{/${field.name}}}`, detail: t('content.block_types.builder.completion.when_set', { field: inSentence(field.label) }) });
+    items.push({ label: `^${field.name}`, insert: `^${field.name}}}{{/${field.name}}}`, detail: t('content.block_types.builder.completion.when_empty', { field: inSentence(field.label) }) });
   }
-  if (loops.length) for (const name of ['@index', '@number', '@first', '@last']) items.push({ label: name, insert: `${name}}}`, detail: 'Loop value' });
+  if (loops.length) for (const name of ['@index', '@number', '@first', '@last']) items.push({ label: name, insert: `${name}}}`, detail: t('content.block_types.builder.completion.loop_value') });
   const last = open[open.length - 1];
-  if (last) items.unshift({ label: `/${last.kind === 'each' || last.kind === 'link' ? last.kind : last.name}`, insert: `/${last.kind === 'each' || last.kind === 'link' ? last.kind : last.name}}}`, detail: 'Close the open section' });
-  for (const name of ['page.title', 'site.name', 'children']) items.push({ label: name, insert: `${name}}}`, detail: name === 'children' ? 'Child blocks (container types)' : 'From the page or Site' });
+  if (last) items.unshift({ label: `/${last.kind === 'each' || last.kind === 'link' ? last.kind : last.name}`, insert: `/${last.kind === 'each' || last.kind === 'link' ? last.kind : last.name}}}`, detail: t('content.block_types.builder.completion.close') });
+  for (const name of ['page.title', 'site.name', 'children']) items.push({ label: name, insert: `${name}}}`, detail: name === 'children' ? t('content.block_types.builder.completion.children') : t('content.block_types.builder.completion.page_site') });
   const seen = new Set<string>();
   const filtered = items.filter(item => {
     if (seen.has(item.label)) return false;

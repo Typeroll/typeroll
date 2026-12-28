@@ -5,7 +5,7 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import type { BlockTypeProblem, FieldDefinition } from '@typeroll/shared';
 import { templateCompletions, type Completion } from '../lib/block-type-builder';
-import { useContentT } from './content-i18n';
+import { useContentLanguage, useContentT } from './content-i18n';
 import { rich } from './template-rich-text';
 
 export default function BlockTypeMarkupEditor({ value, schema, problems, onChange, blockName }: {
@@ -17,6 +17,7 @@ export default function BlockTypeMarkupEditor({ value, schema, problems, onChang
   blockName: string;
 }) {
   const t = useContentT();
+  const language = useContentLanguage();
   const area = useRef<HTMLTextAreaElement>(null);
   const gutter = useRef<HTMLDivElement>(null);
   const listId = useId();
@@ -31,7 +32,7 @@ export default function BlockTypeMarkupEditor({ value, schema, problems, onChang
   }, [problems]);
 
   const refresh = (text: string, caret: number) => {
-    const result = templateCompletions(schema, text.slice(0, caret));
+    const result = templateCompletions(schema, text.slice(0, caret), t, language);
     setSuggest(result && result.items.length ? result : null);
     setActive(0);
   };

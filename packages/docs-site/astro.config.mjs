@@ -49,6 +49,7 @@ export default defineConfig({
             { label: 'Agent workspace', slug: 'getting-started/agent-workspace' },
             { label: 'Self-hosting quickstart', slug: 'getting-started/self-hosting-quickstart' },
             { label: 'Teams and roles', slug: 'guides/teams-and-roles' },
+            { label: 'Interface language', slug: 'guides/interface-language' },
             { label: 'Client sites', slug: 'guides/agencies' },
             { label: 'Move a site to another hosting account', slug: 'guides/move-a-site-to-another-hosting-account' },
             { label: 'Demo sites', slug: 'guides/demo-sites' },

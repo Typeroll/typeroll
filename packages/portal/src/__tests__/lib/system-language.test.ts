@@ -49,7 +49,7 @@ describe('a refusal of a save', () => {
     expect((await createForm(token, {}, { id: 'contact', name: 'Contact', fields: [{ name: 'email', type: 'email', label: 'Email', required: true }] })).status).toBe(201);
     const swedish = await createForm(token, swedishCookie, { id: 'contact', name: 'Contact', fields: [{ name: 'email', type: 'email', label: 'Email', required: true }] });
     expect(swedish.status).toBe(409);
-    expect(await swedish.json()).toMatchObject({ error: 'Formuläret "contact" finns redan' });
+    expect(await swedish.json()).toMatchObject({ error: 'Formuläret ”contact” finns redan' });
     // The same request without a language: what the route wrote, as a machine client and MCP read it.
     const plain = await createForm(token, {}, { id: 'contact', name: 'Contact', fields: [{ name: 'email', type: 'email', label: 'Email', required: true }] });
     expect(await plain.json()).toMatchObject({ error: 'Form "contact" already exists' });
@@ -68,9 +68,9 @@ describe('a refusal of a save', () => {
 
 describe('a message with a name in it', () => {
   it('is said from its pattern, with what stood in the placeholders put back', () => {
-    expect(localizedApiError('sv', null, 'Form "kontakt-2" already exists')).toBe('Formuläret "kontakt-2" finns redan');
+    expect(localizedApiError('sv', null, 'Form "kontakt-2" already exists')).toBe('Formuläret ”kontakt-2” finns redan');
     expect(localizedApiError('de', null, 'Style "hero" not found')).toBe(PORTAL_CATALOGS.de['system.message.pattern.style_not_found']!.replace('{id}', 'hero'));
-    expect(localizedMessage('nl', 'At most 12 items')).toBe('Maximaal 12 elementen');
+    expect(localizedMessage('nl', 'At most 12 items')).toBe('Maximaal 12 items');
   });
 
   it('is left alone when it only resembles a pattern, and in English', () => {
@@ -91,7 +91,7 @@ describe('a message with a name in it', () => {
 
   it('is said in the lists a save answers with, and nowhere else', () => {
     const body = { ok: true, title: 'Page not found', warnings: ['Page not found', 'kept as written'], details: { errors: ['Form "a" already exists'] }, results: [{ message: 'Page not found', note: 'Page not found' }] };
-    expect(localizeApiBody(body, 'sv')).toEqual({ ok: true, title: 'Page not found', warnings: ['Sidan hittades inte', 'kept as written'], details: { errors: ['Formuläret "a" finns redan'] },
+    expect(localizeApiBody(body, 'sv')).toEqual({ ok: true, title: 'Page not found', warnings: ['Sidan hittades inte', 'kept as written'], details: { errors: ['Formuläret ”a” finns redan'] },
       results: [{ message: 'Sidan hittades inte', note: 'Page not found' }] });
     expect(localizeApiBody(body, 'en')).toBe(body);
     const untouched = { warnings: ['kept as written'], message: 'Thanks for writing!' };
@@ -167,7 +167,7 @@ describe('a new form', () => {
     const english = { field_label: 'New field', email_field_label: 'Email', notification_subject: 'New submission — Contact', notification_body: '<p>You received a new submission.</p>' };
     expect(newFormEditorDefaults(undefined, 'Contact')).toEqual(english);
     expect(newFormEditorDefaults('fi', 'Contact')).toEqual(english);
-    expect(newFormEditorDefaults('sv-SE', 'Kontakt').notification_subject).toBe('Nytt svar — Kontakt');
+    expect(newFormEditorDefaults('sv-SE', 'Kontakt').notification_subject).toBe('Nytt svar – Kontakt');
   });
 });
 

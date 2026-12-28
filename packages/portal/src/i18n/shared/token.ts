@@ -1,8 +1,6 @@
 // English for the token words, shared across areas so a model or page script does not bundle a whole
 // catalog. The catalogs hold the same keys in every language; a test keeps this table equal to the English catalog.
 export const TOKEN_ENGLISH = {
-  "org.shared.token.level.zone": "Zone",
-  "org.shared.token.level.account": "Account",
   "org.shared.token.purpose.pages": "Create each Site’s Pages project, publish to it and attach its addresses",
   "org.shared.token.purpose.account_read": "Check that the token reaches the account",
   "org.shared.token.purpose.r2": "Media buckets and the media address attached to them",

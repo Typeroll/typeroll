@@ -13,7 +13,7 @@ function DeploymentNotice({ siteId }: { siteId: string }) {
   if (!job && !error) return null;
   if (!error && job?.status === 'succeeded') {
     if (!job.warnings?.length) return null;
-    const warnings = customerDeployWarnings(job.warnings);
+    const warnings = customerDeployWarnings(job.warnings, core);
     return <div role="status" className="muted" style={{ overflowWrap: 'anywhere' }}>
       <p>{job.pages_cache_retention?.length ? t('content.publish.notice.published_cache_warning') : t('content.publish.notice.published_with_notes')}</p>
       {warnings.notes.map((note, index) => <p key={index}>{note}</p>)}

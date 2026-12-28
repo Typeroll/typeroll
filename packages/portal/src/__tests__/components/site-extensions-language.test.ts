@@ -79,7 +79,7 @@ describe('the extension settings', () => {
   });
 
   it('show the loading of the core modules in the language given', () => {
-    expect(renderToStaticMarkup(createElement(AppsSettings, { siteId: 'site', labels: swedish }))).toContain('Laddar moduler…');
+    expect(renderToStaticMarkup(createElement(AppsSettings, { siteId: 'site', labels: swedish }))).toContain('Läser in moduler…');
     expect(renderToStaticMarkup(createElement(AppsSettings, { siteId: 'site' }))).toContain('Loading modules…');
   });
 });
@@ -103,7 +103,7 @@ describe('an app\'s settings and files', () => {
 
   it('list the files in Swedish, with what the app says left alone', () => {
     const sv = renderToStaticMarkup(createElement(AppFiles, { siteId: 'site', initial: files, canRewrite: true, labels: swedish }));
-    for (const words of ['Filer på sajten', 'Skriv igen', 'aria-label="Kopiera adressen till Events"', '>Kopiera<', '2 poster · skriven 2026-01-02 10:00', 'Från appen', 'A note from the app'])
+    for (const words of ['Filer på sajten', 'Skriv igen', 'aria-label="Kopiera adressen till Events"', '>Kopiera<', '2 poster · skrevs 2026-01-02 10:00', 'Från appen', 'A note from the app'])
       expect(sv, words).toContain(words);
     const en = renderToStaticMarkup(createElement(AppFiles, { siteId: 'site', initial: files, canRewrite: true }));
     for (const words of ['Files on the site', 'Write again', 'aria-label="Copy the address of Events"', '>Copy<', '2 records · written 2026-01-02 10:00', 'From the app'])

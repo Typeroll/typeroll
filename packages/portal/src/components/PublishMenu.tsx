@@ -608,7 +608,7 @@ export default function PublishMenu({
             )}
 
             {notice && <VerificationNoticeView notice={notice} className="pmenu__hint" />}
-            {!!job?.warnings?.length && (() => { const warnings = customerDeployWarnings(job.warnings); return <details className="pmenu__hint pmenu__validation" open={!!job.pages_cache_retention?.length}>
+            {!!job?.warnings?.length && (() => { const warnings = customerDeployWarnings(job.warnings, core); return <details className="pmenu__hint pmenu__validation" open={!!job.pages_cache_retention?.length}>
               <summary>{job.pages_cache_retention?.length ? job.status === 'succeeded' ? t('content.publish.menu.cache_warning') : t('content.publish.menu.cache_retention') : t('content.publish.menu.notes')}</summary>
               {warnings.notes.map((note, index) => <p key={index}>{note}</p>)}
               {warnings.technical.length > 0 && <details className="pmenu__tech"><summary>{t('content.publish.technical_details')}</summary>{warnings.technical.map((line, index) => <p key={index}>{line}</p>)}</details>}

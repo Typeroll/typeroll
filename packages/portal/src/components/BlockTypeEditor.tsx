@@ -230,7 +230,7 @@ export default function BlockTypeEditor({ siteId, saved, initial, registry, rend
     if (saved) out.delete(saved.id);
     return out;
   }, [registry, draft.name, saved?.id]);
-  const cssHints = mode === 'composed' ? compositionCssHints(draft.composition ?? [], registry) : templateCssHints(draft.template ?? '');
+  const cssHints = mode === 'composed' ? compositionCssHints(draft.composition ?? [], registry, t) : templateCssHints(draft.template ?? '', t);
   const tabs: Array<[Tab, string]> = [
     ['fields', t('content.block_types.tab.fields')],
     mode === 'composed' ? ['blocks', t('content.block_types.tab.blocks')] : ['markup', t('content.block_types.tab.markup')],

@@ -28,6 +28,7 @@
 // language, not the browser's.
 import { translate, type InterfaceLanguage } from '@typeroll/shared';
 import { PORTAL_CATALOGS } from '../i18n';
+import { patternOf, valuesOf, type Pattern } from '../i18n/message-patterns';
 import { languageOfRequest } from './request-language';
 import { currentAccessRequest } from './organization-access';
 import { isVisibilityFacts, visibilityMessageIn } from './visibility-language';
@@ -55,9 +56,6 @@ function keyOfText(text: string): string | undefined {
   return byText.get(text);
 }
 
-/** A catalog text with placeholders: its fixed parts in order, and the names between them. */
-interface Pattern { key: string; fixed: string[]; names: string[]; weight: number }
-
 const firstWord = (text: string) => { const at = text.indexOf(' '); return at < 0 ? text : text.slice(0, at); };
 
 /** Patterns by the word they begin with; '' holds those that begin with a placeholder or inside a word. The most specific first. */
@@ -67,40 +65,16 @@ function patternsBy(): Map<string, Pattern[]> {
   const found = new Map<string, Pattern[]>();
   for (const [key, message] of Object.entries(PORTAL_CATALOGS.en)) {
     if (!key.startsWith(PATTERN_PREFIX)) continue;
-    const parts = message.split(/\{([A-Za-z0-9_]+)\}/);
-    if (parts.length < 3) continue;
-    const fixed = parts.filter((_, index) => index % 2 === 0);
-    const names = parts.filter((_, index) => index % 2 === 1);
-    // Two placeholders with nothing between them cannot be told apart.
-    if (fixed.slice(1, -1).some(part => !part)) continue;
-    const head = fixed[0]!;
+    const pattern = patternOf(key, message);
+    if (!pattern) continue;
+    const head = pattern.fixed[0]!;
     const bucket = head.includes(' ') ? firstWord(head) : '';
     const list = found.get(bucket) ?? [];
-    list.push({ key, fixed, names, weight: fixed.reduce((sum, part) => sum + part.length, 0) });
+    list.push(pattern);
     found.set(bucket, list);
   }
   for (const list of found.values()) list.sort((a, b) => b.weight - a.weight);
   return patterns = found;
-}
-
-/** What stood in the placeholders of `pattern` when `text` is one of its texts, else null. No expression is run: each fixed part is found in order. */
-function valuesOf(pattern: Pattern, text: string): string[] | null {
-  const { fixed } = pattern;
-  const head = fixed[0]!, tail = fixed[fixed.length - 1]!;
-  if (text.length <= head.length + tail.length || !text.startsWith(head) || !text.endsWith(tail)) return null;
-  const end = text.length - tail.length;
-  const values: string[] = [];
-  let at = head.length;
-  for (let index = 1; index < fixed.length - 1; index++) {
-    // A placeholder holds at least one character.
-    const next = text.indexOf(fixed[index]!, at + 1);
-    if (next < 0 || next + fixed[index]!.length > end) return null;
-    values.push(text.slice(at, next));
-    at = next + fixed[index]!.length;
-  }
-  if (at >= end) return null;
-  values.push(text.slice(at, end));
-  return values;
 }
 
 function fromPattern(language: InterfaceLanguage, text: string, depth: number): string | undefined {

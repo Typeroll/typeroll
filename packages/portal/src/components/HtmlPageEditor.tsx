@@ -828,7 +828,7 @@ function BlocksTab({ siteId, html }: BlocksTabProps) {
                 <div className="blocks-tab__row">
                   <code className="blocks-tab__id">{id}</code>
                   {m?.name && m.name !== id && <span className="blocks-tab__name">{m.name}</span>}
-                  {m?.kind && <span className="blocks-tab__kind">{m.kind}</span>}
+                  {m?.kind && <span className="blocks-tab__kind">{m.kind === 'free' || m.kind === 'header' || m.kind === 'footer' ? t(`content.html_editor.blocks.kind.${m.kind}`) : m.kind}</span>}
                   {m?.status === 'draft' && <span className="blocks-tab__status">{t('content.html_editor.status_draft')}</span>}
                 </div>
                 {missing ? (

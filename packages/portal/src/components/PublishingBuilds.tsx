@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Copy, ExternalLink } from 'lucide-react';
 import PublishingCard from './PublishingCard';
 import { queueSentence } from './useDeployProgress';
+import { customerQueueNotice } from '../lib/publishing/customer-messages';
+import { coreT } from './publishing-text';
 import type { BuildEngine } from '../lib/builds/cloudflare';
 import type { BuildProvider } from '../lib/builds/state';
 import type { readBuildSettings } from '../lib/builds/selection';
@@ -24,7 +26,7 @@ export interface BuildSettingsEventDetail { source: 'builds' | 'agents'; setting
 
 export default function PublishingBuilds({ refreshAfterCloudflareReturn = false }: { refreshAfterCloudflareReturn?: boolean }) {
   // The server captures the callback result before another island clears the URL.
-  const { t } = useOrgWords();
+  const { t, labels } = useOrgWords();
   const pendingConnectionCheck = useRef(refreshAfterCloudflareReturn);
   const [engine, setEngine] = useState<BuildEngine | null>(null);
   const [settings, setSettings] = useState<BuildSettings | null>(null);
@@ -246,7 +248,7 @@ export default function PublishingBuilds({ refreshAfterCloudflareReturn = false 
     {!github && engine?.issue?.next_action === 'rotate_api_token' && <a className="btn" href="#cloudflare">{t('org.cloudflare.rotate_keys')}</a>}
     {settings && !active && state === 'ready' && <button className="btn" disabled={busy} onClick={() => void manage('select')}>{t('org.builds.use_for_new', { provider: github ? 'GitHub Actions' : 'Cloudflare' })}</button>}
     {!!settings?.active_jobs.length && <section className="publishing-builds__activity" aria-label={t('org.builds.active_builds')}><h3>{t('org.builds.active_builds')}</h3><ul>{settings.active_jobs.map(job => <li key={job.key}>
-      <div><strong>{job.site_name}</strong><span>{job.version_id} · {job.runner?.type === 'agent' ? t('org.builds.job_agent', { name: job.runner.name ?? job.runner.agent_id ?? t('org.builds.unnamed') }) : job.provider === 'github' ? 'GitHub Actions' : 'Cloudflare'} · {job.status === 'publishing' ? t('org.builds.job_publishing') : job.status === 'running' ? t('org.builds.job_running') : t('org.builds.job_queued')}</span>{job.queue && <span role="status">{queueSentence(job.queue.message)} {t('org.builds.starts_automatically')}</span>}{job.static_verification && <span role="status">{t('org.builds.verifying_static', { completed: job.static_verification.completed, total: job.static_verification.total })}</span>}{job.media_preparation && job.media_preparation.completed < job.media_preparation.total && <span role="status">{t('org.builds.preparing_media', { completed: job.media_preparation.completed, total: job.media_preparation.total })}</span>}</div>
+      <div><strong>{job.site_name}</strong><span>{job.version_id} · {job.runner?.type === 'agent' ? t('org.builds.job_agent', { name: job.runner.name ?? job.runner.agent_id ?? t('org.builds.unnamed') }) : job.provider === 'github' ? 'GitHub Actions' : 'Cloudflare'} · {job.status === 'publishing' ? t('org.builds.job_publishing') : job.status === 'running' ? t('org.builds.job_running') : t('org.builds.job_queued')}</span>{job.queue && <span role="status">{customerQueueNotice({ status: job.status === 'queued' ? 'queued' : 'running', build_progress: { queue: job.queue } }, coreT(labels)) ?? `${queueSentence(job.queue.message)} ${t('org.builds.starts_automatically')}`}</span>}{job.static_verification && <span role="status">{t('org.builds.verifying_static', { completed: job.static_verification.completed, total: job.static_verification.total })}</span>}{job.media_preparation && job.media_preparation.completed < job.media_preparation.total && <span role="status">{t('org.builds.preparing_media', { completed: job.media_preparation.completed, total: job.media_preparation.total })}</span>}</div>
       {job.provider === 'github' && job.status !== 'publishing' && <button className="btn btn--secondary" disabled={busy} onClick={() => void manage('cancel', job.key)} aria-label={t('org.builds.cancel_for', { site: job.site_name })}>{t('org.builds.cancel')}</button>}
     </li>)}</ul></section>}
     {!!settings?.awaiting_approval?.length && <section className="publishing-builds__activity" aria-label={t('org.builds.waiting_label')}><h3>{t('org.builds.waiting_title')}</h3><ul>{settings.awaiting_approval.map(job => <li key={job.key}>

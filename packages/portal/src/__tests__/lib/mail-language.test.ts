@@ -79,12 +79,12 @@ describe('the mails in Swedish', () => {
   it('are an invitation, a transfer and the account messages', () => {
     const invitation = siteInviteMail('a@b.test', invite, 'sv');
     expect(invitation.subject).toBe('Du är inbjuden till Acme i Typeroll');
-    expect(invitation.text).toBe(`ann@studio.test på Studio har bjudit in dig att redigera innehållet på sajten Acme i Typeroll. Du får åtkomst till enbart den här sajten.\n\nTacka ja till inbjudan: ${url}\n\nLogga in, eller skapa ett Typeroll-konto med den här e-postadressen. Inbjudan kan användas en gång och går ut om några dagar. Om du inte väntade dig den kan du bortse från det här mejlet.\n`);
-    expect(invitation.html).toContain(`<a href="${url}">Tacka ja till inbjudan</a>`);
+    expect(invitation.text).toBe(`ann@studio.test på Studio har bjudit in dig att redigera innehållet på sajten Acme i Typeroll. Du får åtkomst till enbart den här sajten.\n\nAcceptera inbjudan: ${url}\n\nLogga in, eller skapa ett Typeroll-konto med den här e-postadressen. Inbjudan kan användas en gång och går ut om några dagar. Om du inte väntade dig den kan du bortse från det här mejlet.\n`);
+    expect(invitation.html).toContain(`<a href="${url}">Acceptera inbjudan</a>`);
     expect(siteInviteMail('a@b.test', { ...invite, inviter: null, role: 'viewer' }, 'sv').text).toContain('Studio har bjudit in dig att se sajten Acme i Typeroll.');
     const moved = siteTransferMail('a@b.test', transfer, 'sv');
-    expect(moved.subject).toBe('Studio vill flytta Acme till Acme AB i Typeroll');
-    expect(moved.text).toContain('Granska flytten: https://portal.test/x');
+    expect(moved.subject).toBe('Studio vill överlåta Acme till Acme AB i Typeroll');
+    expect(moved.text).toContain('Granska överlåtelsen: https://portal.test/x');
     expect(moved.text).toContain('Förslaget går ut 2026-12-31.');
     expect(verificationMail('a@b.test', url, 'sv').subject).toBe('Bekräfta din e-postadress för Typeroll');
     expect(passwordResetMail('a@b.test', url, 'sv').text).toContain(`Välj ett nytt lösenord: ${url}`);

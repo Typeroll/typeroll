@@ -31,7 +31,9 @@ if (!def) return Astro.redirect(`/app/sites/${siteId}/workflows`);
 if (type === 'rebuild_deploy' && workflowStartRefusal(type, ctx.permission, canPublishSite(ctx))) return Astro.redirect(`/app/sites/${siteId}/workflows`);
 // Not offered without the AI assistant (workflows/index.astro).
 if (def.requiresAi && !await isAiEnabledForSite({ orgId, siteId })) return Astro.redirect(`/app/sites/${siteId}/workflows`);
-const importStorage = type === 'migration' ? await importStorageStatus(orgId) : undefined;
+const storage = type === 'migration' ? await importStorageStatus(orgId) : undefined;
+// The status carries its English sentence for the API; the page says it in the person's language.
+const importStorage = storage && { ...storage, message: t(storage.ready ? 'core.shared.import_storage.ready' : 'core.shared.import_storage.required') };
 const label = words(`forms.workflows.type.${type}.label`, def.label);
 ---
 <AppLayout title={t('forms.workflows.new.page_title', { workflow: label, site: site.name })} siteId={siteId}>

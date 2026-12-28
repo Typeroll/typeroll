@@ -85,7 +85,7 @@ describe('the pages of the Site\'s tools', () => {
 describe('the components of the Site\'s tools', () => {
   it('show the migration inventory in Swedish, and in English without labels', () => {
     const swedish = html(createElement(MigrationUrls, { siteId: 'cafe', initial: coverage, labels: sv('site.migration.') }));
-    for (const text of ['Hitta publika WordPress-URL:er', 'Källsajt', 'Ohanterade', 'Migrerade', 'Sökväg', 'Lägg till omdirigering', 'Undanta', 'Räkna om', '>ohanterad<', 'placeholder="Filtrera på sökväg"'])
+    for (const text of ['Hitta publika WordPress-adresser', 'Källsajt', 'Ohanterade', 'Migrerade', 'Sökväg', 'Lägg till omdirigering', 'Undanta', 'Räkna om', '>ohanterad<', 'placeholder="Filtrera på sökväg"'])
       expect(swedish, text).toContain(text);
     expect(swedish).not.toMatch(/>Unhandled<|>Add redirect<|>Recompute<|Mark excluded/);
     // The address and where it came from stay as they are.
@@ -130,7 +130,7 @@ describe('the components of the Site\'s tools', () => {
     const brief = NOTEBOOK_RECORD_TYPES.find(item => item.shape === 'document')!;
     const swedish = html(createElement(Notebook, { siteId: 'cafe', view: recordTypeView(brief, 'read'), labels: sv('site.notebook.') }));
     expect(swedish).toContain('Du kan läsa anteckningsboken. Redaktörer och administratörer ändrar den.');
-    expect(swedish).toContain('>Laddar…<');
+    expect(swedish).toContain('>Läser in…<');
     const english = html(createElement(Notebook, { siteId: 'cafe', view: recordTypeView(brief, 'read') }));
     expect(english).toContain('You can read the notebook. Editors and administrators change it.');
     expect(english).toContain('>Loading…<');
@@ -139,9 +139,9 @@ describe('the components of the Site\'s tools', () => {
   it('show Insights and the form conversions in Swedish while they load', () => {
     const insights = html(createElement(Insights, { siteId: 'cafe', labels: sv('site.insights.') }));
     expect(insights).toContain('>30 dagar<');
-    expect(insights).toContain('>Laddar…<');
+    expect(insights).toContain('>Läser in…<');
     expect(html(createElement(Insights, { siteId: 'cafe' }))).toContain('>30 days<');
-    expect(html(createElement(ConversionStatus, { siteId: 'cafe', labels: sv('site.conversions.') }))).toContain('Laddar formulärkonverteringar…');
+    expect(html(createElement(ConversionStatus, { siteId: 'cafe', labels: sv('site.conversions.') }))).toContain('Läser in formulärkonverteringar…');
     expect(html(createElement(ConversionStatus, { siteId: 'cafe' }))).toContain('Loading form conversions…');
   });
 
@@ -155,12 +155,12 @@ describe('the components of the Site\'s tools', () => {
     const english = html(createElement(PackageExport, { siteId: 'cafe', canEdit: true, isAdmin: false, initial: exportable }));
     for (const text of ['Export a package', 'Save parts of this site as a <code>.typeroll</code> file that anyone can import into their own site. The package carries no link to this Organization or Site: its images and fonts travel inside it.', 'Block templates and sections', 'Description <span class="muted">(optional)</span>', '>Export package</button>'])
       expect(english, text).toContain(text);
-    expect(html(createElement(PackageExport, { siteId: 'cafe', canEdit: false, isAdmin: false, labels }))).toContain('Du behöver skrivåtkomst till sajten för att exportera ett paket.');
+    expect(html(createElement(PackageExport, { siteId: 'cafe', canEdit: false, isAdmin: false, labels }))).toContain('Det krävs skrivbehörighet till sajten för att exportera ett paket.');
   });
 
   it('show the package import in Swedish, and in English without labels', () => {
     const labels = sv('site.packages.');
-    expect(html(createElement(PackageImport, { siteId: 'cafe', canEdit: false, isAdmin: false, labels }))).toContain('Du behöver skrivåtkomst till sajten för att importera ett paket.');
+    expect(html(createElement(PackageImport, { siteId: 'cafe', canEdit: false, isAdmin: false, labels }))).toContain('Det krävs skrivbehörighet till sajten för att importera ett paket.');
     const idle = html(createElement(PackageImport, { siteId: 'cafe', canEdit: true, isAdmin: true, labels }));
     for (const text of ['Importera ett paket', 'Välj en .typeroll-fil', 'eller släpp den här.']) expect(idle, text).toContain(text);
     const summary = html(createElement(PackageSummary, { result: inspected, labels }));

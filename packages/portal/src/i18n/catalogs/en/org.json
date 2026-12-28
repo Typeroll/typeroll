@@ -970,8 +970,6 @@
   "org.move.not_proven": "Not proven yet",
   "org.move.backup_checks": "Backup, checks and removal",
   "org.move.transfer_id": "Transfer {id}",
-  "org.shared.token.level.zone": "Zone",
-  "org.shared.token.level.account": "Account",
   "org.shared.token.purpose.pages": "Create each Site’s Pages project, publish to it and attach its addresses",
   "org.shared.token.purpose.account_read": "Check that the token reaches the account",
   "org.shared.token.purpose.r2": "Media buckets and the media address attached to them",

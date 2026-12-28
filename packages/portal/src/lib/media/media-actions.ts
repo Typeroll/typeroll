@@ -1,6 +1,9 @@
 import type { Media } from '@typeroll/shared';
 import { button, el, modal } from './dialog-kit';
 import { postDeploy, type PublicationTargetsView } from '../../components/liveDomainConfirmation';
+import { publicationConfirmation } from '../../components/publishConfirmation';
+import { pagePublishingWords } from '../publishing/page-publishing-words';
+import { confirmInPage } from '../confirm-dialog';
 import { mediaKind, type MediaKind } from './media-search';
 import { thumbnailSource } from './thumbnail-source';
 import { mediaReadiness } from './readiness';
@@ -401,7 +404,9 @@ async function forwardingScreen({ siteId, item, signal, pickReplacement, mode, h
     ui.progress.text.textContent = mediaT('media.delete.starting_publication');
     try {
       const live = setup?.publication?.production ? { confirm_live_domains: true } : {};
-      const { res, data, cancelled } = await postDeploy(siteId, { environment: 'production', ...live });
+      // Asked only when the site went live after this dialog opened; in the page's language, like the dialog itself.
+      const { res, data, cancelled } = await postDeploy(siteId, { environment: 'production', ...live },
+        async targets => confirmInPage(publicationConfirmation(targets, await pagePublishingWords())));
       if (cancelled) throw new Error(mediaT('media.delete.publication_not_started'));
       if (!res.ok && data?.code === 'unsaved_content') {
         const targets = (data.unsaved ?? []).map((target: { kind: string; id: string }) => `${target.kind} ${target.id}`).join(', ');

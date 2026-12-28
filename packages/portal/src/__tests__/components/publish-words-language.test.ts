@@ -15,11 +15,11 @@ import { usePublishWords, type PublishWords } from '../../components/publish-wor
 import { publicationConfirmation } from '../../components/publishConfirmation';
 import { coreT } from '../../components/publishing-text';
 import { deployButtonState } from '../../components/PublishMenu';
-import { CONFIRM_WORDS, askInPage, confirmInPage } from '../../lib/confirm-dialog';
+import { CONFIRM_WORDS, LEAVE_WITHOUT_SAVING, LEAVE_WORDS, askInPage, confirmInPage, leaveWithoutSaving } from '../../lib/confirm-dialog';
 import { slugError } from '../../lib/page-address';
 import { savedLinkWarnings } from '../../lib/saved-link-warnings';
 import { cacheSummary, forecastSummary } from '../../lib/publishing/cache-summary';
-import { customerDeployError, customerJobStatus, customerJobTarget, customerPhase, customerQueueNotice, customerTriggeredBy, customerVerificationNotice } from '../../lib/publishing/customer-messages';
+import { customerDeployError, customerDeployWarning, customerDeployWarnings, customerJobStatus, customerJobTarget, customerPhase, customerQueueNotice, customerTriggeredBy, customerVerificationNotice } from '../../lib/publishing/customer-messages';
 import { PUBLISHING_ENGLISH, englishPublishing } from '../../lib/publishing/publishing-words';
 import { publicationVisibility, saveLabel, type Visibility } from '../../lib/visibility';
 import { openQuestion } from '../helpers/confirm-dialog';
@@ -59,6 +59,52 @@ describe('the words of a publication', () => {
   });
 });
 
+describe('the steps and link warnings of a publication', () => {
+  it('names every fixed step in every language, with the phase itself as the English', () => {
+    const steps = Object.entries(PUBLISHING_ENGLISH).filter(([key, text]) => key.startsWith('core.publish.engine_phase.') && !text.includes('{'));
+    expect(steps.length).toBeGreaterThan(40);
+    for (const [key, phase] of steps) {
+      expect(customerPhase({ phase }), key).toBe(phase);
+      for (const language of INTERFACE_LANGUAGES) {
+        if (language === 'en') continue;
+        const said = customerPhase({ phase }, coreT(labelsFor(language, 'core.publish.')));
+        expect(said, `${language} ${key}`).toBe(PORTAL_CATALOGS[language][key]);
+        expect(said, `${language} ${key}`).not.toBe(phase);
+      }
+    }
+  });
+
+  it('says the link summary by its codes, for one link and for several', () => {
+    const summary = 'Links the build tolerates but visitors may not: 1 through a redirect (link_redirected), 3 without an address (link_empty), 2 of a new kind (link_brand_new). job.link_warnings lists them.';
+    expect(customerDeployWarnings([summary]).notes).toEqual([
+      '1 link goes through a redirect. It works, but linking straight to the new address is faster.',
+      '3 links have no address, so they lead nowhere. Add an address or remove the links.',
+      '2 links may not work for visitors. Check them.',
+    ]);
+    expect(customerDeployWarnings([summary], sv).notes).toEqual([
+      PORTAL_CATALOGS.sv['core.publish.link_warning.redirected.one']!.replace('{count}', '1'),
+      PORTAL_CATALOGS.sv['core.publish.link_warning.empty.other']!.replace('{count}', '3'),
+      PORTAL_CATALOGS.sv['core.publish.link_warning.unknown.other']!.replace('{count}', '2'),
+    ]);
+    expect(customerDeployWarning(summary, sv).text).toContain('1 länk ');
+    expect(customerDeployWarning(summary, sv).technical).toBe(summary);
+    // Any other warning keeps the words it was written in.
+    expect(customerDeployWarning('Something else happened.', sv).text).toBe('Something else happened.');
+  });
+
+  it('keeps the question about leaving a page the same as the catalog', () => {
+    for (const language of INTERFACE_LANGUAGES) {
+      const catalog = PORTAL_CATALOGS[language];
+      expect(LEAVE_WORDS[language], language).toEqual({ title: catalog['core.common.leave.title'], body: catalog['core.common.leave.body'], confirm: catalog['core.common.leave.confirm'], stay: catalog['core.common.leave.stay'] });
+    }
+    expect(leaveWithoutSaving()).toBe(LEAVE_WITHOUT_SAVING);
+    document.documentElement.lang = 'sv';
+    expect(leaveWithoutSaving()).toEqual({ title: LEAVE_WORDS.sv!.title, body: [LEAVE_WORDS.sv!.body], confirmLabel: LEAVE_WORDS.sv!.confirm, cancelLabel: LEAVE_WORDS.sv!.stay, danger: true });
+    document.documentElement.lang = 'pt-BR';
+    expect(leaveWithoutSaving()).toBe(LEAVE_WITHOUT_SAVING);
+  });
+});
+
 describe('the editor’s status line in Swedish', () => {
   it('says what visitors see, in full and in short', () => {
     const html = render(status({ visibility: waiting }));
@@ -90,7 +136,7 @@ describe('the publish question in Swedish', () => {
 
   it('names the live website and offers Avbryt', () => {
     const { core } = wordsOf(swedish);
-    expect(publicationConfirmation(live, core)).toMatchObject({ title: 'Publicera till din livesajt example.com?', confirmLabel: 'Publicera till example.com', cancelLabel: 'Avbryt', live: true });
+    expect(publicationConfirmation(live, core)).toMatchObject({ title: 'Publicera till din publika sajt example.com?', confirmLabel: 'Publicera till example.com', cancelLabel: 'Avbryt', live: true });
     expect(publicationConfirmation({ production: false, live_domains: [], targets: [] }, core).title).toBe('Publicera sajten?');
     expect(core('core.publish.setup_check_failed')).toBe('Det gick inte att kontrollera publiceringsinställningarna. Försök igen.');
   });
@@ -137,8 +183,16 @@ describe('a running publication in Swedish', () => {
     expect(customerPhase(queued('waiting_for_other_builds', { ahead: 1 }), sv)).toBe('Väntar på 1 annat bygge');
     expect(customerPhase(queued('waiting_for_other_builds', { ahead: 3 }), sv)).toBe('Väntar på 3 andra byggen');
     expect(customerPhase(queued('waiting_for_provider'), sv)).toBe('Väntar på att starta');
-    // A step the engine names itself stays as the engine wrote it.
-    expect(customerPhase({ phase: 'uploading the site' }, sv)).toBe('uploading the site');
+    // A step the coordinator always names the same way reads in Swedish; English is the phase itself.
+    expect(customerPhase({ phase: 'uploading the site' }, sv)).toBe(PORTAL_CATALOGS.sv['core.publish.engine_phase.uploading_site']);
+    expect(customerPhase({ phase: 'uploading the site' }, sv)).not.toBe('uploading the site');
+    expect(customerPhase({ phase: 'uploading the site' })).toBe('uploading the site');
+    expect(customerPhase({ phase: 'preparing media: 12 of 300 files ready; continuing automatically' }, sv)).toBe('förbereder media: 12 av 300 filer klara; fortsätter automatiskt');
+    expect(customerPhase({ phase: 'preparing media: 12 of 300 files ready; continuing automatically' })).toBe('preparing media: 12 of 300 files ready; continuing automatically');
+    expect(customerPhase({ phase: 'checking published media (3 of 9)' }, sv)).toBe('kontrollerar publicerad media (3 av 9)');
+    // A step with a host in it, and one this portal does not know, stays as it was written.
+    expect(customerPhase({ phase: 'waiting for old.example.com to redirect to www.example.com' }, sv)).toBe('waiting for old.example.com to redirect to www.example.com');
+    expect(customerPhase({ phase: 'polishing the doorknobs' }, sv)).toBe('polishing the doorknobs');
     expect(customerQueueNotice(queued('waiting_for_provider'), sv)).toBe('Väntar på att Cloudflare ska starta bygget. Det har väntat i 3 min. Det startar av sig självt; du kan fortsätta arbeta eller lämna sidan.');
     expect(customerQueueNotice(queued('waiting_for_other_builds', { ahead: 2, queued_for_seconds: 3900 }), sv))
       .toBe('Organisationens sajter delar på en byggkö, och 2 andra byggen ligger före det här, kanske för en annan sajt. Det har väntat i 1 h 5 min. Det startar av sig självt; du kan fortsätta arbeta eller lämna sidan.');
@@ -159,7 +213,7 @@ describe('a running publication in Swedish', () => {
   it('says what stopped it, what the history shows and what the build did with its cache', () => {
     const failed = { failure: { code: 'publication_validation_failed', validation_issues: [{ code: 'internal_target_missing', path: '/about', message: 'Broken internal target: /team' }] } };
     const error = customerDeployError(failed as never, 'Publication validation failed: 1 error', 's1', sv);
-    expect(error.text).toBe('Sajten publicerades inte: ett problem måste åtgärdas först. Livesajten har inte ändrats.');
+    expect(error.text).toBe('Sajten publicerades inte: ett problem måste åtgärdas först. Den publicerade sajten har inte ändrats.');
     expect(error.issues[0]).toMatchObject({ text: 'En länk pekar på /team, men ingen publicerad sida har den adressen.', action: 'Ändra länken, eller skapa och publicera en sida på den adressen.' });
     expect(customerDeployError(failed as never, 'Publication validation failed: 1 error', 's1').text).toBe('The site was not published: one problem needs fixing first. The live site has not changed.');
     expect(customerVerificationNotice({ verification_message: 'waiting for Cloudflare Pages to validate www.example.com' }, 's1', sv))
@@ -167,10 +221,10 @@ describe('a running publication in Swedish', () => {
     expect(customerJobStatus({ status: 'succeeded' }, sv)).toBe('Publicerad');
     expect(customerJobStatus({ status: 'queued' }, sv)).toBe('Väntar på att starta');
     expect(customerJobStatus({ status: 'failed' })).toBe('Not published');
-    expect(customerJobTarget({ status: 'succeeded', production: true }, sv)).toBe('livesajt');
+    expect(customerJobTarget({ status: 'succeeded', production: true }, sv)).toBe('publik sajt');
     expect(customerTriggeredBy('api-key:k1', 'Deploy bot', sv)).toBe('Deploy bot, via API:et');
     expect(customerTriggeredBy('someone@example.test', null, sv)).toBe('someone@example.test');
-    expect(cacheSummary({ read: 'missing', save: 'saved', storage: 'uploaded', retained_routes: 12 } as never, sv)).toBe('Det fanns ingen tidigare renderingscache. Renderingscache sparad för 12 rutter.');
+    expect(cacheSummary({ read: 'missing', save: 'saved', storage: 'uploaded', retained_routes: 12 } as never, sv)).toBe('Det fanns ingen tidigare renderingscache. Renderingscache sparad för 12 sökvägar.');
     expect(cacheSummary({ read: 'missing', save: 'saved', storage: 'uploaded', retained_routes: 12 } as never)).toBe('No previous render cache was available. Render cache saved for 12 routes.');
     expect(forecastSummary({ mode: 'full', reasons: ['cache_expired'] } as never, sv)).toBe('Byggprognos: all HTML renderas (cachen har gått ut).');
     expect(forecastSummary({ mode: 'full', reasons: ['something_new'] } as never)).toBe('Build forecast: full HTML render (no reusable baseline).');

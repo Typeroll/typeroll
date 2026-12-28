@@ -45,7 +45,7 @@ describe('the shell in the person’s language', () => {
     expect(syncConfirmation('promote', 'Spring', diff)).toMatchObject({ title: 'Promote “Spring” to Main?', confirmLabel: 'Promote 5 changes' });
     expect(syncConfirmation('promote', 'Spring', diff)).not.toHaveProperty('cancelLabel');
     expect(syncConfirmation('promote', 'Spring', diff, sv)).toMatchObject({ title: 'Föra över ”Spring” till huvudversionen?', confirmLabel: 'För över 5 ändringar', cancelLabel: 'Avbryt', live: true });
-    expect(syncConfirmation('reset', 'Spring', { ...diff, totalChanges: 1 }, sv)).toMatchObject({ confirmLabel: 'Kasta 1 ändring', danger: true });
+    expect(syncConfirmation('reset', 'Spring', { ...diff, totalChanges: 1 }, sv)).toMatchObject({ confirmLabel: 'Släng 1 ändring', danger: true });
     expect(versionMeta({ kind: 'main' } as SiteVersion)).toBe('production');
     expect(versionMeta({ kind: 'branch', robots_blocked: true, last_merged_at: '2026-01-01' } as SiteVersion)).toBe('branch · merged · robots-blocked');
     expect(versionMeta({ kind: 'branch', robots_blocked: true } as SiteVersion, sv)).toBe('gren · dold för sökmotorer');
@@ -54,7 +54,7 @@ describe('the shell in the person’s language', () => {
   it('asks before a publication in Swedish', () => {
     const live = { production: true, live_domains: ['https://cafe.se'], targets: ['https://cafe.se', 'https://www.cafe.se'] };
     expect(publicationConfirmation(live).body[0]).toBe('Visitors of cafe.se see the saved content as soon as the publication finishes. It also updates www.cafe.se.');
-    expect(publicationConfirmation(live, sv)).toMatchObject({ title: 'Publicera till din livesajt cafe.se?', confirmLabel: 'Publicera till cafe.se', cancelLabel: 'Avbryt', live: true });
+    expect(publicationConfirmation(live, sv)).toMatchObject({ title: 'Publicera till din publika sajt cafe.se?', confirmLabel: 'Publicera till cafe.se', cancelLabel: 'Avbryt', live: true });
     expect(publicationConfirmation(null, sv)).toMatchObject({ title: 'Publicera sajten?', confirmLabel: 'Publicera' });
     expect(unsavedConfirmation([{ kind: 'page', id: 'home' }], sv)).toMatchObject({ title: 'Publicera utan dina osparade ändringar?', items: ['page: home'] });
     expect(unsavedConfirmation([])).toMatchObject({ confirmLabel: 'Publish saved content' });

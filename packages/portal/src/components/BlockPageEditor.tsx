@@ -75,6 +75,7 @@ import RecordAppearancesPanel from './RecordAppearancesPanel';
 import { englishContent, useContentLanguage, useContentT, withContentLabels, type ContentKey, type ContentT } from './content-i18n';
 import { blockLabels, type BlockLabelTable } from '../i18n/block-labels';
 import { usePublishWords } from './publish-words';
+import { usePackageWords } from './package-words';
 
 interface Props {
   responsiveBreakpoints?: ResponsiveBreakpoints | null;
@@ -204,6 +205,8 @@ function stableBlocks(blocks: readonly Block[] | undefined): string {
 function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, visibility: initialVisibility = null, contentType, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, globalBlocks: initialGlobalBlocks = [], blockTemplates: initialTemplates = [], canManageBlockTypes = false, structureLocked = false, address = null, canWrite = true, permission, blockLabels: labelTable }: Props) {
   const t = useContentT();
   const publishWords = usePublishWords();
+  // The question asked before blocks with JavaScript are pasted (package-import-model.ts).
+  const scriptWords = usePackageWords();
   const lockedNote = t('content.editor.structure_locked');
   const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
   const { visibility, setVisibility, retry: retryVisibility, retrying } = useVisibility(siteId, page.id, initialVisibility);
@@ -824,7 +827,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       setError(null);
       try {
         const after = afterBlockId && findBlock(draftRef.current.blocks ?? [], afterBlockId) ? afterBlockId : null;
-        const result = await pasteClipboardText(siteId, page.id, text, after, { t });
+        const result = await pasteClipboardText(siteId, page.id, text, after, { t, words: scriptWords });
         const res = await fetch(`${resourceUrl}/blocks`, { headers: { accept: 'application/json' } });
         const body = res.ok ? await res.json().catch(() => ({})) as { blocks?: Block[] } : {};
         const blocks = body.blocks ?? result.page.blocks;
@@ -1886,8 +1889,9 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
 
 // ─── Block library ──────────────────────────────────────────────────────
 
-// Words people search for that are not in a block's name (F039).
-const BLOCK_SEARCH_KEYWORDS: Record<string, string> = {
+// Words people search for that are not in a block's name (F039). The same words in the other interface
+// languages are the catalog's `content.editor.search.<type>`; English there equals this table.
+export const BLOCK_SEARCH_KEYWORDS: Record<string, string> = {
   'core/accordion': 'faq questions answers collapse expand toggle',
   'core/testimonial': 'quote review customer recommendation',
   'core/testimonials': 'quotes reviews customers recommendations',
@@ -1930,6 +1934,9 @@ const BLOCK_SEARCH_KEYWORDS: Record<string, string> = {
   'core/page_list': 'posts articles blog news list',
 };
 
+/** The catalog key of a built-in type's search words. */
+export const blockSearchKey = (typeId: string): ContentKey => `content.editor.search.${typeId.replace(/^core\//, '')}` as ContentKey;
+
 // Blocks with a near namesake say how they differ, instead of looking like duplicates (F008).
 export const BLOCK_LIBRARY_NOTES: Record<string, string> = {
   'core/testimonial': 'One quote',
@@ -1970,12 +1977,15 @@ const BUILT_IN_TYPES = new Map(CORE_BLOCK_TYPES.map(type => [type.id, type]));
  * (blockLabels()) is found by its name and description in that language, and
  * still by its English name and words.
  */
-export function blockMatchesSearch(bt: BlockType, query: string): boolean {
+export function blockMatchesSearch(bt: BlockType, query: string, t: ContentT = englishContent): boolean {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return true;
   const english = bt.origin === 'core' ? BUILT_IN_TYPES.get(bt.id) : undefined;
   const translated = english && english !== bt ? ` ${bt.description ?? ''} ${english.label}` : '';
-  const haystack = `${bt.label} ${BLOCK_SEARCH_KEYWORDS[bt.id] ?? ''}${translated}`.toLowerCase();
+  // The words people search for in their own language (content.editor.search.*), next to the English ones.
+  const own = BLOCK_SEARCH_KEYWORDS[bt.id];
+  const local = own ? t(blockSearchKey(bt.id)) : '';
+  const haystack = `${bt.label} ${own ?? ''}${local && local !== own ? ` ${local}` : ''}${translated}`.toLowerCase();
   return words.every((word) => haystack.includes(word));
 }
 
@@ -2042,12 +2052,12 @@ export function BlockLibrary({
     for (const bt of registry.values()) {
       if (bt.id === 'template_content_slot') continue; // Hide reserved type
       if (bt.id === GLOBAL_BLOCK_TYPE_ID && reusable) continue; // Offered by name under Global blocks
-      if (filter && !blockMatchesSearch(bt, filter)) continue;
+      if (filter && !blockMatchesSearch(bt, filter, t)) continue;
       const cat = customTypes.find((c) => c.id === bt.id) ? 'custom' : bt.category;
       (m[cat] ||= []).push(bt);
     }
     return m;
-  }, [registry, customTypes, filter]);
+  }, [registry, customTypes, filter, t]);
   // A search that finds nothing says so, instead of leaving the panel empty.
   const query = filter.trim();
   const nothingFound = query !== ''
@@ -2100,9 +2110,9 @@ export function BlockLibrary({
               {group.category && <span className="block-library__category">{group.category}</span>}
               {group.templates.map(template => <button key={template.id} type="button" className="block-library__item" onClick={() => reusable.onInsertTemplate(template.id)} title={template.description}>
                 {template.preview && <img src={template.preview} alt="" loading="lazy" />}
-                <strong>{template.name}{templateKindLabel(template) && <em className="block-library__kind">{templateKindLabel(template)}</em>}</strong>
+                <strong>{template.name}{templateKindLabel(template, t) && <em className="block-library__kind">{templateKindLabel(template, t)}</em>}</strong>
                 {template.description && <span>{template.description}</span>}
-                {importedFromLabel(template) && <span>{importedFromLabel(template)}</span>}
+                {importedFromLabel(template, t) && <span>{importedFromLabel(template, t)}</span>}
                 {alsoInCollection(twins.templates, template.name) && <span className="block-library__twin">{t('content.editor.library.also_in_collection')}</span>}
               </button>)}
             </div>)}

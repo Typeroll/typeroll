@@ -69,6 +69,28 @@ export const LEAVE_WITHOUT_SAVING: ConfirmationText = {
 };
 
 /**
+ * The same question in the other interface languages: `core.common.leave.*` of the portal's catalogs, which a
+ * test keeps the same. Plain-DOM callers that no page hands a translator ask with leaveWithoutSaving().
+ */
+export const LEAVE_WORDS: Readonly<Record<string, { title: string; body: string; confirm: string; stay: string }>> = {
+  en: { title: LEAVE_WITHOUT_SAVING.title, body: 'The changes you made on this page are lost.', confirm: 'Leave without saving', stay: 'Stay on this page' },
+  sv: { title: 'Lämna utan att spara dina ändringar?', body: 'Ändringarna du har gjort på den här sidan går förlorade.', confirm: 'Lämna utan att spara', stay: 'Stanna kvar på sidan' },
+  es: { title: '¿Salir sin guardar los cambios?', body: 'Los cambios que ha hecho en esta página se perderán.', confirm: 'Salir sin guardar', stay: 'Permanecer en esta página' },
+  de: { title: 'Ohne Speichern der Änderungen verlassen?', body: 'Die Änderungen, die Sie auf dieser Seite vorgenommen haben, gehen verloren.', confirm: 'Ohne Speichern verlassen', stay: 'Auf dieser Seite bleiben' },
+  fr: { title: 'Quitter sans enregistrer vos modifications ?', body: 'Les modifications apportées à cette page seront perdues.', confirm: 'Quitter sans enregistrer', stay: 'Rester sur cette page' },
+  nl: { title: 'Weggaan zonder je wijzigingen op te slaan?', body: 'De wijzigingen die je op deze pagina hebt aangebracht, gaan verloren.', confirm: 'Weggaan zonder opslaan', stay: 'Op deze pagina blijven' },
+};
+
+/** LEAVE_WITHOUT_SAVING in the page's language (`<html lang>`); English for a page that names none. */
+export function leaveWithoutSaving(): ConfirmationText {
+  const language = pageLanguage();
+  const words = Object.hasOwn(LEAVE_WORDS, language) ? LEAVE_WORDS[language]! : LEAVE_WORDS.en!;
+  return language === 'en' || words === LEAVE_WORDS.en ? LEAVE_WITHOUT_SAVING : { title: words.title, body: [words.body], confirmLabel: words.confirm, cancelLabel: words.stay, danger: true };
+}
+
+const pageLanguage = (): string => (typeof document === 'undefined' ? '' : document.documentElement?.lang ?? '').toLowerCase().split('-')[0] ?? '';
+
+/**
  * The dialog's own words per interface language: `core.common.cancel` and `core.common.field_required` of the
  * portal's catalogs, which a test keeps the same. They are here so the dialog stays plain DOM without a catalog.
  */

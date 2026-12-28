@@ -31,7 +31,7 @@ export default function RecordHistory({ siteId, view, recordId, onRestored }: Re
   const [status, setStatus] = useState<string | null>(null);
 
   async function load() {
-    const result = await recordRequest<{ revisions: RevisionSummary[]; total: number }>(`${recordsApi(siteId, definition, recordId, 'revisions')}?limit=20`);
+    const result = await recordRequest<{ revisions: RevisionSummary[]; total: number }>(`${recordsApi(siteId, definition, recordId, 'revisions')}?limit=20`, {}, t);
     if (!result.ok) { setError(result.body.error ?? t('content.shared.records.history_load_failed')); return; }
     setRevisions(result.body.revisions); setTotal(result.body.total); setError(null);
   }
@@ -40,7 +40,7 @@ export default function RecordHistory({ siteId, view, recordId, onRestored }: Re
   async function toggle(revision: RevisionSummary) {
     if (open[revision.id]) { setOpen(({ [revision.id]: _gone, ...rest }) => rest); return; }
     setOpen(current => ({ ...current, [revision.id]: 'loading' }));
-    const result = await recordRequest<{ revision: RevisionDetail }>(recordsApi(siteId, definition, recordId, 'revisions', revision.id));
+    const result = await recordRequest<{ revision: RevisionDetail }>(recordsApi(siteId, definition, recordId, 'revisions', revision.id), {}, t);
     if (!result.ok) { setError(result.body.error ?? t('content.shared.records.revision_load_failed')); setOpen(({ [revision.id]: _gone, ...rest }) => rest); return; }
     setOpen(current => ({ ...current, [revision.id]: result.body.revision }));
   }
@@ -48,7 +48,7 @@ export default function RecordHistory({ siteId, view, recordId, onRestored }: Re
   async function restore(revision: RevisionSummary) {
     if (!await confirmInPage({ title: t('content.shared.records.restore_title', { type: typeLabelInSentence(definition, t) }), body: [t('content.shared.records.restore_body')], confirmLabel: t('content.shared.records.restore_confirm') })) return;
     setBusy(revision.id); setStatus(null);
-    const result = await recordRequest<{ record: RecordItem }>(recordsApi(siteId, definition, recordId, 'revisions', revision.id, 'restore'), { method: 'POST' });
+    const result = await recordRequest<{ record: RecordItem }>(recordsApi(siteId, definition, recordId, 'revisions', revision.id, 'restore'), { method: 'POST' }, t);
     setBusy(null);
     if (!result.ok) { setError(result.body.error ?? t('content.shared.records.restore_failed')); return; }
     setStatus(t('content.shared.records.restored_note'));

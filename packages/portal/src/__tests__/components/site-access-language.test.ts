@@ -92,7 +92,7 @@ describe('the components', () => {
     const swedish = render(createElement(SharingManager, { siteId: 'cafe', initialShares: [share], labels: labels('site.sharing.') }));
     expect(swedish).toContain('>Delning</h2>');
     expect(swedish).toContain('Ge åtkomst');
-    expect(swedish).toContain('väntar på att de tackar ja; ingen åtkomst än');
+    expect(swedish).toContain('väntar på deras godkännande; ingen åtkomst än');
     expect(swedish).toContain('>Skriva</option>');
     expect(swedish).toContain('title="Återkalla den här delningen"');
     expect(swedish).toContain('Acme');

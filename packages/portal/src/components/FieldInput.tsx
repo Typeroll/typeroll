@@ -19,7 +19,8 @@ import { CategoryFieldPicker, ContentTypesChecklist } from './ListSourcePickers'
 
 import { EditedBlockDataContext, EditedBlockTypeContext, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext } from './editor-context';
 import { fontRoleChoices, isFontRoleField } from './font-picker-model';
-import { englishContent, useContentT, type ContentKey, type ContentT } from './content-i18n';
+import { useMediaWords } from './use-media-words';
+import { englishContent, useContentLanguage, useContentT, type ContentKey, type ContentT } from './content-i18n';
 import englishMessages from '../i18n/catalogs/en/content.json' with { type: 'json' };
 import { slotted } from './field-text';
 export { EditedBlockDataContext, EditedBlockTypeContext, fieldAvailable, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext } from './editor-context';
@@ -44,6 +45,8 @@ export default function FieldInput({
   triState?: boolean;
 }) {
   const t = useContentT();
+  // The font roles' names are the media area's words (the Fonts page shows the same ones).
+  const fontWords = useMediaWords();
   const fieldId = useId();
   const helpId = `${fieldId}-help`;
   // Help text sits between the label and the control and describes the control.
@@ -168,7 +171,7 @@ export default function FieldInput({
     case 'select': {
       // A font role: name each role's family, and hide display and accent below render version 15.
       const choices = isFontRoleField(field)
-        ? fontRoleChoices(field.options ?? [], siteFonts, renderVersion, v).map(choice => ({ value: choice.value, label: siteFonts || !field.option_labels ? choice.label : field.option_labels[(field.options ?? []).indexOf(choice.value)] ?? choice.label }))
+        ? fontRoleChoices(field.options ?? [], siteFonts, renderVersion, v, fontWords).map(choice => ({ value: choice.value, label: siteFonts || !field.option_labels ? choice.label : field.option_labels[(field.options ?? []).indexOf(choice.value)] ?? choice.label }))
         : (field.options ?? []).map((opt, index) => ({ value: opt, label: optionLabel(field, opt, index, t) }));
       return (
         <div style={fieldGroup}>
@@ -381,6 +384,9 @@ function PartStylesInput({ id, siteId, field, value, onChange, help, describedBy
 /** Save all widths together so autosave never persists a half-edited map. */
 function BlockWidthsInput({ value, siteWidths, onChange }: { value: unknown; siteWidths?: ResponsiveBreakpoints | null; onChange: (value: unknown) => void }) {
   const t = useContentT();
+  const language = useContentLanguage();
+  // English names a width by its id, as before; another language by the breakpoint's name without its default width.
+  const named = (key: Breakpoint): string => language === 'en' ? key : t(BREAKPOINT_LABEL_KEYS[key]).replace(/\s*\([^)]*\)$/, '');
   const initial = () => Object.fromEntries(BREAKPOINTS_ABOVE_MOBILE.map(key => [key, String(resolveBreakpointWidths(value ?? siteWidths)[key])]));
   const [draft, setDraft] = useState(initial);
   useEffect(() => setDraft(initial()), [JSON.stringify(value), JSON.stringify(siteWidths)]);
@@ -390,8 +396,8 @@ function BlockWidthsInput({ value, siteWidths, onChange }: { value: unknown; sit
     <summary>{value ? t('content.fields.input.widths.summary_custom') : t('content.fields.input.widths.summary_default')}</summary>
     <p>{t('content.fields.input.widths.help')}</p>
     {BREAKPOINTS_ABOVE_MOBILE.map(key => <label key={key} style={fieldLabel}>
-      {t('content.fields.input.widths.starts_at', { breakpoint: key })}
-      <input aria-label={t('content.fields.input.widths.starts_at_aria', { breakpoint: key })} type="number" min={320} max={2560} step={1}
+      {t('content.fields.input.widths.starts_at', { breakpoint: named(key) })}
+      <input aria-label={t('content.fields.input.widths.starts_at_aria', { breakpoint: named(key) })} type="number" min={320} max={2560} step={1}
         value={draft[key]} style={textInput} onChange={event => setDraft(current => ({ ...current, [key]: event.target.value }))} />
     </label>)}
     {error && <p role="alert">{t('content.fields.input.widths.error')}</p>}

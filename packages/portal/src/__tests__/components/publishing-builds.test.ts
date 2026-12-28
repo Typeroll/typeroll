@@ -3,6 +3,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import PublishingBuilds from '../../components/PublishingBuilds';
+import { OrgLabels } from '../../components/org-i18n';
+import { coreT } from '../../components/publishing-text';
+import { customerQueueNotice } from '../../lib/publishing/customer-messages';
+import { labelsFor } from '../../i18n';
 let root: Root;
 afterEach(async () => { if (root) await act(async () => root.unmount()); document.body.innerHTML = ''; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -208,6 +212,29 @@ it('shows durable media progress with a clear explanation that the browser can b
   expect(container.querySelector('[aria-label="Active builds"] [role="status"]')?.textContent).toContain('Preparing media: 750 of 1001 files ready');
   expect(container.textContent).toContain('Continues automatically; you can close this page.');
   expect(container.textContent).toContain('redesign');
+});
+
+it('says why a queued build waits in the reader’s language, from the queue’s state and not the server’s English sentence', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const engine = { provider: 'cloudflare', state: 'ready', enabled: true, revision: 'cf-engine', account_name: 'CF account', worker_name: 'builder' };
+  const queue = { state: 'waiting_for_other_builds', ahead: 2, provider: 'cloudflare', queued_for_seconds: 185, message: 'waiting for 2 other builds in this organization (queued 3 min; x)' };
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...engine, engines: { cloudflare: engine, github: engine }, selection: { provider: 'cloudflare', revision: 'selection' },
+    active_jobs: [{ key: 'job', site_name: 'Example site', version_id: 'main', provider: 'cloudflare', status: 'queued', queue },
+      { key: 'other', site_name: 'Other site', version_id: 'main', provider: 'cloudflare', status: 'queued', queue: { message: 'waiting for something new' } }] })));
+  const container = document.createElement('div'); document.body.append(container); root = createRoot(container);
+  await act(async () => root.render(createElement(PublishingBuilds)));
+  const lines = () => [...container.querySelectorAll('[aria-label] li [role="status"]')].map(line => line.textContent);
+  expect(lines()[0]).toBe(customerQueueNotice({ status: 'queued', build_progress: { queue } }));
+  expect(lines()[0]).toContain('2 other builds are ahead of this one');
+  // A queue state this portal does not know keeps the server's sentence.
+  expect(lines()[1]).toBe('Waiting for something new. Starts automatically; you can close this page.');
+  await act(async () => root.unmount());
+  const labels = labelsFor('sv', 'org.', 'core.publish.queue.');
+  root = createRoot(container);
+  await act(async () => root.render(createElement(OrgLabels.Provider, { value: labels }, createElement(PublishingBuilds))));
+  expect(lines()[0]).toBe(customerQueueNotice({ status: 'queued', build_progress: { queue } }, coreT(labels)));
+  expect(lines()[0]).toContain('2 andra byggen');
+  expect(lines()[0]).not.toContain('other builds');
 });
 
 it('turns automatic engine updates on with the current selection revision', async () => {

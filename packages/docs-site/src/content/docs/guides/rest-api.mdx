@@ -131,6 +131,10 @@ Errors return a JSON body with `error` and, where useful, `code`. Common answers
   revision or a `Typeroll-Organization` mismatch. Read again and retry.
 - `429`: too many requests. Wait and retry.
 
+The texts are English. Send `Accept-Language` to get the ones a person reads in
+their language; `code` stays the same. See
+[Interface language](/guides/interface-language/#api-and-mcp).
+
 ## Versions
 
 Site calls act on the live version `main` unless you add `?version=<branch-id>`.

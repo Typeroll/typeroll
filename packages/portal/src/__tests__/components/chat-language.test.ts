@@ -109,7 +109,7 @@ describe('the suggestions', () => {
     expect(siteSuggestions([], sv)).toEqual(['Föreslå en slogan för sajten', 'Leta efter stavfel på sajten', 'Lägg till en ny sida som heter Tjänster', 'Gör rubrikerna slagkraftigare']);
     expect(siteSuggestions([{ title: 'Start', slug: 'home' }, { title: 'Kontakt', slug: 'kontakt' }], sv))
       .toEqual(['Uppdatera sloganen på startsidan', 'Rätta stavfelen på sidan ”Kontakt”', 'Lägg till en ny sida som heter Tjänster', 'Gör rubriken på startsidan slagkraftigare']);
-    expect(pageSuggestions(sv)).toEqual(['Gör rubriken slagkraftigare', 'Förbättra metabeskrivningen', 'Lägg till en uppmaning längst ner', 'Skriv om det här i en vänligare ton']);
+    expect(pageSuggestions(sv)).toEqual(['Gör rubriken slagkraftigare', 'Förbättra metabeskrivningen', 'Lägg till en uppmaning längst ned', 'Skriv om det här i en vänligare ton']);
   });
 
   it('do not offer a Services page the Site has under its name in that language', () => {

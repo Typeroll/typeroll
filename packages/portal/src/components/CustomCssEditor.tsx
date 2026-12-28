@@ -3,6 +3,10 @@ import { checkCustomCss } from '@typeroll/shared';
 import type { Labels } from '../i18n/client';
 import { useSharedLabels, words } from '../i18n/model-words';
 import { CSS_ENGLISH } from '../i18n/shared/css';
+import { knownMessages } from '../i18n/message-patterns';
+
+/** A problem the shared check wrote, in the reader's language; any other problem (the server's own) as it came. */
+const saidProblem = knownMessages(Object.fromEntries(Object.entries(CSS_ENGLISH).filter(([key]) => key.startsWith('content.shared.css.problem.'))) as Partial<typeof CSS_ENGLISH> as typeof CSS_ENGLISH);
 
 /**
  * Managed custom CSS: a code field with line numbers, live syntax checks and
@@ -115,7 +119,7 @@ export default function CustomCssEditor({
       {problems.length > 0 && (
         <ul id={`${fieldId}-problems`} className="custom-css-editor__problems" role={errors.length ? 'alert' : undefined}>
           {problems.map((problem, i) => <li key={i} className={`is-${problem.severity}`}>
-            <strong>{t(problem.severity === 'error' ? 'content.shared.css.error_line' : 'content.shared.css.warning_line', { line: problem.line })}</strong> {problem.message}
+            <strong>{t(problem.severity === 'error' ? 'content.shared.css.error_line' : 'content.shared.css.warning_line', { line: problem.line })}</strong> {saidProblem(problem.message, t)}
           </li>)}
         </ul>
       )}

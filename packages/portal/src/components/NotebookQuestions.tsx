@@ -19,7 +19,7 @@ export function QuestionAnswerForm({ siteId, view, record, onSaved, onCancel }: 
     setBusy(true); setError(null);
     const result = await recordRequest<{ record: RecordItem }>(recordsApi(siteId, view.definition, record.id), {
       method: 'PATCH', body: { data: { status, answer: answer.trim() || null }, expected_updated_at: record.updated_at },
-    });
+    }, t);
     setBusy(false);
     if (!result.ok) { setError(result.body.code === 'record_changed' ? t('content.shared.records.question_changed') : result.body.error ?? t('content.shared.records.saving_failed')); return; }
     onSaved(result.body.record);

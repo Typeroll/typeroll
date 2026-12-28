@@ -12,6 +12,7 @@ import {
 import type { Labels } from '../i18n/client';
 import { words, type Words } from '../i18n/model-words';
 import { RECORDS_ENGLISH } from '../i18n/shared/records';
+import { knownMessages } from '../i18n/message-patterns';
 
 // ── Words ──────────────────────────────────────────────────────────────────
 
@@ -358,18 +359,21 @@ export function formData(fields: readonly FormField[], values: Record<string, Fo
  * the server makes (shared validateSiteRecordData) on the record as it will
  * be. A problem with the whole record has the field ''.
  */
-export function formErrors(definition: SiteRecordTypeDefinition, data: Record<string, unknown>, existing: Record<string, unknown> = {}): Record<string, string> {
+export function formErrors(definition: SiteRecordTypeDefinition, data: Record<string, unknown>, existing: Record<string, unknown> = {}, t: RecordsT = ENGLISH): Record<string, string> {
   const merged = Object.fromEntries(Object.entries({ ...existing, ...data }).filter(([, value]) => value !== null && value !== undefined));
   const errors: SiteRecordError[] = validateSiteRecordData(definition, merged, { allowReadOnly: true });
-  return errorsByField(errors);
+  return errorsByField(errors, t);
 }
 
+/** A problem the shared check wrote, as a sentence, in the reader's language; any other problem as it came. */
+const saidProblem = knownMessages(Object.fromEntries(Object.entries(RECORDS_ENGLISH).filter(([key]) => key.startsWith('content.shared.records.problem.'))) as Partial<typeof RECORDS_ENGLISH> as typeof RECORDS_ENGLISH);
+
 /** Problems by their first path segment ('' for the record), joined per field. */
-export function errorsByField(errors: readonly SiteRecordError[]): Record<string, string> {
+export function errorsByField(errors: readonly SiteRecordError[], t: RecordsT = ENGLISH): Record<string, string> {
   const out: Record<string, string> = {};
   for (const error of errors) {
     const field = error.path.split(/[.[]/)[0] ?? '';
-    const text = `${error.message.charAt(0).toUpperCase()}${error.message.slice(1)}.`;
+    const text = saidProblem(`${error.message.charAt(0).toUpperCase()}${error.message.slice(1)}.`, t);
     out[field] = out[field] ? `${out[field]} ${text}` : text;
   }
   return out;
@@ -446,7 +450,7 @@ export function kindCopy(definition: SiteRecordTypeDefinition, t: RecordsT = ENG
 export interface RecordRequestResult<T> { ok: boolean; status: number; body: T & { error?: string; code?: string; errors?: SiteRecordError[] } }
 
 /** A JSON request to the session routes; a network failure answers status 0 with its message. */
-export async function recordRequest<T = Record<string, unknown>>(url: string, init: { method?: string; body?: unknown } = {}): Promise<RecordRequestResult<T>> {
+export async function recordRequest<T = Record<string, unknown>>(url: string, init: { method?: string; body?: unknown } = {}, t: RecordsT = ENGLISH): Promise<RecordRequestResult<T>> {
   try {
     const response = await fetch(url, {
       method: init.method ?? 'GET',
@@ -454,9 +458,9 @@ export async function recordRequest<T = Record<string, unknown>>(url: string, in
       ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
     });
     const body = await response.json().catch(() => ({})) as RecordRequestResult<T>['body'];
-    if (!response.ok && !body.error) body.error = `The request failed (${response.status}).`;
+    if (!response.ok && !body.error) body.error = t('content.shared.records.request_failed_status', { status: response.status });
     return { ok: response.ok, status: response.status, body };
   } catch (error) {
-    return { ok: false, status: 0, body: { error: (error as Error).message || 'The request failed.' } as RecordRequestResult<T>['body'] };
+    return { ok: false, status: 0, body: { error: (error as Error).message || t('content.shared.records.request_failed') } as RecordRequestResult<T>['body'] };
   }
 }

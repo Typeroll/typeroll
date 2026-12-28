@@ -86,7 +86,7 @@ export default function SiteRecordList({ siteId, view, pageId, pages, fixedFilte
     const ticket = ++request.current;
     setLoading(true);
     const query = listQuery({ filters: { ...chosen, ...fixedFilters }, pageId: pageId ?? null, includeSuperseded, cursor: next, limit: pageSize, order });
-    const result = await recordRequest<{ records: RecordItem[]; next_cursor: string | null }>(`${recordsApi(siteId, definition)}${query}`);
+    const result = await recordRequest<{ records: RecordItem[]; next_cursor: string | null }>(`${recordsApi(siteId, definition)}${query}`, {}, t);
     if (ticket !== request.current) return;
     setLoading(false);
     if (!result.ok) { setError(result.body.error ?? t('content.shared.records.load_failed')); return; }
@@ -109,7 +109,7 @@ export default function SiteRecordList({ siteId, view, pageId, pages, fixedFilte
     setPanel({ id: record.id, kind: 'details' });
     if (details[record.id] && details[record.id] !== 'loading') return;
     setDetails(current => ({ ...current, [record.id]: 'loading' }));
-    const result = await recordRequest<{ record: RecordItem }>(recordsApi(siteId, definition, record.id));
+    const result = await recordRequest<{ record: RecordItem }>(recordsApi(siteId, definition, record.id), {}, t);
     setDetails(current => ({ ...current, [record.id]: result.ok ? result.body.record : record }));
   }
 
@@ -117,7 +117,7 @@ export default function SiteRecordList({ siteId, view, pageId, pages, fixedFilte
   async function openEdit(record: RecordItem, kind: 'edit' | 'supersede') {
     setStatus(null);
     if (!(definition.sensitive ?? []).length) { setPanel({ id: record.id, kind }); return; }
-    const result = await recordRequest<{ record: RecordItem }>(recordsApi(siteId, definition, record.id));
+    const result = await recordRequest<{ record: RecordItem }>(recordsApi(siteId, definition, record.id), {}, t);
     if (result.ok) setDetails(current => ({ ...current, [record.id]: result.body.record }));
     setPanel({ id: record.id, kind });
   }

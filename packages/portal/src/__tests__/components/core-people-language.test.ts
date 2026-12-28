@@ -95,7 +95,7 @@ describe('the small shared fields', () => {
   it('give the members page its problems, invite states and errors in the language given', () => {
     const labels = coreLabels('sv', 'members');
     const draft = { role: 'owner' as const, email: 'nope', ttlDays: 31, maxUses: 0 };
-    expect(inviteProblems(draft, labels)).toEqual({ role: 'Välj en av rollerna i listan.', email: 'Ange en e-postadress eller lämna fältet tomt.', ttlDays: 'Mellan 1 och 30 dagar.', maxUses: 'Mellan 1 och 50 personer.' });
+    expect(inviteProblems(draft, labels)).toEqual({ role: 'Välj Administratör, Byggare eller Redaktör.', email: 'Ange en e-postadress eller lämna fältet tomt.', ttlDays: 'Mellan 1 och 30 dagar.', maxUses: 'Mellan 1 och 50 personer.' });
     expect(inviteProblems(draft).role).toBe('Choose Administrator, Builder or Editor.');
     expect(inviteStateLabel('revoked', labels)).toBe('Återkallad');
     expect(inviteStateLabel('revoked')).toBe('Revoked');

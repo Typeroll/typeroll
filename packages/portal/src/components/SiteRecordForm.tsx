@@ -49,20 +49,20 @@ export default function SiteRecordForm({ siteId, view, mode, record, pageId, pag
   async function submit(event: FormEvent) {
     event.preventDefault();
     const data = formData(fields, values, mode === 'edit' ? 'edit' : 'add');
-    const local = formErrors(definition, data, mode === 'edit' ? record?.data : {});
+    const local = formErrors(definition, data, mode === 'edit' ? record?.data : {}, t);
     for (const name of hidden) delete local[name];
     if (definition.page_link === 'required' && !page) local.page_id = t('content.shared.records.choose_page_error');
     if (Object.keys(local).length) { setErrors(local); focusFirstError(formId, local); return; }
     setBusy(true);
     const pageChange = showPage && (mode !== 'edit' || (record?.page_id ?? '') !== page) ? { page_id: page || null } : pageId && mode !== 'edit' ? { page_id: pageId } : {};
     const result = mode === 'edit' && record
-      ? await recordRequest<{ record: RecordItem }>(recordsApi(siteId, definition, record.id), { method: 'PATCH', body: { data, ...pageChange, expected_updated_at: record.updated_at } })
-      : await recordRequest<{ record: RecordItem }>(recordsApi(siteId, definition), { method: 'POST', body: { data, ...(pageChange.page_id ? { page_id: pageChange.page_id } : {}), ...(mode === 'supersede' && record ? { supersedes: record.id } : {}) } });
+      ? await recordRequest<{ record: RecordItem }>(recordsApi(siteId, definition, record.id), { method: 'PATCH', body: { data, ...pageChange, expected_updated_at: record.updated_at } }, t)
+      : await recordRequest<{ record: RecordItem }>(recordsApi(siteId, definition), { method: 'POST', body: { data, ...(pageChange.page_id ? { page_id: pageChange.page_id } : {}), ...(mode === 'supersede' && record ? { supersedes: record.id } : {}) } }, t);
     setBusy(false);
     if (result.ok) { onSaved(result.body.record); return; }
     const refused: Record<string, string> = {};
     const shown = new Set([...fields.map(field => field.name), ...(showPage ? ['page_id'] : [])]);
-    for (const [field, text] of Object.entries(result.body.errors?.length ? errorsByField(result.body.errors) : {})) {
+    for (const [field, text] of Object.entries(result.body.errors?.length ? errorsByField(result.body.errors, t) : {})) {
       const at = shown.has(field) ? field : '';
       refused[at] = refused[at] ? `${refused[at]} ${text}` : text;
     }

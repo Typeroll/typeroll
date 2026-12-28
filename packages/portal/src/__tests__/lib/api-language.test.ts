@@ -55,7 +55,7 @@ describe('a refusal', () => {
     expect(localizedApiError('de', null, 'Set up Publishing before deploying this site.')).toBe('Richten Sie die Veröffentlichung ein, bevor Sie diese Website veröffentlichen.');
     expect(localizedApiError('fr', null, 'This invite was sent to a different email address.')).toBe('Cette invitation a été envoyée à une autre adresse e-mail.');
     expect(localizedApiError('nl', null, 'Choose another file.')).toBe('Kies een ander bestand.');
-    expect(localizedApiError('es', null, 'Too many attempts. Please wait and try again.')).toBe('Demasiados intentos. Espere un momento y vuelva a intentarlo.');
+    expect(localizedApiError('es', null, 'Too many attempts. Please wait and try again.')).toBe('Demasiados intentos. Espere un momento e inténtelo de nuevo.');
   });
 
   it('is said by its code when the code means one thing whatever the text', () => {

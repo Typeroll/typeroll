@@ -445,7 +445,7 @@ export async function buildSitePackage(ctx: ExportCtx, selection: PackageExportS
     for (const id of pending) {
       if (included.has(id)) continue;
       const partial = partialById.get(id);
-      if (!partial) { warnings.push(`Content places the global block "${id}", which the site does not have as a block global block; it is left out.`); continue; }
+      if (!partial) { warnings.push(`Content places the global block "${id}", which the site does not have as a block-based global block; it is left out.`); continue; }
       included.set(id, partial);
       next.push(...globalBlockRefs(partial.blocks ?? []));
     }
