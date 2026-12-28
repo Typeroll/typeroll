@@ -21,6 +21,8 @@ beforeEach(async () => {
   await getStore().setDoc(paths.site(ORG, SITE), { name: 'Main', created_at: '2026-01-01' });
   for (const [id, slug] of [[ORG, 'owner'], [PARTNER, 'partner'], [CLIENT, 'client']]) {
     await getStore().setDoc(paths.org(id), { name: id, slug, plan: 'free', created_at: '2026-01-01' });
+    // An Organization has a member; a key cannot invite to one without (lib/members.ts apiKeyMayInvite).
+    await getStore().setDoc(`${paths.members(id)}/owner-of-${id}`, { role: 'owner', email: `owner@${slug}.example.test`, joined_at: '2026-01-01' });
   }
 });
 afterEach(() => { vi.unstubAllEnvs(); });
