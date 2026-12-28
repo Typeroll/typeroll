@@ -10,7 +10,7 @@
 
 import { TyperollClient } from '@typeroll/mcp-server/client';
 import { chatTools, chatToolWrites, type ChatTool } from '@typeroll/mcp-server/chat-tools';
-import { paths, type SharePermission } from '@typeroll/shared';
+import { MAIN_VERSION_ID, paths, type SharePermission } from '@typeroll/shared';
 import { ASSISTANT_MODEL, REVIEW_MODEL, modelProvider } from '../ai/models';
 import { MAX_VIEWED_TOTAL_BYTES, viewedAttachments, viewedMedia } from '../ai/chat-attachments';
 import { resolveProviderKey } from '../ai/organization-ai';
@@ -20,7 +20,11 @@ import { logError, logSkipped } from '../runtime/error-log';
 import { portalFetch } from '../runtime/loopback';
 import { asInvocation } from '../runtime/request-owned';
 import { chatActionFor } from './actions';
-import { ASSISTANT_TOOLS, GENERATE_IMAGE, MAX_GENERATED_IMAGES, MAX_VIEWED_PER_CALL, MAX_VIEWED_PER_MESSAGE, SHOW_MEDIA, VIEW_MEDIA, generateImage, showMedia, type ImageUsage } from './assistant-tools';
+import {
+  ASSISTANT_TOOLS, BRANCH_TOOL_NAMES, CREATE_BRANCH, GENERATE_IMAGE, MAX_GENERATED_IMAGES, MAX_VIEWED_PER_CALL, MAX_VIEWED_PER_MESSAGE, MERGE_BRANCH, SHOW_MEDIA, VIEW_MEDIA,
+  createBranch, generateImage, mergeBranch, showMedia, useVersion, type BranchToolResult, type ImageUsage, type WorkingBranch,
+} from './assistant-tools';
+import { largeChangeRemark, newTurnChanges, type TurnChanges } from './change-guard';
 import type { ChatEngineHost, EngineTool, EngineToolResult } from './engine';
 import { reviewChanges, type ReviewAsk, type ReviewUsage } from './review';
 import { issueChatTurnToken } from './turn-token';
@@ -67,7 +71,17 @@ export function chatCatalog(): EngineTool[] {
   return catalog;
 }
 
-export function createChatHost(state: { meta(): ConversationMeta | null; turn(): TurnContext | null; reviewed?(usage: ReviewUsage): void; imaged?(usage: ImageUsage): void }): ChatEngineHost {
+export interface ChatHostState {
+  meta(): ConversationMeta | null;
+  turn(): TurnContext | null;
+  reviewed?(usage: ReviewUsage): void;
+  imaged?(usage: ImageUsage): void;
+  /** The branch the conversation works in instead of its own version, kept from message to message. */
+  branch?(): WorkingBranch | null;
+  setBranch?(branch: WorkingBranch | null): void;
+}
+
+export function createChatHost(state: ChatHostState): ChatEngineHost {
   const scope = () => {
     const meta = state.meta();
     if (!meta) throw new Error('This conversation has not been started.');
@@ -97,22 +111,46 @@ export function createChatHost(state: { meta(): ConversationMeta | null; turn():
 
   type PictureBlock = { type: 'image'; data: string; mimeType: string };
   /** What this message has made and looked at. The pictures looked at are kept here, not in the transcript. */
-  let tools: { at: number; list: ChatTool[]; client: TyperollClient; made: number; looked: Map<string, PictureBlock>; lookedBytes: number } | undefined;
+  let tools: { at: number; version: string; list: ChatTool[]; client: TyperollClient; made: number; looked: Map<string, PictureBlock>; lookedBytes: number; changes: TurnChanges } | undefined;
+  /** The version the tools work in: a branch the conversation moved to, else its own. */
+  const working = (): string => state.branch?.()?.id ?? scope().versionId;
+  const clientFor = (turn: TurnContext, version: string): TyperollClient => {
+    const meta = scope();
+    // The token lasts as long as one run may, counted from when the person sent the message.
+    const token = issueChatTurnToken({ userId: meta.userId, orgId: meta.orgId, siteId: meta.siteId }, turn.startedAt);
+    return new TyperollClient({ baseUrl: turn.portalOrigin, apiKey: token, fetchImpl: portalFetch(turn.portalOrigin) }).forOrganization(meta.orgId, meta.siteId, version);
+  };
   const turnTools = (): ChatTool[] => {
     const meta = scope(), turn = state.turn();
     if (!turn) return [];
-    if (tools?.at !== turn.startedAt) {
-      // The token lasts as long as one run may, counted from when the person sent the message.
-      const token = issueChatTurnToken({ userId: meta.userId, orgId: meta.orgId, siteId: meta.siteId }, turn.startedAt);
-      const client = new TyperollClient({ baseUrl: turn.portalOrigin, apiKey: token, fetchImpl: portalFetch(turn.portalOrigin) })
-        .forOrganization(meta.orgId, meta.siteId, meta.versionId);
-      tools = { at: turn.startedAt, client, made: 0, looked: new Map(), lookedBytes: 0, list: chatTools({ client, siteId: meta.siteId, permission: turn.permission, design: turn.design }) };
+    const version = working();
+    if (tools?.at !== turn.startedAt || tools.version !== version) {
+      const client = clientFor(turn, version);
+      // What the message has made, looked at and changed is kept when it moves to another version.
+      const kept = tools?.at === turn.startedAt ? tools : { made: 0, looked: new Map<string, PictureBlock>(), lookedBytes: 0, changes: newTurnChanges() };
+      tools = { at: turn.startedAt, version, client, made: kept.made, looked: kept.looked, lookedBytes: kept.lookedBytes, changes: kept.changes,
+        list: chatTools({ client, siteId: meta.siteId, permission: turn.permission, design: turn.design }) };
     }
     return tools.list;
   };
 
+  /** Larger changes go to a branch of the main version; a conversation opened in a branch is already off the site. */
+  const branching = (): boolean => Boolean(state.setBranch) && state.meta()?.versionId === MAIN_VERSION_ID;
   /** The assistant's own tools the person of this message has: pictures are made only with a key for it. */
-  const ownTools = (): string[] => state.turn() ? [SHOW_MEDIA, VIEW_MEDIA, ...(state.turn()!.images ? [GENERATE_IMAGE] : [])] : [];
+  const ownTools = (): string[] => state.turn() ? [SHOW_MEDIA, VIEW_MEDIA, ...(state.turn()!.images ? [GENERATE_IMAGE] : []), ...(branching() ? BRANCH_TOOL_NAMES : [])] : [];
+
+  /** The branch flow. Every call goes to the REST API as the person, which decides whether they may. */
+  const invokeBranch = async (name: string, args: Record<string, unknown>): Promise<EngineToolResult> => {
+    const meta = scope(), turn = state.turn()!;
+    const client = clientFor(turn, meta.versionId);
+    const current = state.branch?.() ?? null;
+    const result: BranchToolResult = await asInvocation(() => name === CREATE_BRANCH ? createBranch(client, meta.siteId, args)
+      : name === MERGE_BRANCH ? mergeBranch(client, meta.siteId, args, current, turn.startedAt) : useVersion(client, meta.siteId, args));
+    const { working: moved, ...answer } = result;
+    // A new branch holds nothing the person has not seen; one the conversation returns to is as they last saw it.
+    if (moved !== undefined && !result.isError) state.setBranch?.(moved ? { ...moved, changedAt: moved.id === current?.id ? current.changedAt : 0 } : null);
+    return answer.wrote && !answer.isError ? { ...answer, action: chatActionFor(meta.siteId, name, args, answer.text) } : answer;
+  };
 
   const invokeOwn = async (name: string, args: Record<string, unknown>): Promise<EngineToolResult> => {
     turnTools();
@@ -140,6 +178,10 @@ export function createChatHost(state: { meta(): ConversationMeta | null; turn():
   };
 
   const invoke = async (name: string, args: Record<string, unknown>): Promise<EngineToolResult> => {
+    if (BRANCH_TOOL_NAMES.includes(name)) {
+      return branching() && state.turn() ? invokeBranch(name, args)
+        : { text: 'This conversation works in a branch already: what you change here does not reach the site\'s main version until a person merges it.', isError: true, wrote: false };
+    }
     if (ownTools().includes(name)) return invokeOwn(name, args);
     const tool = turnTools().find(candidate => candidate.name === name);
     if (!tool) return { text: 'Your role on this site does not include this tool.', isError: true, wrote: false };
@@ -148,7 +190,19 @@ export function createChatHost(state: { meta(): ConversationMeta | null; turn():
     const isError = result.isError === true;
     const wrote = chatToolWrites(name, args);
     const called = name === 'call_tool' && typeof args.name === 'string' ? { name: args.name, args: (args.arguments ?? {}) as Record<string, unknown> } : { name, args };
-    return { text, isError, wrote, ...(wrote && !isError ? { action: chatActionFor(scope().siteId, called.name, called.args, text) } : {}) };
+    const meta = scope(), turn = state.turn(), branch = state.branch?.() ?? null;
+    // A branch another person deleted answers every call with this; the way out is one call away.
+    if (isError && branch && /Unknown version/.test(text)) return { text: `${text}\n\nThe branch "${branch.id}" no longer exists. Call use_version with "main" and tell the user.`, isError, wrote };
+    if (!wrote || isError) return { text, isError, wrote };
+    const action = chatActionFor(meta.siteId, called.name, called.args, text, branch ? { version: branch.id } : {});
+    if (branch) {
+      // The person has not seen the branch as this message leaves it (merge_branch reads this).
+      if (turn && branch.changedAt !== turn.startedAt) state.setBranch?.({ ...branch, changedAt: turn.startedAt });
+      return { text, isError, wrote, action };
+    }
+    // Directly on the main version: a remark once a message has changed a lot of one page (change-guard.ts).
+    const remark = branching() && tools ? largeChangeRemark(tools.changes, called.name, called.args, text) : null;
+    return { text: remark ? `${text}\n\n${remark}` : text, isError, wrote, action };
   };
 
   let pictures: { at: number; blocks: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }> } | undefined;

@@ -13,7 +13,7 @@
 
 import { modelPrice, tokenCost } from '../ai/models';
 import type { ReviewUsage } from './review';
-import type { ImageUsage } from './assistant-tools';
+import type { ImageUsage, WorkingBranch } from './assistant-tools';
 import type { ChatImageUsage, ChatUsage } from './types';
 import { DurableObject } from 'cloudflare:workers';
 import type { Wake } from '@earendil-works/pi-durable';
@@ -42,6 +42,8 @@ export class ChatConversation extends DurableObject implements ChatConversationR
   #engine!: ChatEngine;
   #meta: ConversationMeta | null = null;
   #turn: TurnContext | null = null;
+  /** The branch the conversation's tools work in, when the assistant moved a larger change off the main version. */
+  #branch: WorkingBranch | null = null;
   readonly #storage: ObjectStorage;
   /** Ends each open event stream. */
   readonly #streams = new Set<() => void>();
@@ -56,6 +58,7 @@ export class ChatConversation extends DurableObject implements ChatConversationR
       if (current === null || current > fallback) await own.setAlarm(fallback);
       this.#meta = await own.get<ConversationMeta>('chat:meta') ?? null;
       this.#turn = await own.get<TurnContext>('chat:turn') ?? null;
+      this.#branch = await own.get<WorkingBranch>('chat:branch') ?? null;
       await this.#open();
       // Armed before `resume()` runs anything, as for any call that can start work.
       await this.#arm(this.#engine.wake());
@@ -65,7 +68,15 @@ export class ChatConversation extends DurableObject implements ChatConversationR
 
   async #open(): Promise<void> {
     const storage = await openDurableObjectSqliteStorage(this.ctx.storage as never);
-    this.#engine = await ChatEngine.open(storage as never, createChatHost({ meta: () => this.#meta, turn: () => this.#turn, reviewed: usage => this.#reviewed(usage), imaged: usage => this.#imaged(usage) }), {
+    this.#engine = await ChatEngine.open(storage as never, createChatHost({
+      meta: () => this.#meta, turn: () => this.#turn, reviewed: usage => this.#reviewed(usage), imaged: usage => this.#imaged(usage),
+      branch: () => this.#branch,
+      setBranch: branch => {
+        this.#branch = branch;
+        // Kept so the next message, and an object started again mid-run, go on in the same version.
+        void this.#storage.put('chat:branch', branch).catch(() => { /* the run goes on in the version it holds in memory */ });
+      },
+    }), {
       // A failed alarm write resets the object; it arms again when it next starts.
       onWake: wake => void this.#arm(wake).catch(() => this.ctx.abort('Alarm write failed')),
     });
@@ -138,7 +149,7 @@ export class ChatConversation extends DurableObject implements ChatConversationR
     try { await this.#engine.close(); } catch { /* already closed */ }
     await this.#storage.deleteAlarm();
     await this.#storage.deleteAll();
-    this.#meta = null; this.#turn = null;
+    this.#meta = null; this.#turn = null; this.#branch = null;
     // The same instance may be asked again: it starts over from the emptied storage, or is reset when that fails.
     try { await this.#open(); } catch { setTimeout(() => this.ctx.abort('Conversation deleted'), 0); }
     return true;

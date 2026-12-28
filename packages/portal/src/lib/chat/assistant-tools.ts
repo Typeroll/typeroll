@@ -6,15 +6,28 @@
 // proposal before anything uses it (`generate_image`). An agent over MCP
 // needs neither: it shows pictures in its own client and makes them where it
 // runs.
+//
+// It also has the three tools of the branch flow (`create_branch`,
+// `merge_branch`, `use_version`). A larger or vague change to a published page
+// is made in a branch and merged when the person approves it in the
+// conversation. An agent over MCP names the version on each call; a
+// conversation has one version its tools work in, and these tools move it.
+// The REST API decides who may: creating and merging a branch needs a site
+// administrator, as in the portal, and anyone else is told so in words.
 
 import { createHash } from 'node:crypto';
-import type { TyperollClient } from '@typeroll/mcp-server/client';
+import { ApiError, type TyperollClient } from '@typeroll/mcp-server/client';
 import type { EngineTool, EngineToolResult } from './engine';
 import type { ChatMediaItem } from './types';
 
 export const SHOW_MEDIA = 'show_media';
 export const GENERATE_IMAGE = 'generate_image';
 export const VIEW_MEDIA = 'view_media';
+export const CREATE_BRANCH = 'create_branch';
+export const MERGE_BRANCH = 'merge_branch';
+export const USE_VERSION = 'use_version';
+/** The tools of the branch flow, offered in a conversation on the site's main version. */
+export const BRANCH_TOOL_NAMES: readonly string[] = [CREATE_BRANCH, MERGE_BRANCH, USE_VERSION];
 /** Pictures one call looks at, and one message. */
 export const MAX_VIEWED_PER_CALL = 4;
 export const MAX_VIEWED_PER_MESSAGE = 12;
@@ -57,6 +70,33 @@ export const ASSISTANT_TOOLS: readonly EngineTool[] = [
       },
     },
   },
+  {
+    name: CREATE_BRANCH,
+    description: 'Create a branch of the site for a larger or vague change to a page visitors can see, and start working in it: from this call on, every tool reads and writes the branch, and the site\'s main version and what visitors see stay as they are. Nothing is copied; the branch shows the site as it is plus what you change. Give it a short English name that says what the change is. Then make the change, save it in the branch, give the user a preview address (get_preview_link) and ask whether they approve it. Needs a site administrator: for anyone else it answers that their role does not allow it, which you pass on.',
+    parameters: {
+      type: 'object', additionalProperties: false, required: ['name'],
+      properties: { name: { type: 'string', minLength: 3, maxLength: 48, pattern: '^[A-Za-z0-9][A-Za-z0-9 _-]*$', description: 'A short English name, e.g. "start-page-redesign". Letters, digits, spaces, hyphens and underscores.' } },
+    },
+  },
+  {
+    name: MERGE_BRANCH,
+    description: 'Put a branch into the site\'s main version, after the user approved it in the conversation. Only what is saved in the branch is merged: save first. Nothing is published by this; afterwards your tools work in the main version again, and you tell the user that the change is in the site and where they publish it. A branch you changed in this same message has not been seen by the user: the call is then refused unless their request itself said to merge without asking, which you state with user_asked_to_merge_now. Needs a site administrator: for anyone else it answers that their role does not allow it, which you pass on.',
+    parameters: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        version_id: { type: 'string', maxLength: 100, description: 'The branch to merge. Left out: the branch you are working in.' },
+        user_asked_to_merge_now: { type: 'boolean', description: 'True only when the user\'s own message asked for the change to be merged without looking at it first.' },
+      },
+    },
+  },
+  {
+    name: USE_VERSION,
+    description: 'Choose the version your tools work in: "main" for the site\'s main version, or the id of a branch (create_branch returns it). Use "main" for a small, precise change the user asks for while a larger one waits in a branch, and the branch id to go on with the larger one. It changes nothing on the site.',
+    parameters: {
+      type: 'object', additionalProperties: false, required: ['version_id'],
+      properties: { version_id: { type: 'string', minLength: 1, maxLength: 100 } },
+    },
+  },
 ];
 
 interface MediaRecord { id?: string; cdn_url?: string; filename?: string; alt_text?: string; mime_type?: string; width?: number; height?: number; prepared_width?: number }
@@ -74,6 +114,79 @@ function shown(media: MediaRecord, id: string, proposed = false): ChatMediaItem 
 }
 
 const fail = (text: string): EngineToolResult => ({ text, isError: true, wrote: false });
+
+/** The branch a conversation works in instead of its own version. */
+export interface WorkingBranch {
+  id: string;
+  name: string;
+  /** When the message that last changed the branch was sent: the person has seen nothing newer than their own message. */
+  changedAt: number;
+}
+
+export interface BranchToolResult extends EngineToolResult {
+  /** The version the conversation's tools work in after the call: a branch, or null for the conversation's own. Absent when the call changed nothing. */
+  working?: { id: string; name: string } | null;
+}
+
+const NOT_ALLOWED = (what: string) => `The user's role on this site does not allow ${what}: that needs a site administrator, here as in Typeroll's own interface. Nothing was changed. Tell the user exactly this, and do not make the larger change straight on the published page instead.`;
+const refusal = (error: unknown, what: string): BranchToolResult => {
+  if (error instanceof ApiError && error.status === 403) return fail(NOT_ALLOWED(what));
+  if (error instanceof ApiError && error.status === 404) return fail('There is no such branch on this site. create_branch makes one; "main" is the site\'s main version.');
+  return fail(`The branch could not be ${what === 'merging a branch' ? 'merged' : what === 'creating a branch' ? 'created' : 'read'}: ${error instanceof Error ? error.message.slice(0, 300) : 'unknown reason'}`);
+};
+
+/** Create a branch of the conversation's version. The caller starts working in it. */
+export async function createBranch(client: TyperollClient, siteId: string, args: Record<string, unknown>): Promise<BranchToolResult> {
+  const name = typeof args.name === 'string' ? args.name.trim() : '';
+  if (!/^[A-Za-z0-9][A-Za-z0-9 _-]{2,47}$/.test(name)) return fail('name must be a short English name of 3 to 48 letters, digits, spaces, hyphens or underscores, e.g. "start-page-redesign".');
+  try {
+    const answer = await client.post<{ version?: { id?: string; name?: string } }>(siteId, 'versions', { name });
+    const id = answer.version?.id;
+    if (!id) return fail('The branch was not created: the site answered without one.');
+    return {
+      text: JSON.stringify({ version: { id, name: answer.version?.name ?? name }, working_in: id, note: 'Every tool now works in this branch; the site\'s main version is unchanged. Make the change here and save it here, then give the user a preview address (get_preview_link through call_tool) and ask whether they approve it. merge_branch puts it into the site after their yes.' }),
+      isError: false, wrote: true, working: { id, name: answer.version?.name ?? name },
+    };
+  } catch (error) { return refusal(error, 'creating a branch'); }
+}
+
+/**
+ * Merge a branch into the main version. `current` is the branch the conversation works in and `now` the time its
+ * running message was sent: a branch changed by this very message has not been seen by the person, so the merge
+ * is refused once, with how to go on when they asked for exactly that. Advice to the model, not a lock.
+ */
+export async function mergeBranch(client: TyperollClient, siteId: string, args: Record<string, unknown>, current: WorkingBranch | null, now: number): Promise<BranchToolResult> {
+  const id = typeof args.version_id === 'string' && args.version_id.trim() ? args.version_id.trim() : current?.id ?? '';
+  if (!id || id === 'main') return fail('Name the branch to merge with version_id: you are working in the site\'s main version.');
+  if (current?.id === id && current.changedAt === now && args.user_asked_to_merge_now !== true) {
+    return fail('Not merged. You changed this branch in this same message, so the user has not seen it as it is now. Give them a preview address, say what you changed and what you removed, and ask whether they approve it; merge when they say yes in their next message. Only when their message itself asked you to merge without looking first, call merge_branch again with user_asked_to_merge_now: true.');
+  }
+  try {
+    const answer = await client.post<{ applied?: { totalChanges?: number }; visibility?: { message?: string } }>(siteId, `versions/${encodeURIComponent(id)}/merge`);
+    const changes = answer.applied?.totalChanges ?? 0;
+    return {
+      text: JSON.stringify({
+        merged: id, changes, working_in: 'main', ...(answer.visibility?.message ? { visibility: { message: answer.visibility.message } } : {}),
+        note: changes
+          ? 'The branch is in the site\'s main version now. Nothing was published by this: tell the user that, what visitors see until then, and where they publish. Your tools work in the main version again.'
+          : 'Nothing was merged: the branch holds no saved change. An unsaved draft is not merged. Go back with use_version, save the change there (commit_working_copy) and merge again.',
+      }),
+      isError: false, wrote: changes > 0, ...(current?.id === id ? { working: null } : {}),
+    };
+  } catch (error) { return refusal(error, 'merging a branch'); }
+}
+
+/** Choose the version the conversation's tools work in. */
+export async function useVersion(client: TyperollClient, siteId: string, args: Record<string, unknown>): Promise<BranchToolResult> {
+  const id = typeof args.version_id === 'string' ? args.version_id.trim() : '';
+  if (!id) return fail('version_id is required: "main" or the id of a branch.');
+  if (id === 'main') return { text: JSON.stringify({ working_in: 'main', note: 'Your tools work in the site\'s main version now.' }), isError: false, wrote: false, working: null };
+  try {
+    const answer = await client.get<{ version?: { name?: string; kind?: string } }>(siteId, `versions/${encodeURIComponent(id)}`);
+    if (!answer.version) return refusal(new ApiError(404, null), 'reading a branch');
+    return { text: JSON.stringify({ working_in: id, name: answer.version.name ?? id, note: 'Your tools work in this branch now; the site\'s main version is unchanged by what you do here.' }), isError: false, wrote: false, working: { id, name: answer.version.name ?? id } };
+  } catch (error) { return refusal(error, 'reading a branch'); }
+}
 
 export async function showMedia(client: TyperollClient, siteId: string, args: Record<string, unknown>): Promise<EngineToolResult> {
   const ids = Array.isArray(args.media_ids) ? [...new Set(args.media_ids.filter((id): id is string => typeof id === 'string' && Boolean(id)))].slice(0, MAX_SHOWN_MEDIA) : [];
