@@ -12,7 +12,7 @@ import { WorkingCopyError, listWorkingCopies, overlayWorkingCopy, refuseLockedSt
 import { validatePathField, makeSafePageId } from './page-paths';
 import { blockTreeInputError } from './block-tree-input';
 import { checkAlternates } from './page-alternates';
-import { newPageParent } from './page-parent';
+import { newPageParent, parentNotFoundWarning, type ParentNotFoundWarning } from './page-parent';
 import { sanitizeBody } from './sanitize';
 import { buildMediaLookup, transformBodyForSeo } from './seo-transform';
 import { isLivePageStatus, retireRedirectsShadowingUrl } from './redirect-hygiene';
@@ -59,7 +59,7 @@ export interface CreatePageResult {
   layout_warnings?: LayoutWarning[];
   page: Page;
   retired_redirects: Array<{ from_path: string; to_path: string }>;
-  warnings?: Array<SlugAdjustedWarning | ParentInferredWarning | RepeatedPageWarning | DuplicateH1Warning | FeaturedImageNotRenderedWarning>;
+  warnings?: Array<SlugAdjustedWarning | ParentInferredWarning | ParentNotFoundWarning | RepeatedPageWarning | DuplicateH1Warning | FeaturedImageNotRenderedWarning>;
 }
 
 /**
@@ -104,9 +104,10 @@ function addressInUse(owner: PageRecord, url: string | null, requested: { slug: 
  * `copiedFrom` is existing content the page repeats (a duplicated page, a
  * copied site, a package): values it already held are not refused as new ones.
  *
- * Tree rule: `parent` is checked like a move (lib/page-parent.ts): a value
- * that is not a page id or null answers 400 `invalid_parent`, a page that is
- * not in this version 400 `parent_not_found`. Without `parent`, a page created
+ * Tree rule: a `parent` that is not a page id or null answers 400
+ * `invalid_parent`, the page's own id 409 `parent_cycle`. A page id that is
+ * not in this version is stored as written, as before, with the warning
+ * `parent_not_found`: imports create pages in any order. Without `parent`, a page created
  * with an explicit `path` directly below an existing page's address is placed
  * under that page (warning `parent_inferred`); `parent: null` keeps it at the
  * top level. Copied content keeps the parent it had.
@@ -179,10 +180,13 @@ export async function createPage(ctx: WcCtx, input: Partial<Page> & { body_html?
   for (const field of CREATE_FIELDS) if (input[field] !== undefined) (page as unknown as Record<string, unknown>)[field] = input[field];
   if (path.path) page.path = path.path;
   else delete page.path;
+  let missingParent = false;
   if (!copied && input.parent !== undefined) {
-    const parent = await newPageParent(ctx, input.parent);
-    if (parent) page.parent = parent;
+    const requested = (input as Record<string, unknown>).id;
+    const checked = await newPageParent(ctx, input.parent, typeof requested === 'string' ? requested : undefined);
+    if (checked.parent) page.parent = checked.parent;
     else delete page.parent;
+    missingParent = checked.missing;
   }
   if (alternate.present) page.alternates = alternate.value ?? [];
   const cssError = customCssWriteError(page.custom_css);
@@ -240,6 +244,11 @@ export async function createPage(ctx: WcCtx, input: Partial<Page> & { body_html?
       code: 'parent_inferred', parent: parentPage.id, parent_path: above,
       message: `The page was placed under page ${parentPage.id} (${above}) in the site tree, because its address is directly below that page's. Send parent: null to create it at the top level, or another page id as parent.`,
     });
+  }
+  if (missingParent && page.parent) {
+    // The id derived from the address can be the parent's too.
+    if (page.parent === page.id) throw new WorkingCopyError('A page cannot be its own parent.', 409, 'parent_cycle', { page_id: page.id });
+    warnings.push(parentNotFoundWarning(page.parent));
   }
   warnings.push(...bodyWarnings);
   if (mode === 'blocks') {

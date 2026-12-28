@@ -1,6 +1,7 @@
 // `parent` outside a move: the page list gives it for every page, a page
-// created under another page gets it, and creating and batch-writing check
-// it with the rules of a move (lib/page-parent.ts).
+// created under another page gets it, and creating and batch-writing refuse
+// a malformed parent and a cycle. A parent that is not a page yet is stored
+// with a warning, as imports create pages in any order; only PATCH refuses it.
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { APIRoute } from 'astro';
@@ -95,15 +96,29 @@ describe('creating a page under another page', () => {
     expect((await create({ title: 'Contact' })).body.page.parent).toBeNull();
   });
 
-  it('refuses a parent that is not a page id or not a page of this version, and creates nothing', async () => {
-    expect(await create({ title: 'Catering', parent: 'nowhere' })).toMatchObject({ status: 400, body: { code: 'parent_not_found', details: { parent: 'nowhere' } } });
+  it('refuses a parent that is not a page id, and creates nothing', async () => {
     for (const parent of [7, true, ['our-menu'], { id: 'our-menu' }]) {
       expect(await create({ title: 'Catering', parent }), JSON.stringify(parent)).toMatchObject({ status: 400, body: { code: 'invalid_parent' } });
     }
-    // A new page cannot be its own parent: it is not there yet.
-    expect(await create({ title: 'Catering', id: 'catering', parent: 'catering' })).toMatchObject({ status: 400, body: { code: 'parent_not_found' } });
-    expect(await saved('catering')).toBeNull();
     expect((await call(LIST, 'GET', 'pages')).body.pages).toHaveLength(3);
+  });
+
+  it('stores a parent that is not a page yet, as before, and says so with a warning', async () => {
+    const child = await create({ title: 'Catering', path: '/events/catering', parent: 'events' });
+    expect(child.status, JSON.stringify(child.body)).toBe(201);
+    expect(child.body.page.parent).toBe('events');
+    expect(child.body.warnings).toContainEqual(expect.objectContaining({ code: 'parent_not_found', parent: 'events' }));
+    expect((await saved(child.body.page.id))?.parent).toBe('events');
+    // The parent arrives later, in whatever order an import creates pages; an existing parent gives no warning.
+    expect((await create({ title: 'Events', id: 'events' })).status).toBe(201);
+    const next = await create({ title: 'Weddings', parent: 'events' });
+    expect(next.body.warnings ?? []).not.toContainEqual(expect.objectContaining({ code: 'parent_not_found' }));
+  });
+
+  it('refuses a new page as its own parent, by a chosen id and by the id its address gives it', async () => {
+    expect(await create({ title: 'Catering', id: 'catering', parent: 'catering' })).toMatchObject({ status: 409, body: { code: 'parent_cycle' } });
+    expect(await create({ title: 'Catering', parent: 'catering' })).toMatchObject({ status: 409, body: { code: 'parent_cycle' } });
+    expect(await saved('catering')).toBeNull();
   });
 
   it('refuses to create a page on a site whose structure is locked for the writer, whatever parent it names', async () => {
@@ -122,22 +137,46 @@ describe('creating a page under another page', () => {
 });
 
 describe('batch-write with parent', () => {
-  it('moves pages with the rules of a move, each entry answering for itself', async () => {
+  it('moves pages, refuses a cycle, and each entry answers for itself', async () => {
     const answer = await batch([
       { page_id: 'about', patch: { parent: 'our-menu' }, save: true },
-      { page_id: 'lunch', patch: { parent: 'nowhere' }, save: true },
       { page_id: 'our-menu', patch: { parent: 'lunch', title: 'Changed' }, save: true },
     ]);
     expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-    const [moved, missing, cycle] = answer.body.results;
+    const [moved, cycle] = answer.body.results;
     expect(moved).toMatchObject({ page_id: 'about', ok: true, saved: true });
-    expect(missing).toMatchObject({ page_id: 'lunch', ok: false, code: 'parent_not_found', details: { parent: 'nowhere' } });
+    expect(moved.warnings ?? []).not.toContainEqual(expect.objectContaining({ code: 'parent_not_found' }));
     expect(cycle).toMatchObject({ page_id: 'our-menu', ok: false, code: 'parent_cycle' });
     expect((await saved('about'))?.parent).toBe('our-menu');
-    expect((await saved('lunch'))?.parent).toBe('our-menu');
     // A refused entry writes none of its fields.
     expect(await saved('our-menu')).toMatchObject({ title: 'our-menu' });
     expect((await saved('our-menu'))?.parent ?? null).toBeNull();
+  });
+
+  it('stores a parent that is not a page of the Site, as before, with a warning on that entry', async () => {
+    const answer = await batch([
+      { page_id: 'lunch', patch: { parent: 'nowhere' }, save: true },
+      { page_id: 'about', patch: { title: 'About us' }, save: true },
+    ]);
+    expect(answer.body.results[0]).toMatchObject({ page_id: 'lunch', ok: true, saved: true });
+    expect(answer.body.results[0].warnings).toContainEqual(expect.objectContaining({ code: 'parent_not_found', parent: 'nowhere' }));
+    expect(answer.body.results[1].warnings ?? []).not.toContainEqual(expect.objectContaining({ code: 'parent_not_found' }));
+    expect((await saved('lunch'))?.parent).toBe('nowhere');
+    // PATCH keeps its strict answer for the same parent.
+    expect(await call(PATCH, 'PATCH', 'pages/about', { parent: 'nowhere' }, 'about')).toMatchObject({ status: 400, body: { code: 'parent_not_found' } });
+  });
+
+  it('takes a parent from anywhere in the same batch, whatever the order', async () => {
+    const answer = await batch([
+      { page_id: 'lunch', patch: { parent: 'about' }, save: true },
+      { page_id: 'about', patch: { parent: 'our-menu' }, save: true },
+    ]);
+    for (const row of answer.body.results) {
+      expect(row).toMatchObject({ ok: true, saved: true });
+      expect(row.warnings ?? []).not.toContainEqual(expect.objectContaining({ code: 'parent_not_found' }));
+    }
+    expect((await saved('lunch'))?.parent).toBe('about');
+    expect((await saved('about'))?.parent).toBe('our-menu');
   });
 
   it('refuses a parent that is not a page id, and moves to the top level with null', async () => {

@@ -10,9 +10,9 @@ import { validateAnswerSources } from '../../../../../../lib/answer-source-input
 // commits the page's working copy (revision snapshot, SEO transform,
 // redirect hygiene) in the same call — typical for pre-approved sweeps.
 // Each entry is applied independently — one failed page doesn't abort the
-// rest. A `parent` in a patch is checked as for PATCH /pages/{id}: the entry
-// fails with code invalid_parent, parent_not_found, parent_cycle or
-// structure_locked.
+// rest. A `parent` in a patch fails its entry with code invalid_parent,
+// parent_cycle or structure_locked. A parent that is not a page of this
+// version is stored as before, with the warning parent_not_found.
 
 import { visibilitiesAfterWrite } from '../../../../../../lib/page-visibility';
 import type { APIRoute } from 'astro';
@@ -29,7 +29,7 @@ import { writtenValidationIssues, type WrittenValidationIssue } from '../../../.
 import { headingAnchorWarnings, pageDraftBody } from '../../../../../../lib/heading-anchor-warnings';
 import { CONTENT_LIMIT_CODE, contentLimitMessage, contentTypeAllowed } from '../../../../../../lib/content-limit';
 import { blockTreeInputError } from '../../../../../../lib/block-tree-input';
-import { movedPageParent } from '../../../../../../lib/page-parent';
+import { movedPageParent, parentNotFoundWarning, type ParentNotFoundWarning } from '../../../../../../lib/page-parent';
 import { featuredImageWarnings, type DuplicateH1Warning, type FeaturedImageNotRenderedWarning } from '../../../../../../lib/page-body-policy';
 
 const BATCH_MAX = 200;
@@ -104,7 +104,7 @@ export const POST: APIRoute = async ({ request, params }) => {
     moves = next.catch(() => {});
     return next;
   };
-  const results = await mapWrites(body, async (raw): Promise<{ page_id: string; ok: boolean; saved?: boolean; staged?: string[]; applied_immediately?: string[]; error?: string; code?: string; details?: Record<string, unknown>; warnings?: Array<BlockTreeWarning | HeadingAnchorChangedWarning | EmptyFieldsWarning | DuplicateH1Warning | FeaturedImageNotRenderedWarning>; validation_issues?: WrittenValidationIssue[]; validation_issues_total?: number }> => {
+  const results = await mapWrites(body, async (raw): Promise<{ page_id: string; ok: boolean; saved?: boolean; staged?: string[]; applied_immediately?: string[]; error?: string; code?: string; details?: Record<string, unknown>; warnings?: Array<BlockTreeWarning | HeadingAnchorChangedWarning | EmptyFieldsWarning | DuplicateH1Warning | FeaturedImageNotRenderedWarning | ParentNotFoundWarning>; validation_issues?: WrittenValidationIssue[]; validation_issues_total?: number }> => {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { page_id: '', ok: false, error: 'Each entry must be an object' };
       const item = raw as Item;
       const pageId = typeof item.page_id === 'string' ? item.page_id : '';
@@ -141,17 +141,18 @@ export const POST: APIRoute = async ({ request, params }) => {
         }
         const before = 'blocks' in patch || 'html_content' in patch || 'body_html' in patch ? await pageDraftBody(ctx, pageId, existing) : null;
         const answerSources = item.answer_sources;
+        let missingParent = '';
         const write = () => applyContentWrite(
           ctx, { kind: 'page', id: pageId }, patch,
           { save: item.save === true, updatedBy: `api-key:${ctx.keyPrefix}`, ...authority, answerSources },
         );
         // parent moves the page in the site tree, with the rules of PATCH /pages/{id} (lib/page-parent.ts).
         const result = 'parent' in patch
-          ? await oneMove(async () => { patch.parent = await movedPageParent(ctx, pageId, patch.parent); return write(); })
+          ? await oneMove(async () => { patch.parent = await movedPageParent(ctx, pageId, patch.parent, { onMissing: parent => { missingParent = parent; } }); return write(); })
           : await write();
         // Per entry, beside its own result: a sweep of 200 pages must say
         // which page carried the inert key, not that one of them did.
-        const warnings: Array<BlockTreeWarning | HeadingAnchorChangedWarning | EmptyFieldsWarning | DuplicateH1Warning | FeaturedImageNotRenderedWarning> = rawPatch.blocks === undefined ? [] : await treeWriteWarnings(ctx, rawPatch.blocks, await registry());
+        const warnings: Array<BlockTreeWarning | HeadingAnchorChangedWarning | EmptyFieldsWarning | DuplicateH1Warning | FeaturedImageNotRenderedWarning | ParentNotFoundWarning> = rawPatch.blocks === undefined ? [] : await treeWriteWarnings(ctx, rawPatch.blocks, await registry());
         const fresh = before ? await measureRequestStep('read_page', () => vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, pageId)) : null;
         if (before && fresh) warnings.push(...await headingAnchorWarnings(ctx, existing, before, await pageDraftBody(ctx, pageId, fresh)));
         // A saved entry is read back as saved; a staged one is the saved page with its draft.
@@ -159,6 +160,7 @@ export const POST: APIRoute = async ({ request, params }) => {
         saved.set(pageId, { page: stored, before: existing, unsaved: !result.committed && result.staged.length > 0 });
         const draft = result.committed ? fresh ?? await vstore.page(ctx.orgId, ctx.siteId, ctx.versionId, pageId)
           : overlayWorkingCopy(existing, await readWorkingCopy(ctx, { kind: 'page', id: pageId }));
+        if (missingParent) warnings.push(parentNotFoundWarning(missingParent));
         warnings.push(...result.warnings, ...await pageEmptyFieldsWarnings(ctx, draft), ...await featuredImageWarnings(ctx, draft));
         // Malformed links and linked images without a name in this entry, stored as written (P33: page, block and field).
         const written = writtenValidationIssues(existing, patch);

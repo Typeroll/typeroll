@@ -408,10 +408,26 @@ page "under" another page needs both its place in the tree and its address:
 { "title": "Catering", "path": "/our-menu/catering", "parent": "our-menu" }
 ```
 
-From Core 0.3.180, `parent` is checked at creation with the
-rules of a move: `400 invalid_parent` for a value that is neither a page id
-nor `null`, and `400 parent_not_found` for a page that is not in this version.
-Nothing is created then. Before, any value was stored as written.
+From Core 0.3.180, a `parent` that is neither a page id nor `null` is refused
+at creation with `400 invalid_parent`, and the new page's own id with
+`409 parent_cycle`. Nothing is created then.
+
+A page id that is not a page of this version is still accepted and stored as
+written, as it always was, so that an import can create pages in any order.
+The answer then carries a warning, and the breadcrumbs and child lists show
+the page under its parent once a page with that id exists:
+
+```json
+{
+  "warnings": [
+    {
+      "code": "parent_not_found",
+      "parent": "events",
+      "message": "Parent page events is not a page of this version. It was stored as written: …"
+    }
+  ]
+}
+```
 
 When `parent` is left out and the new page's `path` is directly below the
 address of an existing page, the page is placed under that page, and the
@@ -434,10 +450,13 @@ Send `"parent": null` to keep such a page at the top level. Only an explicit
 `path` is read this way: a record whose address comes from its content type's
 URL pattern (an article at `/blog/my-post`) is never placed under a page.
 
-`batch_update_pages` and `POST /api/v1/sites/{siteId}/pages/batch-write` check
-a `parent` in a patch in the same way as `PATCH`: the entry fails with
-`invalid_parent`, `parent_not_found`, `parent_cycle` or `structure_locked` as
-its `code`, and the other entries are written.
+`batch_update_pages` and `POST /api/v1/sites/{siteId}/pages/batch-write` treat
+a `parent` in a patch the same way. An entry fails with `invalid_parent`,
+`parent_cycle` or `structure_locked` as its `code`, and the other entries are
+written; a cycle between two entries of one batch is refused too. A parent
+that is not a page of this version is stored, with the `parent_not_found`
+warning on that entry. Only `update_page` and `PATCH`, which move one existing
+page, refuse a missing parent with `400 parent_not_found`.
 
 ## Structured data tools
 
