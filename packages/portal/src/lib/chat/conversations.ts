@@ -12,7 +12,7 @@
 // the snapshot has changed.
 
 import { assistantFamily, familyModel, reviewFamily } from '../ai/models';
-import { MAIN_VERSION_ID, paths, type OrganizationAiSettings, type SharePermission, type Site } from '@typeroll/shared';
+import { MAIN_VERSION_ID, paths, type InterfaceLanguage, type OrganizationAiSettings, type SharePermission, type Site } from '@typeroll/shared';
 import { getStore, generateDocId } from '../datastore';
 import { AI_NOT_ENABLED_CODE, AI_NOT_ENABLED_MESSAGE, readAiSettings, settingsAllowSite, settingsHaveProvider } from '../ai/organization-ai';
 import { MAX_PREVIEW_CHARS } from '../ai/chat-attachments';
@@ -21,6 +21,7 @@ import { logError } from '../runtime/error-log';
 import { vstore } from '../version-store';
 import { FilmUploadError, filmApp, openFilmUpload, parseFilmUpload } from './film';
 import type { ConversationMeta, TurnContext } from './host';
+import { chatWord, localizeBody } from './localize';
 import { activePageLine, buildChatSystemPrompt, readSiteGuidance, siteGuidanceSection } from './prompt';
 import { chatRuntime, type ChatConversationRpc } from './runtime';
 import {
@@ -39,11 +40,23 @@ export interface ChatCaller {
   /** A site member reaches one site only and does not use the Organization's AI key. */
   siteMember: boolean;
   portalOrigin: string;
+  /**
+   * The person's interface language, when the request named one. The API's own texts (a refusal's `error`, an
+   * action's line, what visitors see) are then given in it, and the assistant is told to use it when the person's
+   * own words do not show a language. Absent: English, as the API writes it.
+   */
+  language?: InterfaceLanguage;
 }
 
 export interface ChatAnswer { status: number; body: unknown }
 
 const answer = (status: number, body: unknown): ChatAnswer => ({ status, body });
+/** An operation whose answer is given in the caller's language (localize.ts). The operations below write English. */
+const inLanguage = <Rest extends unknown[], Result extends ChatAnswer | Response>(operation: (caller: ChatCaller, ...rest: Rest) => Promise<Result>) =>
+  async (caller: ChatCaller, ...rest: Rest): Promise<Result> => {
+    const result = await operation(caller, ...rest);
+    return result instanceof Response ? result : { ...result, body: localizeBody(result.body, caller.language) };
+  };
 const refuse = (status: number, error: string, code: string): ChatAnswer => ({ status, body: { error, code } });
 const NOT_FOUND = refuse(404, 'No such conversation.', 'conversation_not_found');
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
@@ -97,15 +110,15 @@ function object(caller: ChatCaller, id: string): ChatConversationRpc {
   return chatRuntime()!.conversation({ orgId: caller.orgId, siteId: caller.site.id, versionId: caller.versionId, conversationId: id });
 }
 
-export async function listConversations(caller: ChatCaller): Promise<ChatAnswer> {
+export const listConversations = inLanguage(async (caller: ChatCaller): Promise<ChatAnswer> => {
   const refusal = await chatRefusal(caller);
   if (refusal) return refusal;
   const records = await getStore().listDocs<ChatConversationRecord>(collection(caller), { filters: [{ field: 'user_id', op: '==', value: caller.userId }] });
   records.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   return answer(200, { conversations: records.map(summary), film: Boolean(await filmApp(caller.orgId, caller.site.id, caller.permission)) });
-}
+});
 
-export async function createConversation(caller: ChatCaller, input: unknown): Promise<ChatAnswer> {
+export const createConversation = inLanguage(async (caller: ChatCaller, input: unknown): Promise<ChatAnswer> => {
   const refusal = await chatRefusal(caller);
   if (refusal) return refusal;
   const body = input && typeof input === 'object' ? input as Record<string, unknown> : {};
@@ -121,13 +134,13 @@ export async function createConversation(caller: ChatCaller, input: unknown): Pr
   };
   await getStore().setDoc(`${collection(caller)}/${record.id}`, record);
   return answer(201, { conversation: summary(record) });
-}
+});
 
 function emptySnapshot(id: string): ChatSnapshot {
   return { id, status: 'idle', revision: 0, messages: [] };
 }
 
-export async function readConversation(caller: ChatCaller, id: string | undefined): Promise<ChatAnswer> {
+export const readConversation = inLanguage(async (caller: ChatCaller, id: string | undefined): Promise<ChatAnswer> => {
   const refusal = await chatRefusal(caller);
   if (refusal) return refusal;
   const record = await own(caller, id);
@@ -135,7 +148,7 @@ export async function readConversation(caller: ChatCaller, id: string | undefine
   const snapshot = await object(caller, record.id).snapshot(caller.userId) ?? emptySnapshot(record.id);
   // The object knows whether a run is in flight; the record only remembers the last it was told.
   return answer(200, { conversation: summary({ ...record, status: snapshot.status }), snapshot });
-}
+});
 
 /** All small copies of one message: they are kept with the running message in the conversation object. */
 const MAX_PREVIEWS_CHARS = 1_400_000;
@@ -191,7 +204,7 @@ export function modelContent(text: string, attachments: readonly ChatAttachmentR
   return [pageLine, text || 'See what I attached.', ...(lines.length ? ['', ...lines] : [])].filter((line, index) => line || index > 0).join('\n');
 }
 
-export async function sendMessage(caller: ChatCaller, id: string | undefined, input: unknown): Promise<ChatAnswer> {
+export const sendMessage = inLanguage(async (caller: ChatCaller, id: string | undefined, input: unknown): Promise<ChatAnswer> => {
   const refusal = await chatRefusal(caller);
   if (refusal) return refusal;
   const record = await own(caller, id);
@@ -223,6 +236,7 @@ export async function sendMessage(caller: ChatCaller, id: string | undefined, in
     portalOrigin: caller.portalOrigin,
     prompt: buildChatSystemPrompt(site.name, settings, guidance, {
       film: Boolean(film), images: usable('openai'), client: message.client ?? record.client ?? 'portal',
+      ...(caller.language ? { language: caller.language } : {}),
       ...(versionId === MAIN_VERSION_ID ? {} : { branch: versionId }),
     }),
     guidance: siteGuidanceSection(guidance),
@@ -233,6 +247,8 @@ export async function sendMessage(caller: ChatCaller, id: string | undefined, in
     content: modelContent(message.text, attachments, activePageLine(page ? { id: page.id, title: page.title, slug: page.slug } : null),
       film ? { installationId: film.installation.id, pageId: film.pageId } : null),
     attachments,
+    ...(message.text ? { text: message.text } : {}),
+    ...(caller.language ? { language: caller.language } : {}),
     ...(message.previews ? { previews: message.previews } : {}),
     images: usable('openai'),
   };
@@ -249,29 +265,29 @@ export async function sendMessage(caller: ChatCaller, id: string | undefined, in
   if (outcome === 'busy') return refuse(409, 'The assistant is still working on the previous message. Wait for it or stop it.', 'conversation_busy');
   await getStore().updateDoc(`${collection(caller)}/${record.id}`, {
     status: 'working', updated_at: now,
-    ...(record.title ? {} : { title: (message.text || attachments[0]?.filename || 'Attachment').replace(/\s+/g, ' ').slice(0, TITLE_CHARS) }),
+    ...(record.title ? {} : { title: (message.text || attachments[0]?.filename || chatWord(caller.language, 'chat.conversation.attachment_title')).replace(/\s+/g, ' ').slice(0, TITLE_CHARS) }),
   });
   return answer(202, { id: message.id, status: 'accepted' });
-}
+});
 
-export async function stopConversation(caller: ChatCaller, id: string | undefined): Promise<ChatAnswer> {
+export const stopConversation = inLanguage(async (caller: ChatCaller, id: string | undefined): Promise<ChatAnswer> => {
   const record = await own(caller, id);
   if (!record || !chatRuntime()) return NOT_FOUND;
   await object(caller, record.id).stop(caller.userId);
   return answer(200, { status: 'idle' });
-}
+});
 
-export async function deleteConversation(caller: ChatCaller, id: string | undefined): Promise<ChatAnswer> {
+export const deleteConversation = inLanguage(async (caller: ChatCaller, id: string | undefined): Promise<ChatAnswer> => {
   const record = await own(caller, id);
   if (!record) return NOT_FOUND;
   // The object restarts itself once it is empty, which can end this call with an error after the erase.
   if (chatRuntime()) await object(caller, record.id).destroy(caller.userId).catch(error => logError('chat_destroy_failed', error, { site_id: caller.site.id }));
   await getStore().deleteDoc(`${collection(caller)}/${record.id}`);
   return answer(200, { deleted: true });
-}
+});
 
 /** The event stream of a conversation, or the refusal. */
-export async function conversationEvents(caller: ChatCaller, id: string | undefined): Promise<Response | ChatAnswer> {
+export const conversationEvents = inLanguage(async (caller: ChatCaller, id: string | undefined): Promise<Response | ChatAnswer> => {
   const refusal = await chatRefusal(caller);
   if (refusal) return refusal;
   const record = await own(caller, id);
@@ -280,9 +296,9 @@ export async function conversationEvents(caller: ChatCaller, id: string | undefi
   if (stream) return stream;
   // No message yet: nothing will change until one is sent, and the stream of the reader's next connection tells it.
   return new Response('event: change\ndata: {"revision":0,"status":"idle"}\n\n', { headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store' } });
-}
+});
 
-export async function startFilmUpload(caller: ChatCaller, input: unknown): Promise<ChatAnswer> {
+export const startFilmUpload = inLanguage(async (caller: ChatCaller, input: unknown): Promise<ChatAnswer> => {
   const refusal = await chatRefusal(caller);
   if (refusal) return refusal;
   const app = await filmApp(caller.orgId, caller.site.id, caller.permission);
@@ -295,7 +311,7 @@ export async function startFilmUpload(caller: ChatCaller, input: unknown): Promi
     logError('chat_film_upload_failed', error, { site_id: caller.site.id });
     return refuse(502, 'The app could not take the film now. Try again.', 'film_upload_failed');
   }
-}
+});
 
 /** As many conversations as one call erases; a version with more keeps the rest's transcripts until their objects are next asked. */
 const ERASE_LIMIT = 300;

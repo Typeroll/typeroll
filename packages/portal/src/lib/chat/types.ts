@@ -88,6 +88,9 @@ export interface ChatToolCallSummary {
   error?: string;
 }
 
+/** Why an answer was not given: the person stopped it, the model gave none, or the run reached its limit of work. */
+export type ChatAnswerErrorCode = 'stopped' | 'no_answer' | 'run_limit';
+
 export interface ChatSnapshotMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -99,6 +102,8 @@ export interface ChatSnapshotMessage {
   media?: ChatMediaItem[];
   /** Why an answer could not be given; `text` is then empty. */
   error?: string;
+  /** Which of the server's own reasons `error` is. Absent when `error` is a model provider's own text. */
+  error_code?: ChatAnswerErrorCode;
   /** Set on an assistant message written after the reviewing model's remarks. */
   after_review?: boolean;
   /** What the reviewing model remarked on, one sentence each. */

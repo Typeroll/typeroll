@@ -4,11 +4,12 @@ import { chatActionEditLink } from '../lib/chat-action-links';
 import { finalizeUpload } from '../lib/media/client-upload';
 import { confirmInPage, dangerConfirmation } from '../lib/confirm-dialog';
 import { CHAT_MAX_ATTACHMENTS } from '../lib/chat/types';
-import { PAGE_SUGGESTIONS, siteSuggestions } from '../lib/chat/suggestions';
+import { pageSuggestions, siteSuggestions } from '../lib/chat/suggestions';
+import { chatTranslator, editLinkLabel, toolLabel, type ChatLabels, type ChatTranslator } from '../i18n/chat';
 import type { ChatAttachmentRef, ChatConversationSummary, ChatMediaItem, ChatSnapshot } from '../lib/chat/types';
 import {
-  CHAT_FILM_MAX_BYTES, CHAT_FILM_TYPES, coalesce, httpUrl, initialConversation, isChatFilmType, isFilmAttachment,
-  newMessageId, newMessagesChangingPage, readableToolName, reconcileMessages, stepCount, uploadFilmParts,
+  CHAT_FILM_MAX_BYTES, CHAT_FILM_TYPES, answerParts, coalesce, httpUrl, initialConversation, isChatFilmType, isFilmAttachment,
+  newMessageId, newMessagesChangingPage, reconcileMessages, uploadFilmParts,
   type FilmUploadTarget, type OptimisticMessage, type ThreadMessage,
 } from '../lib/chat/client';
 
@@ -52,6 +53,29 @@ function renderBubbleContent(text: string): React.ReactNode {
   }
   if (lastIndex < text.length) plain(text.slice(lastIndex));
   return nodes;
+}
+
+/**
+ * An answer of the assistant: its text, and the tables it wrote as Markdown shown as tables. Every cell goes
+ * through the same text rendering, so a table can hold links and bold but never markup.
+ */
+export function AnswerText({ text }: { text: string }) {
+  return (
+    <>
+      {answerParts(text).map((part, index) => part.kind === 'text' ? (
+        <div key={index} style={{ whiteSpace: 'pre-wrap' }}>{renderBubbleContent(part.text)}</div>
+      ) : (
+        <div key={index} className="chat__table-wrap">
+          <table className="chat__table">
+            <thead><tr>{part.header.map((cell, column) => <th key={column} scope="col">{renderBubbleContent(cell)}</th>)}</tr></thead>
+            <tbody>
+              {part.rows.map((row, line) => <tr key={line}>{row.map((cell, column) => <td key={column}>{renderBubbleContent(cell)}</td>)}</tr>)}
+            </tbody>
+          </table>
+        </div>
+      ))}
+    </>
+  );
 }
 
 /** The size above which the assistant is not shown a file itself (MAX_VIEWED_IMAGE_BYTES on the server). */
@@ -107,16 +131,17 @@ interface Props {
    *  active page. The host (e.g. HtmlPageEditor) can use this to reload the
    *  page so the user's local draft doesn't overwrite the AI's edits. */
   onActivePageMutated?: () => void;
+  /** The chat's own words in the person's interface language (chatLabels() in i18n); English when left out. */
+  labels?: ChatLabels;
 }
 
 const ACCEPTED_MIME = /^image\/(png|jpe?g|gif|webp|avif|svg\+xml)$/;
-const UNTITLED = 'New conversation';
 
 class ChatApiError extends Error {
   constructor(message: string, public status: number, public code?: string) { super(message); }
 }
 
-/** Same-origin call of the chat API; a refusal throws its `error` text. */
+/** Same-origin call of the chat API; a refusal throws its `error` text, which the API gives in the person's language. */
 async function chatApi<T>(url: string, method: 'GET' | 'POST' | 'DELETE' = 'GET', body?: unknown): Promise<T> {
   const res = await fetch(url, method === 'GET' ? undefined : {
     method,
@@ -124,17 +149,19 @@ async function chatApi<T>(url: string, method: 'GET' | 'POST' | 'DELETE' = 'GET'
     body: JSON.stringify(body ?? {}),
   });
   const data = await res.json().catch(() => null) as ({ error?: string; code?: string } & T) | null;
-  if (!res.ok || !data) throw new ChatApiError(data?.error ?? 'Chat failed', res.status, data?.code);
+  if (!res.ok || !data) throw new ChatApiError(data?.error ?? '', res.status, data?.code);
   return data;
 }
 
-const errorText = (error: unknown): string => (error instanceof Error && error.message ? error.message : 'Something went wrong.');
-
-export default function ChatInterface({ siteId, pages, activePage, onActivePageMutated }: Props) {
-  const welcome = activePage
-    ? `Hi! I'm here to help with "${activePage.title}". Ask for edits to the body, the SEO fields, or just describe what you want changed — I'll work on this page by default.`
-    : `Hi! I can edit your site for you. There are ${pages.length} page${pages.length === 1 ? '' : 's'} here. Try one of the suggestions below, or describe what you want changed — you can also drop or paste an image straight into the chat.`;
-  const suggestions = useMemo(() => activePage ? PAGE_SUGGESTIONS : siteSuggestions(pages), [activePage, pages]);
+export default function ChatInterface({ siteId, pages, activePage, onActivePageMutated, labels }: Props) {
+  const t = useMemo(() => chatTranslator(labels), [labels]);
+  /** What the API said, else the chat's own words: a browser's own error text is in no particular language. */
+  const errorText = useCallback((error: unknown): string => (
+    error instanceof ChatApiError ? error.message || t('chat.failed.request') : t('chat.failed.generic')
+  ), [t]);
+  const untitled = t('chat.conversation.new');
+  const welcome = activePage ? t('chat.welcome.page', { title: activePage.title }) : t('chat.welcome.site', { count: pages.length });
+  const suggestions = useMemo(() => activePage ? pageSuggestions(t) : siteSuggestions(pages, t), [activePage, pages, t]);
   const base = `/api/sites/${encodeURIComponent(siteId)}/chat`;
   const activePageId = activePage?.id;
 
@@ -299,6 +326,8 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
     const id = `att-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const preview = URL.createObjectURL(file);
     setPending((p) => [...p, { id, file, kind: 'image', preview, status: 'uploading' }]);
+    // What the server said about the file; anything else reads as a failed upload.
+    let reason = '';
 
     try {
       const presign = await fetch(`/api/sites/${siteId}/media/upload-url`, {
@@ -311,7 +340,10 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
         }),
       });
       const presignData = await presign.json();
-      if (!presign.ok) throw new Error(presignData.error ?? 'Failed to get upload URL');
+      if (!presign.ok) {
+        reason = typeof presignData?.error === 'string' ? presignData.error : '';
+        throw new Error('upload_url');
+      }
 
       const put = await fetch(presignData.uploadUrl, {
         method: 'PUT',
@@ -322,13 +354,13 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
 
       // Finalize verifies the file (and sanitizes SVG). A refused file is
       // removed again and the attachment shows the reason.
-      await finalizeUpload(siteId, presignData);
+      try { await finalizeUpload(siteId, presignData); } catch (e) { reason = e instanceof Error ? e.message : ''; throw e; }
 
       const small = await smallCopy(file);
       if (small) smallCopies.current.set(presignData.cdnUrl, small);
       patchPending(id, { status: 'ready', cdn_url: presignData.cdnUrl });
-    } catch (e) {
-      patchPending(id, { status: 'error', error: e instanceof Error ? e.message : 'Upload failed' });
+    } catch {
+      patchPending(id, { status: 'error', error: reason || t('chat.attach.upload_failed') });
     }
   }
 
@@ -351,7 +383,7 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
       });
       patchPending(id, { status: 'ready', percent: 100, upload_id: result.upload_id });
     } catch (e) {
-      patchPending(id, { status: 'error', error: e instanceof Error ? e.message : 'Upload failed' });
+      patchPending(id, { status: 'error', error: e instanceof ChatApiError && e.message ? e.message : t('chat.attach.upload_failed') });
     } finally {
       uploadsRef.current.delete(id);
     }
@@ -363,8 +395,8 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
     for (const file of Array.from(files)) {
       const film = filmAllowed && isChatFilmType(file.type);
       if (!film && !ACCEPTED_MIME.test(file.type)) continue;
-      if (room <= 0) { refused = `You can attach up to ${CHAT_MAX_ATTACHMENTS} files.`; break; }
-      if (film && file.size > CHAT_FILM_MAX_BYTES) { refused = 'A film can be up to 4 GB.'; continue; }
+      if (room <= 0) { refused = t('chat.attach.limit', { max: CHAT_MAX_ATTACHMENTS }); break; }
+      if (film && file.size > CHAT_FILM_MAX_BYTES) { refused = t('chat.attach.film_too_large'); continue; }
       room--;
       void (film ? uploadFilm(file) : uploadOne(file));
     }
@@ -469,7 +501,7 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
     if (busy || uploadsPending) return;
     const message: OptimisticMessage = {
       id: newMessageId(),
-      text: `I choose this picture${item.filename ? `: ${item.filename}` : ''}.`,
+      text: item.filename ? t('chat.media.chosen_named', { name: item.filename }) : t('chat.media.chosen'),
       attachments: [{ cdn_url: item.url, ...(item.filename ? { filename: item.filename } : {}), ...(item.mime_type ? { mime_type: item.mime_type } : {}) }],
       state: 'sending',
       created_at: new Date().toISOString(),
@@ -497,7 +529,7 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
     const target = conversationRef.current;
     if (!target) return;
     const confirmed = await confirmInPage(
-      dangerConfirmation('Delete this conversation?', 'Its messages are deleted and cannot be restored.', 'Delete conversation'),
+      { ...dangerConfirmation(t('chat.conversation.delete_title'), t('chat.conversation.delete_body'), t('chat.conversation.delete')), cancelLabel: t('chat.cancel') },
       control,
     );
     if (!confirmed) return;
@@ -512,11 +544,11 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
 
   const liveText = working ? snapshot?.live?.text ?? '' : '';
   const runningTools = working ? (snapshot?.live?.tool_calls ?? []).filter((call) => call.running) : [];
-  const activity = runningTools.map((call) => readableToolName(call.name)).join(', ');
+  const activity = runningTools.map((call) => toolLabel(t, call.name)).join(', ');
   const empty = messages.length === 0;
   const listed = conversationId ? conversations.some((item) => item.id === conversationId) : true;
   const fileAccept = filmAllowed ? `image/*,${CHAT_FILM_TYPES.join(',')}` : 'image/*';
-  const attachLabel = filmAllowed ? 'Attach image or film' : 'Attach image';
+  const attachLabel = t(filmAllowed ? 'chat.attach.image_or_film' : 'chat.attach.image');
 
   return (
     <div
@@ -536,15 +568,15 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
       <div className="chat__bar">
         <select
           className="chat__select"
-          aria-label="Conversation"
+          aria-label={t('chat.conversation.label')}
           value={conversationId ?? ''}
           disabled={sending || !listLoaded}
           onChange={(e) => openConversation(e.target.value || null)}
         >
-          {!conversationId && <option value="">{UNTITLED}</option>}
-          {conversationId && !listed && <option value={conversationId}>{UNTITLED}</option>}
+          {!conversationId && <option value="">{untitled}</option>}
+          {conversationId && !listed && <option value={conversationId}>{untitled}</option>}
           {conversations.map((item) => (
-            <option key={item.id} value={item.id}>{item.title || UNTITLED}</option>
+            <option key={item.id} value={item.id}>{item.title || untitled}</option>
           ))}
         </select>
         <button
@@ -553,7 +585,7 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
           disabled={!conversationId || sending}
           onClick={() => { openConversation(null); inputRef.current?.focus(); }}
         >
-          New conversation
+          {untitled}
         </button>
         {conversationId && (
           <button
@@ -562,7 +594,7 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
             disabled={sending}
             onClick={(e) => void deleteConversation(e.currentTarget)}
           >
-            Delete conversation
+            {t('chat.conversation.delete')}
           </button>
         )}
       </div>
@@ -575,9 +607,9 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
             </div>
           </div>
         )}
-        {empty && loadingThread && <p className="muted text-sm">Loading…</p>}
+        {empty && loadingThread && <p className="muted text-sm">{t('chat.loading')}</p>}
         {messages.map((msg) => (
-          <Message key={msg.id} msg={msg} siteId={siteId} onRetry={(id) => {
+          <Message key={msg.id} msg={msg} siteId={siteId} t={t} onRetry={(id) => {
             const failed = optimistic.find((message) => message.id === id);
             if (failed && !busy) void deliver(failed);
           }} retryDisabled={busy} onChoose={busy || uploadsPending ? undefined : choose} />
@@ -586,11 +618,11 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
           {busy && (
             <div className="chat__msg chat__msg--assistant">
               <div className="chat__bubble">
-                {liveText && <div style={{ whiteSpace: 'pre-wrap' }}>{renderBubbleContent(liveText)}</div>}
+                {liveText && <AnswerText text={liveText} />}
                 {activity
                   ? <div className="chat__activity">{activity}…</div>
                   : !liveText && (
-                    <div className="chat__typing" role="img" aria-label="Working">
+                    <div className="chat__typing" role="img" aria-label={t('chat.working')}>
                       <span></span><span></span><span></span>
                     </div>
                   )}
@@ -622,17 +654,17 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
                   <Film size={14} aria-hidden="true" />
                   <span className="chat__att-name">{p.file.name}</span>
                   <span className="chat__att-state">
-                    {p.status === 'uploading' ? `${p.percent ?? 0}%` : p.status === 'error' ? (p.error ?? 'error') : 'Ready'}
+                    {p.status === 'uploading' ? `${p.percent ?? 0}%` : p.status === 'error' ? (p.error ?? t('chat.attach.error')) : t('chat.attach.ready')}
                   </span>
                 </div>
               ) : (
                 <>
                   <img src={p.preview} alt={p.file.name} />
-                  {p.status === 'uploading' && <div className="chat__att-overlay">uploading…</div>}
-                  {p.status === 'error' && <div className="chat__att-overlay chat__att-overlay--err">{p.error ?? 'error'}</div>}
+                  {p.status === 'uploading' && <div className="chat__att-overlay">{t('chat.uploading')}</div>}
+                  {p.status === 'error' && <div className="chat__att-overlay chat__att-overlay--err">{p.error ?? t('chat.attach.error')}</div>}
                 </>
               )}
-              <button type="button" className="chat__att-x" onClick={() => removePending(p.id)} aria-label={`Remove ${p.file.name}`}>
+              <button type="button" className="chat__att-x" onClick={() => removePending(p.id)} aria-label={t('chat.attach.remove', { name: p.file.name })}>
                 <X size={12} />
               </button>
             </div>
@@ -672,14 +704,14 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onPaste={onPaste}
-          placeholder={pending.length > 0 ? 'Describe what to do with the attachment…' : 'What should I do?'}
-          aria-label="Message"
+          placeholder={t(pending.length > 0 ? 'chat.input.placeholder_attachment' : 'chat.input.placeholder')}
+          aria-label={t('chat.input.label')}
           className="chat__input"
           autoFocus
         />
         {working && (
           <button type="button" className="btn btn--secondary" onClick={() => void stop()} disabled={stopping}>
-            Stop
+            {t('chat.stop')}
           </button>
         )}
         <button
@@ -687,14 +719,14 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
           className="btn"
           disabled={busy || uploadsPending || (!input.trim() && readyAttachments.length === 0)}
         >
-          {uploadsPending ? 'Uploading…' : 'Send'}
+          {t(uploadsPending ? 'chat.uploading' : 'chat.send')}
         </button>
       </form>
 
       {dragOver && (
         <div className="chat__drop">
           <ImageIcon size={36} />
-          <div>{filmAllowed ? 'Drop image or film to attach' : 'Drop image to attach'}</div>
+          <div>{t(filmAllowed ? 'chat.attach.drop_image_or_film' : 'chat.attach.drop_image')}</div>
         </div>
       )}
 
@@ -705,13 +737,13 @@ export default function ChatInterface({ siteId, pages, activePage, onActivePageM
 }
 
 /** Pictures of an answer: thumbnails that open at full size. */
-function MediaGrid({ items, siteId, onChoose }: { items: ChatMediaItem[]; siteId: string; onChoose?: (item: ChatMediaItem) => void }) {
+function MediaGrid({ items, siteId, t, onChoose }: { items: ChatMediaItem[]; siteId: string; t: ChatTranslator; onChoose?: (item: ChatMediaItem) => void }) {
   const [open, setOpen] = useState<ChatMediaItem | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (open && !dialog.current?.open) dialog.current?.showModal();
   }, [open]);
-  const name = (item: ChatMediaItem) => item.alt_text || item.filename || 'Picture';
+  const name = (item: ChatMediaItem) => item.alt_text || item.filename || t('chat.media.picture');
   const isImage = (item: ChatMediaItem) => !item.mime_type || item.mime_type.startsWith('image/');
   return (
     <>
@@ -719,7 +751,7 @@ function MediaGrid({ items, siteId, onChoose }: { items: ChatMediaItem[]; siteId
         {items.map((item) => (
           <li key={item.id}>
             {isImage(item) ? (
-              <button type="button" className="chat__media-item" onClick={() => setOpen(item)} aria-label={`Enlarge: ${name(item)}`}>
+              <button type="button" className="chat__media-item" onClick={() => setOpen(item)} aria-label={t('chat.media.enlarge', { name: name(item) })}>
                 <img
                   src={`/api/sites/${encodeURIComponent(siteId)}/media/${encodeURIComponent(item.id)}/content?variant=w320.webp`}
                   alt={item.alt_text ?? ''}
@@ -732,10 +764,10 @@ function MediaGrid({ items, siteId, onChoose }: { items: ChatMediaItem[]; siteId
                     img.src = item.url;
                   }}
                 />
-                {item.proposed && <span className="chat__media-badge">Proposal</span>}
+                {item.proposed && <span className="chat__media-badge">{t('chat.media.proposal')}</span>}
               </button>
             ) : (
-              <a className="chat__media-file" href={item.url} target="_blank" rel="noopener">{item.filename || 'File'}</a>
+              <a className="chat__media-file" href={item.url} target="_blank" rel="noopener">{item.filename || t('chat.media.file')}</a>
             )}
             <span className="chat__media-name" title={item.filename}>{item.filename || item.alt_text || ''}</span>
           </li>
@@ -754,18 +786,18 @@ function MediaGrid({ items, siteId, onChoose }: { items: ChatMediaItem[]; siteId
             <span>
               {open.filename}
               {open.width && open.height ? ` · ${open.width} × ${open.height}` : ''}
-              {open.proposed ? ' · Proposal made by the assistant' : ''}
+              {open.proposed ? ` · ${t('chat.media.proposal_note')}` : ''}
             </span>
             <span className="chat__lightbox-buttons">
-              <button type="button" className="btn btn--secondary btn--sm" onClick={() => dialog.current?.close()}>Close</button>
+              <button type="button" className="btn btn--secondary btn--sm" onClick={() => dialog.current?.close()}>{t('chat.media.close')}</button>
               <button
                 type="button"
                 className="btn btn--primary btn--sm"
                 disabled={!onChoose}
-                title={onChoose ? undefined : 'Wait until the assistant has answered'}
+                title={onChoose ? undefined : t('chat.media.choose_wait')}
                 onClick={() => { const chosen = open; dialog.current?.close(); onChoose?.(chosen); }}
               >
-                Choose
+                {t('chat.media.choose')}
               </button>
             </span>
           </div>
@@ -776,9 +808,10 @@ function MediaGrid({ items, siteId, onChoose }: { items: ChatMediaItem[]; siteId
   );
 }
 
-function Message({ msg, siteId, onRetry, retryDisabled, onChoose }: {
+export function Message({ msg, siteId, t, onRetry, retryDisabled, onChoose }: {
   msg: ThreadMessage;
   siteId: string;
+  t: ChatTranslator;
   /** Absent while the assistant works or a file uploads. */
   onChoose?: (item: ChatMediaItem) => void;
   onRetry: (id: string) => void;
@@ -792,17 +825,17 @@ function Message({ msg, siteId, onRetry, retryDisabled, onChoose }: {
         <div className="chat__bubble">
           {msg.after_review && (msg.review_remarks?.length ? (
             <details className="chat__review">
-              <summary className="chat__label">After a second check</summary>
+              <summary className="chat__label">{t('chat.review.label')}</summary>
               <ul>{msg.review_remarks.map((remark, i) => <li key={i}>{remark}</li>)}</ul>
             </details>
-          ) : <div className="chat__label">After a second check</div>)}
+          ) : <div className="chat__label">{t('chat.review.label')}</div>)}
           {msg.attachments && msg.attachments.length > 0 && (
             <div className="chat__bubble-atts">
               {msg.attachments.map((a, i) => (
                 isFilmAttachment(a) ? (
                   <span key={i} className="chat__bubble-film">
                     <Film size={14} aria-hidden="true" />
-                    {a.filename || 'Film'}
+                    {a.filename || t('chat.attach.film')}
                   </span>
                 ) : (
                   <a key={i} href={a.cdn_url} target="_blank" rel="noopener" className="chat__bubble-att">
@@ -812,20 +845,20 @@ function Message({ msg, siteId, onRetry, retryDisabled, onChoose }: {
               ))}
             </div>
           )}
-          {msg.text && (
-            <div style={{ whiteSpace: 'pre-wrap' }}>{renderBubbleContent(msg.text)}</div>
-          )}
-          {msg.media && msg.media.length > 0 && <MediaGrid items={msg.media} siteId={siteId} onChoose={onChoose} />}
+          {msg.text && (msg.role === 'assistant'
+            ? <AnswerText text={msg.text} />
+            : <div style={{ whiteSpace: 'pre-wrap' }}>{renderBubbleContent(msg.text)}</div>)}
+          {msg.media && msg.media.length > 0 && <MediaGrid items={msg.media} siteId={siteId} t={t} onChoose={onChoose} />}
           {msg.error && <div>{msg.error}</div>}
           {steps.length > 0 && (
             <details className="chat__steps">
-              <summary>{stepCount(steps.length)}</summary>
+              <summary>{t('chat.steps', { count: steps.length })}</summary>
               <ul>
                 {steps.map((step, i) => (
                   <li key={i} className={step.ok || step.running ? '' : 'chat__step--failed'}>
-                    <span>{readableToolName(step.name)}</span>
-                    <span className="chat__step-state">{step.running ? 'Running' : step.ok ? 'OK' : 'Failed'}</span>
-                    {step.error && <span className="chat__step-error">{step.error}</span>}
+                    <span>{toolLabel(t, step.name)}</span>
+                    {/* The reason a call failed is the tool's own text for the assistant: the row says only that it failed. */}
+                    <span className="chat__step-state">{t(step.running ? 'chat.step.running' : step.ok ? 'chat.step.ok' : 'chat.step.failed')}</span>
                   </li>
                 ))}
               </ul>
@@ -837,10 +870,12 @@ function Message({ msg, siteId, onRetry, retryDisabled, onChoose }: {
                 // A change in a branch is not on the page this link would open, which is the main version's.
                 const edit = a.version ? null : chatActionEditLink(a, siteId);
                 const preview = httpUrl(a.preview_url);
+                // By the tool's name; a tool the chat has no words for keeps the server's text.
+                const description = toolLabel(t, a.type, a.description);
                 return (
                   <div key={i} className="chat__action">
                     <span className="chat__action-icon" aria-hidden="true">✓</span>
-                    <span className="chat__action-desc">{a.description}{a.version ? ` (in the branch ${a.version})` : ''}</span>
+                    <span className="chat__action-desc">{a.version ? t('chat.action.in_branch', { description, name: a.version }) : description}</span>
                     {(preview || edit) && (
                       <span className="chat__action-links">
                         {preview && (
@@ -850,7 +885,7 @@ function Message({ msg, siteId, onRetry, retryDisabled, onChoose }: {
                             rel="noopener noreferrer"
                             className="chat__action-link"
                           >
-                            Preview ↗
+                            {t('chat.action.preview')} ↗
                           </a>
                         )}
                         {edit && (
@@ -860,7 +895,7 @@ function Message({ msg, siteId, onRetry, retryDisabled, onChoose }: {
                             rel="noopener noreferrer"
                             className="chat__action-link"
                           >
-                            {edit.link_label} ↗
+                            {editLinkLabel(t, a.item?.type ?? (a.href ? undefined : 'page'), edit.link_label)} ↗
                           </a>
                         )}
                       </span>
@@ -873,9 +908,9 @@ function Message({ msg, siteId, onRetry, retryDisabled, onChoose }: {
         </div>
         {msg.local === 'failed' && (
           <div className="chat__failed" role="alert">
-            <span>{msg.send_error ?? 'Not sent.'}</span>
+            <span>{msg.send_error ?? t('chat.not_sent')}</span>
             <button type="button" className="btn btn--secondary btn--sm" disabled={retryDisabled} onClick={() => onRetry(msg.id)}>
-              Retry
+              {t('chat.retry')}
             </button>
           </div>
         )}
@@ -935,7 +970,10 @@ const styles = `
 .chat__step--failed .chat__step-state { color: var(--color-danger); }
 .chat__review summary { cursor: pointer; }
 .chat__review ul { margin: 0.25rem 0 0.5rem; padding-left: 1.1rem; color: var(--color-text-muted); font-size: 0.8125rem; }
-.chat__step-error { flex-basis: 100%; color: var(--color-text-muted); font-size: 0.75rem; overflow-wrap: anywhere; }
+.chat__table-wrap { max-width: 100%; overflow-x: auto; margin: 0.5rem 0; }
+.chat__table { border-collapse: collapse; font-size: 0.875rem; }
+.chat__table th, .chat__table td { padding: 0.3rem 0.6rem; border: 1px solid var(--color-border); text-align: left; vertical-align: top; }
+.chat__table th { font-weight: 600; background: var(--color-bg); }
 .chat__bubble-film {
   display: inline-flex; align-items: center; gap: 0.375rem;
   padding: 0.25rem 0.5rem; border-radius: var(--radius-sm);

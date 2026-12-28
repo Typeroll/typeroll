@@ -241,7 +241,7 @@ export class ChatEngine {
     const live = this.#working ? liveOf(this.#view) : undefined;
     // A run this engine ended at the limit left no answer: say why.
     const last = messages.at(-1);
-    if (!this.#working && this.#turn.ended && last?.role === 'assistant' && !last.text && !last.error) last.error = RUN_ENDED;
+    if (!this.#working && this.#turn.ended && last?.role === 'assistant' && !last.text && !last.error) { last.error = RUN_ENDED; last.error_code = 'run_limit'; }
     return {
       id, status: this.#working ? 'working' : 'idle', revision: this.#revision,
       messages: messages.slice(-SNAPSHOT_MESSAGES),
@@ -330,6 +330,14 @@ function liveOf(view: ConversationView): ChatSnapshot['live'] {
 interface AssistantLike { content?: Array<{ type: string; text?: string; id?: string; name?: string; arguments?: Record<string, unknown> }>; stopReason?: string; errorMessage?: string; timestamp?: number }
 interface ToolResultLike { content?: unknown; toolCallId?: string; toolName?: string; isError?: boolean; details?: ToolDetails }
 interface Diagnostic { code?: string }
+
+/**
+ * Why a call failed, as plain text. The harness wraps its own refusals (a tool that is not offered by that name)
+ * in `<harness> [error] … </harness>`, which is markup for the model and never for a reader.
+ */
+export function toolFailureReason(text: string): string {
+  return text.replace(/<\/?harness>/gi, ' ').replace(/^\s*\[error\]\s*/i, '').trim();
+}
 
 /** The name a person reads for a call: the tool that `call_tool` ran, not `call_tool`. */
 function shownName(name: string, args: Record<string, unknown> | undefined): string {
@@ -423,19 +431,22 @@ export function project(view: ConversationView): ChatSnapshotMessage[] {
           calls.set(part.id, call);
           (current.tool_calls ??= []).push(call);
         }
-        if (assistant.stopReason === 'error') { current.error = assistant.errorMessage || 'The assistant could not answer.'; current.text = ''; }
-        else if (assistant.stopReason === 'aborted') { current.error = 'Stopped.'; }
+        if (assistant.stopReason === 'error') {
+          // A provider's own text has no code: it is shown as it came.
+          current.error = assistant.errorMessage || 'The assistant could not answer.'; current.text = '';
+          if (assistant.errorMessage) delete current.error_code; else current.error_code = 'no_answer';
+        } else if (assistant.stopReason === 'aborted') { current.error = 'Stopped.'; current.error_code = 'stopped'; }
       } else if (message.role === 'toolResult') {
         const result = message as ToolResultLike;
         const call = result.toolCallId ? calls.get(result.toolCallId) : undefined;
         if (call) {
           call.ok = !result.isError; delete call.running;
-          const reason = result.isError ? textOf(result.content).trim().slice(0, 400) : '';
+          const reason = result.isError ? toolFailureReason(textOf(result.content)).slice(0, 400) : '';
           if (reason) call.error = reason;
         }
         // A run stopped while a tool ran ends with that call aborted, and no answer after it.
         const stopped = ((entry.data as { diagnostics?: Diagnostic[] } | undefined)?.diagnostics ?? []).some(item => item?.code === 'aborted');
-        if (stopped && answer) (answer as ChatSnapshotMessage).error = 'Stopped.';
+        if (stopped && answer) { (answer as ChatSnapshotMessage).error = 'Stopped.'; (answer as ChatSnapshotMessage).error_code = 'stopped'; }
         const media = result.details?.media;
         if (media?.length && !result.isError && answer) {
           const current: ChatSnapshotMessage = answer;

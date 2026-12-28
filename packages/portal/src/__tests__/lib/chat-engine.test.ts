@@ -272,17 +272,28 @@ describe('what readers are told', () => {
     expect(snapshot.status).toBe('idle');
     expect(snapshot.messages).toHaveLength(2);
     expect(snapshot.messages[1]).toMatchObject({ role: 'assistant', text: '', error: 'The model is overloaded.' });
+    // A provider's own text has no code: no client replaces it with general words.
+    expect(snapshot.messages[1]!.error_code).toBeUndefined();
   });
 
   it('a model error without a message in general words, and the next message is answered', async () => {
     const { engine } = await start([fauxAssistantMessage('', { stopReason: 'error' }), fauxAssistantMessage('Here now.')]);
     await run(engine, 'client-msg-1');
     expect(engine.snapshot('c').messages[1]!.error).toBeTruthy();
+    expect(engine.snapshot('c').messages[1]!.error_code).toBe('no_answer');
     expect(engine.snapshot('c').messages[1]!.text).toBe('');
     await run(engine, 'client-msg-2', 'Again');
     const messages = engine.snapshot('c').messages;
     expect(messages.at(-1)).toMatchObject({ role: 'assistant', text: 'Here now.' });
     expect(messages.at(-1)!.error).toBeUndefined();
+  });
+});
+
+describe('why a call failed', () => {
+  it('is plain text: the harness\'s own markup is never shown to a reader', async () => {
+    const { toolFailureReason } = await import('../../lib/chat/engine');
+    expect(toolFailureReason('<harness> [error] Tool list_styles is not available </harness>')).toBe('Tool list_styles is not available');
+    expect(toolFailureReason('  Block not found.\n')).toBe('Block not found.');
   });
 });
 
@@ -303,7 +314,7 @@ describe('stopping', () => {
     expect(snapshot.status).toBe('idle');
     expect(snapshot.live).toBeUndefined();
     expect(snapshot.messages).toHaveLength(2);
-    expect(snapshot.messages[1]).toMatchObject({ role: 'assistant', text: 'Working on it.', error: 'Stopped.', tool_calls: [{ name: 'update_block', ok: false }] });
+    expect(snapshot.messages[1]).toMatchObject({ role: 'assistant', text: 'Working on it.', error: 'Stopped.', error_code: 'stopped', tool_calls: [{ name: 'update_block', ok: false }] });
     // The model was not asked again for the stopped message.
     expect(faux.state.callCount).toBe(1);
     await run(engine, 'client-msg-2', 'Go on');
@@ -322,6 +333,7 @@ describe('stopping', () => {
     await settled(engine);
     const answer = engine.snapshot('c').messages[1]!;
     expect(answer.error).toBe('Stopped.');
+    expect(answer.error_code).toBe('stopped');
     expect(answer.text.startsWith('word')).toBe(true);
     expect(answer.text.length).toBeLessThan(2000);
   });
@@ -379,6 +391,7 @@ describe('the limits of one message', () => {
     expect(snapshot.messages).toHaveLength(2);
     expect(snapshot.messages[1]!.text).toBe('');
     expect(snapshot.messages[1]!.error).toContain('limit of work for one message');
+    expect(snapshot.messages[1]!.error_code).toBe('run_limit');
   });
 
   it('start again with the next message', async () => {

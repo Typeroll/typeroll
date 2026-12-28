@@ -21,6 +21,7 @@ import PublishMenu, { PAGE_STATUS_OPTIONS } from './PublishMenu';
 import { useVisibility } from './useVisibility';
 import { saveLabel, type Visibility } from '../lib/visibility';
 import ChatInterface from './ChatInterface';
+import type { ChatLabels } from '../i18n/chat';
 import ContentModeSwitcher from './ContentModeSwitcher';
 import { savedLinkWarnings } from '../lib/saved-link-warnings';
 import TemplatePicker from './TemplatePicker';
@@ -56,6 +57,8 @@ interface Props {
   visibility?: Visibility | null;
   /** The site owner's organization allows the AI assistant here and the person may edit. */
   aiChatEnabled?: boolean;
+  /** The chat's own words in the person's interface language; English when left out. */
+  chatLabels?: ChatLabels;
   /** The Page's content type defines its own `excerpt` field, which then holds the excerpt. */
   contentTypeHasExcerpt?: boolean;
   /** Records of this content type may have a page of their own. */
@@ -77,7 +80,7 @@ export default function HtmlPageEditor(props: Props) {
   </PageDraftRecovery>;
 }
 
-function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, visibility: initialVisibility = null, aiChatEnabled = false, contentTypeHasExcerpt = false, ownPageOptional = false, structureLocked = false, canWrite = true, permission }: Props) {
+function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, visibility: initialVisibility = null, aiChatEnabled = false, chatLabels, contentTypeHasExcerpt = false, ownPageOptional = false, structureLocked = false, canWrite = true, permission }: Props) {
   const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
   const { visibility, setVisibility, retry: retryVisibility, retrying } = useVisibility(siteId, page.id, initialVisibility);
   // Edits autosave to a server-side working copy; the canonical page only
@@ -496,6 +499,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
                 pages={[{ id: page.id, title: draft.title, slug: draft.slug, status: draft.status }]}
                 activePage={{ id: page.id, title: draft.title, slug: draft.slug }}
                 onActivePageMutated={reloadFromServer}
+                labels={chatLabels}
               />
             </div>
           )}

@@ -8,6 +8,8 @@ import { paths } from '@typeroll/shared';
 import type { Page, Site } from '@typeroll/shared';
 import { canUseAiChat } from '../../../../lib/ai/organization-ai';
 import { canUseSiteAi } from '../../../../lib/site-authority';
+import { chatLabels, translator } from '../../../../i18n';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../lib/interface-language';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -18,6 +20,8 @@ const siteId = site.id;
 if (!canUseSiteAi(ctx) || !await canUseAiChat({ orgId, siteId }, permission)) return Astro.redirect(`/app/sites/${siteId}`);
 
 const store = getStore();
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
 
 const pages = await vstore.pageSummaries(orgId, siteId, versionId);
 const pageSummaries = pages.map((p) => ({
@@ -27,12 +31,12 @@ const pageSummaries = pages.map((p) => ({
   status: p.status,
 }));
 ---
-<AppLayout title={`AI chat — ${site.name}`} siteId={siteId}>
+<AppLayout title={`${t('chat.page.title')} — ${site.name}`} siteId={siteId}>
   <div class="app-header">
     <div>
-      <h1>AI chat</h1>
-      <p class="muted">Edit pages by describing what you want changed.</p>
+      <h1>{t('chat.page.title')}</h1>
+      <p class="muted">{t('chat.page.intro')}</p>
     </div>
   </div>
-  <ChatInterface client:load siteId={siteId} pages={pageSummaries} />
+  <ChatInterface client:load siteId={siteId} pages={pageSummaries} labels={chatLabels(language)} />
 </AppLayout>

@@ -44,7 +44,7 @@ describe('siteSuggestions', () => {
 describe('the chat', () => {
   it('builds its suggestions from the Site\'s pages and holds no fixed page name', () => {
     const source = readFileSync(new URL('../../components/ChatInterface.tsx', import.meta.url), 'utf8');
-    expect(source).toContain('siteSuggestions(pages)');
+    expect(source).toContain('siteSuggestions(pages, t)');
     expect(source).not.toContain('About page');
     expect(PAGE_SUGGESTIONS.join(' ')).not.toMatch(/About|home/i);
   });

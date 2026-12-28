@@ -16,6 +16,8 @@ import { paths, resolveRenderVersion, structureLocked } from '@typeroll/shared';
 import type { Page, SiteVersion } from '@typeroll/shared';
 import { canUseAiChat } from '../../../../../lib/ai/organization-ai';
 import { canUseSiteAi } from '../../../../../lib/site-authority';
+import { chatLabels } from '../../../../../i18n';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../lib/interface-language';
 import { contentTypeOptions } from '../../../../../lib/content-type-options';
 import { contentTypeLabels } from '../../../../../components/ContentTypeChoice';
 
@@ -72,6 +74,7 @@ const globalBlocks = (await vstore.partials(orgId, siteId, versionId)).filter(pa
 const blockTemplates = await listBlockTemplates({ orgId, siteId });
 // The editor's AI panel follows the same rule as the AI chat page.
 const aiChatEnabled = canUseSiteAi(ctx) && await canUseAiChat({ orgId, siteId }, permission);
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
 
 // Set by the New page form when the title-derived slug was already in use.
 const requestedSlug = Astro.url.searchParams.get('slug_adjusted');
@@ -91,7 +94,7 @@ const readOnlyNotice = permission !== 'read' ? null : ctx.content_types?.length
   {page.content_mode === 'blocks' || recordOnly ? (
     <BlockPageEditor responsiveBreakpoints={editorSettings?.responsive_breakpoints} siteStyles={editorSettings?.styles ?? []} renderVersion={resolveRenderVersion(editorSettings?.render_version)} siteFonts={editorSettings?.fonts} siteColors={editorSettings?.colors} globalBlocks={globalBlocks} blockTemplates={blockTemplates} canManageBlockTypes={permission !== 'read' && !locked} structureLocked={locked} address={address} canWrite={permission !== 'read'} permission={permission} client:load siteId={siteId} page={page} contentType={contentType ?? undefined} workingCopy={workingCopy} previewUrl={previewUrl} previewOrigin={previewOrigin} liveUrl={liveUrl} visibility={visibility} lastDeployedAt={lastDeployedAt} />
   ) : (
-    <HtmlPageEditor client:load structureLocked={locked} canWrite={permission !== 'read'} permission={permission} siteId={siteId} aiChatEnabled={aiChatEnabled} ownPageOptional={Boolean(contentType && contentType.id !== 'page' && contentType.route_template)} contentTypeHasExcerpt={contentType?.fields.some(field => field.name === 'excerpt') ?? false} page={page} workingCopy={workingCopy} previewUrl={previewUrl} previewOrigin={previewOrigin} liveUrl={liveUrl} visibility={visibility} lastDeployedAt={lastDeployedAt} />
+    <HtmlPageEditor client:load structureLocked={locked} canWrite={permission !== 'read'} permission={permission} siteId={siteId} aiChatEnabled={aiChatEnabled} chatLabels={aiChatEnabled ? chatLabels(language) : undefined} ownPageOptional={Boolean(contentType && contentType.id !== 'page' && contentType.route_template)} contentTypeHasExcerpt={contentType?.fields.some(field => field.name === 'excerpt') ?? false} page={page} workingCopy={workingCopy} previewUrl={previewUrl} previewOrigin={previewOrigin} liveUrl={liveUrl} visibility={visibility} lastDeployedAt={lastDeployedAt} />
   )}
   {readOnlyNotice && (
     <div class="slug-adjusted-notice" role="status" id="read-only-notice" data-read-only-page>

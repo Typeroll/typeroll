@@ -3,13 +3,26 @@
 // the same caller, so both go through the same operations.
 
 import type { AstroCookies } from 'astro';
+import { interfaceLanguage, interfaceLanguageFromHeader, type InterfaceLanguage } from '@typeroll/shared';
 import { json, requireSiteAccess } from '../access';
 import { apiError, requireApiKey, type ApiContext } from '../api-auth';
+import { LANGUAGE_COOKIE } from '../interface-language';
 import type { ChatAnswer, ChatCaller } from './conversations';
 
 function portalOrigin(request: Request): string {
   return process.env.PORTAL_PUBLIC_URL?.replace(/\/+$/, '') ?? new URL(request.url).origin;
 }
+
+/**
+ * The language a request asks for, or nothing: the portal's own choice (its cookie mirrors the person's stored
+ * language), else the first offered language of Accept-Language, which is what the app sends. A request that
+ * names neither is answered in English, as the API always was.
+ */
+export function requestLanguage(request: Request, cookies?: AstroCookies): InterfaceLanguage | undefined {
+  return interfaceLanguage(cookies?.get(LANGUAGE_COOKIE)?.value) ?? interfaceLanguageFromHeader(request.headers.get('accept-language')) ?? undefined;
+}
+
+const withLanguage = (language: InterfaceLanguage | undefined): { language?: InterfaceLanguage } => (language ? { language } : {});
 
 export type CallerResult<Context = undefined> = { ok: true; caller: ChatCaller; context: Context } | { ok: false; response: Response };
 
@@ -19,7 +32,7 @@ export async function sessionCaller(input: { cookies: AstroCookies; params: Reco
   const { session, site, versionId, owner_org_id, permission, design, access } = guard.value;
   return { ok: true, context: undefined, caller: {
     userId: session.userId, orgId: owner_org_id, site, versionId, permission, design: permission === 'admin' || design,
-    siteMember: access === 'site_member', portalOrigin: portalOrigin(input.request),
+    siteMember: access === 'site_member', portalOrigin: portalOrigin(input.request), ...withLanguage(requestLanguage(input.request, input.cookies)),
   } };
 }
 
@@ -38,7 +51,7 @@ export async function apiCaller(request: Request, siteId: string | undefined): P
   }
   return { ok: true, context: ctx, caller: {
     userId: ctx.personalUserId, orgId: ctx.orgId, site: ctx.site, versionId: ctx.versionId, permission: ctx.permission,
-    design: ctx.permission === 'admin' || ctx.design === true, siteMember: ctx.access === 'site_member', portalOrigin: portalOrigin(request),
+    design: ctx.permission === 'admin' || ctx.design === true, siteMember: ctx.access === 'site_member', portalOrigin: portalOrigin(request), ...withLanguage(requestLanguage(request)),
   } };
 }
 

@@ -595,3 +595,35 @@ describe('opening a film upload', () => {
     expect(JSON.stringify(failed.body)).not.toContain('ECONNREFUSED');
   });
 });
+
+describe('a caller with a language', () => {
+  const anna = caller({ language: 'sv' });
+
+  it('is refused in that language with the same code, and in English without one', async () => {
+    const swedish = await readConversation(anna, 'missing-conversation');
+    expect(swedish).toEqual({ status: 404, body: { error: 'Konversationen finns inte.', code: 'conversation_not_found' } });
+    expect(await readConversation(caller(), 'missing-conversation')).toEqual({ status: 404, body: { error: 'No such conversation.', code: 'conversation_not_found' } });
+    expect((await listConversations(caller({ language: 'sv', permission: 'read' }))).body).toEqual({ error: 'Assistenten ändrar sajten, och det får du inte göra med din roll här.', code: 'insufficient_permission' });
+  });
+
+  it('gives the assistant and the second check that language, and reads the snapshot in it', async () => {
+    const id = await created(anna);
+    expect((await sendMessage(anna, id, msg())).status).toBe(202);
+    const { turn } = objectOf(id)!.sent[0]!;
+    expect(turn.prompt).toContain('The user reads Typeroll in Swedish.');
+    expect(turn).toMatchObject({ language: 'sv', text: 'Make the heading bigger' });
+    objectOf(id)!.snapshotValue = { id, status: 'idle', revision: 2, messages: [{ id: 'a1', role: 'assistant', text: '', error: 'Stopped.', error_code: 'stopped', created_at: 'now' }] };
+    expect(((await readConversation(anna, id)).body as { snapshot: ChatSnapshot }).snapshot.messages[0]!.error).toBe('Stoppad.');
+    expect(((await readConversation(caller(), id)).body as { snapshot: ChatSnapshot }).snapshot.messages[0]!.error).toBe('Stopped.');
+  });
+
+  it('names a conversation started with only a picture in that language', async () => {
+    const id = await created(anna);
+    await sendMessage(anna, id, { id: 'client-msg-0002', text: '', attachments: [{ cdn_url: 'https://media.test/a.jpg' }] });
+    expect((await record(id, anna))!.title).toBe('Bilaga');
+    const other = await created();
+    await sendMessage(caller(), other, { id: 'client-msg-0003', text: '', attachments: [{ cdn_url: 'https://media.test/a.jpg' }] });
+    expect((await record(other))!.title).toBe('Attachment');
+    expect(objectOf(other)!.sent[0]!.turn.prompt).not.toContain('The user reads Typeroll in');
+  });
+});

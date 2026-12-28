@@ -10,7 +10,7 @@
 
 import { TyperollClient } from '@typeroll/mcp-server/client';
 import { chatTools, chatToolWrites, type ChatTool } from '@typeroll/mcp-server/chat-tools';
-import { MAIN_VERSION_ID, paths, type SharePermission } from '@typeroll/shared';
+import { MAIN_VERSION_ID, paths, type InterfaceLanguage, type SharePermission } from '@typeroll/shared';
 import { ASSISTANT_MODEL, REVIEW_MODEL, modelProvider } from '../ai/models';
 import { MAX_VIEWED_TOTAL_BYTES, viewedAttachments, viewedMedia } from '../ai/chat-attachments';
 import { resolveProviderKey } from '../ai/organization-ai';
@@ -56,6 +56,9 @@ export interface TurnContext {
   reviewModel?: string;
   /** The message as the model is given it, and its pictures. */
   content: string;
+  /** What the person wrote, and their interface language when the request named one: the second check writes its remarks in that language. */
+  text?: string;
+  language?: InterfaceLanguage;
   attachments: ChatAttachmentRef[];
   /** The Organization has a key that makes pictures. */
   images?: boolean;
@@ -264,6 +267,8 @@ export function createChatHost(state: ChatHostState): ChatEngineHost {
         blockTypes: types && !types.isError ? types.text.slice(0, 12_000) : '',
         guidance: turn.guidance,
         htmlBlockAllowed: turn.htmlBlockAllowed,
+        ...(turn.text ? { userText: turn.text } : {}),
+        ...(turn.language ? { language: turn.language } : {}),
       }, { ...(turn.reviewModel ? { model: turn.reviewModel } : {}), used: usage => state.reviewed?.(usage) });
     },
 

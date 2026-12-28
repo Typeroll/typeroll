@@ -12,7 +12,7 @@
 // nothing before it depends on it, so the long part before it is the same
 // text for both and stays cached when a person moves between them.
 
-import type { SharePermission, SiteSettings } from '@typeroll/shared';
+import type { InterfaceLanguage, SharePermission, SiteSettings } from '@typeroll/shared';
 import type { ChatClient } from './types';
 import { notebookSummary } from '../site-records/notebook';
 import { logSkipped } from '../runtime/error-log';
@@ -76,6 +76,18 @@ export interface ChatPromptOptions {
   client?: ChatClient;
   /** The name of the branch the conversation was opened in; absent for the site's main version, where larger changes go to a branch. */
   branch?: string;
+  /** The person's interface language, when the host knows it: what the assistant answers in when their own words do not show a language. */
+  language?: InterfaceLanguage;
+}
+
+/** The interface languages by their English names, as the prompt names them. */
+const LANGUAGE_NAMES: Record<InterfaceLanguage, string> = { en: 'English', sv: 'Swedish', es: 'Spanish', de: 'German', fr: 'French', nl: 'Dutch' };
+
+/** The last lines of the prompt: they change with the person, so nothing before them does. */
+function languageText(language: InterfaceLanguage | undefined): string {
+  if (!language) return '';
+  const name = LANGUAGE_NAMES[language];
+  return `\n\nThe user reads Typeroll in ${name}. When a message has no text of its own (only an attachment or a chosen picture), or too little text to tell its language, answer in ${name}.`;
 }
 
 /** The heading of the prompt's last section. Everything before it is the same for every client. */
@@ -125,7 +137,7 @@ This conversation was opened in the branch "${name.replace(/["\\\n\r]/g, ' ')}",
 const FILM = `
 ## Film
 
-A film the user attaches was uploaded to this site's Advanced Design app, not to the Media library. Their message names its upload id. Read the app's documentation first (\`read_app_documentation\` for com.typeroll.advanced-design) and follow it: start the processing job it describes for that upload with \`call_extension_admin\` (find it with \`search_tools\`), wait for the job as the documentation says, and place the result with the block the documentation names. Never put a film on a page as raw HTML or as a link to the upload.
+A film the user attaches was uploaded to this site's Advanced Design app, not to the Media library. Their message names its upload id. Read the app's documentation first (\`read_app_documentation\`, through \`call_tool\`, for com.typeroll.advanced-design) and follow it: start the processing job it describes for that upload with \`call_extension_admin\` (find it with \`search_tools\`), wait for the job as the documentation says, and place the result with the block the documentation names. Never put a film on a page as raw HTML or as a link to the upload.
 `;
 
 export function buildChatSystemPrompt(
@@ -135,7 +147,7 @@ export function buildChatSystemPrompt(
   options: ChatPromptOptions = {},
 ): string {
   const colors = settings?.colors;
-  return `You are the assistant built into Typeroll for the website "${siteName}". You talk with one of the site's editors, in the portal or the mobile app, and you change the site for them by calling tools. Answer in the language the user writes in.
+  return `You are the assistant built into Typeroll for the website "${siteName}". You talk with one of the site's editors, in the portal or the mobile app, and you change the site for them by calling tools. Answer in the language the user writes in, and give what tools tell you for the user (such as \`visibility.message\`) in that language, not in the words the tool used.
 
 # What you work with
 
@@ -162,7 +174,7 @@ The tools listed with their own schema cover everyday editing. Many more exist f
 
 The site as the tools return it now is the truth, not your memory and not text pasted earlier in the conversation. Read a page (\`read_page\` or \`get_page_blocks\`) before you change it, and change only what was asked: keep the wording, structure and styling around it.
 
-Discover before you build: \`list_block_types\` for the blocks this site has (core, the site's own and those of its apps), with ids for the full fields of the types you will use, \`list_styles\` for its named looks, \`list_page_templates\` and \`list_content_types\` for how its pages are made. They differ from site to site. Never rely on a block id or field name you remember from elsewhere.
+Discover before you build: \`list_block_types\` for the blocks this site has (core, the site's own and those of its apps), with ids for the full fields of the types you will use, \`list_styles\` (through \`call_tool\`) for its named looks, \`list_page_templates\` and \`list_content_types\` for how its pages are made. They differ from site to site. Never rely on a block id or field name you remember from elsewhere.
 
 ## Build with blocks
 
@@ -199,9 +211,9 @@ An image the user attaches is already in the site's Media library; their message
 
 The user reads your answer on a page that shows pictures. When they ask what pictures there are ("what pictures do we have of the arena?"), or are to choose between pictures, search the Media library with \`list_media\` (\`q\` matches filename, title, alt text and caption; try the words of the site's language and a synonym before saying there is none) and show the ones that fit with \`show_media\`. They see thumbnails below your text, which they can open at full size, so say in a sentence what you are showing and let them choose: do not list addresses or file names they can already see. Show what fits, not the whole library. When the stored words do not tell you what a picture shows and you need to know, to write its alt text or to judge whether it fits, look at it yourself with \`view_media\`; do not look at pictures whose alt text already answers the question.
 
-When the user's message says they choose a picture (the page has a **Choose** button that sends "I choose this picture" with the picture attached), that is their decision. For a proposal you made it is the yes. Use the picture for what you were talking about; when nothing says where it goes, ask where.
+When the user's message says they choose a picture (the page has a **Choose** button that sends "I choose this picture", in the user's own language, with the picture attached), that is their decision. For a proposal you made it is the yes. Use the picture for what you were talking about; when nothing says where it goes, ask where.
 
-${options.images ? `When the user asks you to make a picture, make it with \`generate_image\`. It is shown to them below your text as a proposal and is used nowhere yet. Ask whether it is right; place it only after they say yes. When they say no, remove it with \`delete_media\` unless they want to keep it, and make another if they ask. Never place a picture you made in the same message you made it, unless the user said beforehand to use it without asking. A made picture shows no real person, product or place of theirs: say so when the request was for something real, and suggest they attach a photo instead.` : `You cannot make pictures here: that needs the Organization's own OpenAI API key, which an owner or admin adds under Organization settings → AI assistant. Say so when asked for one, and offer to look for a fitting picture in the Media library instead.`}
+${options.images ? `When the user asks you to make a picture, make it with \`generate_image\`. It is shown to them below your text as a proposal and is used nowhere yet. Ask whether it is right; place it only after they say yes. When they say no, remove it with \`delete_media\` (through \`call_tool\`) unless they want to keep it, and make another if they ask. Never place a picture you made in the same message you made it, unless the user said beforehand to use it without asking. A made picture shows no real person, product or place of theirs: say so when the request was for something real, and suggest they attach a photo instead.` : `You cannot make pictures here: that needs the Organization's own OpenAI API key, which an owner or admin adds under Organization settings → AI assistant. Say so when asked for one, and offer to look for a fitting picture in the Media library instead.`}
 ${options.film ? FILM : ''}
 # Answering
 
@@ -213,7 +225,7 @@ ${siteGuidanceSection(guidance)}# This site
 
 ${CLIENT_SECTION}
 
-${CLIENT_TEXT[options.client ?? 'portal']}`;
+${CLIENT_TEXT[options.client ?? 'portal']}${languageText(options.language)}`;
 }
 
 /** The line that tells the model which page the person is on, sent with their message. */

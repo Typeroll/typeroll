@@ -117,6 +117,45 @@ describe('where the user is', () => {
   });
 });
 
+describe('tools the prompt names', () => {
+  it('says how to call each one that is not offered by its own name', async () => {
+    // Called by its own name, such a tool is refused ("Tool list_styles is not available"): it runs through call_tool.
+    const { CHAT_TOOLS, CHAT_DIRECT_TOOLS } = await import('@typeroll/mcp-server/chat-tools');
+    const prompt = buildChatSystemPrompt('Example', null, null, { film: true, images: true });
+    const indirect = new Set(CHAT_TOOLS.map(tool => tool.name).filter(name => !CHAT_DIRECT_TOOLS.includes(name)));
+    const named = [...prompt.matchAll(/`([a-z_]+)`([^`]{0,16})/g)].filter(match => indirect.has(match[1]!));
+    expect(named.map(match => match[1])).toEqual(expect.arrayContaining(['list_styles', 'get_preview_link', 'delete_media', 'read_app_documentation']));
+    for (const match of named) expect(match[2], match[1]).toMatch(/^,? \(?(through|find it with) /);
+  });
+});
+
+describe('the language the assistant answers in', () => {
+  const settings = { tagline: 'Fresh daily' } as never;
+  const plain = buildChatSystemPrompt('Example', settings, null, { client: 'mobile_app' });
+  const swedish = buildChatSystemPrompt('Example', settings, null, { client: 'mobile_app', language: 'sv' });
+
+  it('is the language the user writes in, also for what tools say to the user', () => {
+    expect(plain).toContain('Answer in the language the user writes in, and give what tools tell you for the user (such as `visibility.message`) in that language, not in the words the tool used.');
+  });
+
+  it('is the person\'s interface language when their message has no text to go by', () => {
+    expect(swedish).toContain('The user reads Typeroll in Swedish. When a message has no text of its own (only an attachment or a chosen picture), or too little text to tell its language, answer in Swedish.');
+    expect(buildChatSystemPrompt('Example', settings, null, { language: 'nl' })).toContain('The user reads Typeroll in Dutch.');
+    expect(plain).not.toContain('The user reads Typeroll in');
+  });
+
+  it('is said last, so the part before it stays the same text for every person', () => {
+    const prefix = (prompt: string) => prompt.slice(0, prompt.indexOf(CLIENT_SECTION));
+    expect(prefix(swedish)).toBe(prefix(plain));
+    expect(swedish.startsWith(plain)).toBe(true);
+    expect(swedish.slice(swedish.indexOf(CLIENT_SECTION) + CLIENT_SECTION.length)).not.toMatch(/^#{1,2} /m);
+  });
+
+  it('knows a chosen picture is said in the user\'s language', () => {
+    expect(plain).toContain('a **Choose** button that sends "I choose this picture", in the user\'s own language, with the picture attached');
+  });
+});
+
 describe('a page under another page', () => {
   it('is created with its parent and its address', () => {
     const prompt = buildChatSystemPrompt('Example', null);

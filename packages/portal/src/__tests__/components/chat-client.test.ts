@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  coalesce, fileParts, httpUrl, initialConversation, isFilmAttachment, newMessagesChangingPage,
-  readableToolName, reconcileMessages, stepCount, uploadFilmParts,
+  answerParts, coalesce, fileParts, httpUrl, initialConversation, isFilmAttachment, newMessagesChangingPage,
+  reconcileMessages, uploadFilmParts,
   type FilmUploadTarget, type OptimisticMessage,
 } from '../../lib/chat/client';
 import type { ChatConversationSummary, ChatSnapshotMessage } from '../../lib/chat/types';
@@ -15,17 +15,28 @@ const conversation = (id: string, pageId?: string): ChatConversationSummary =>
   ({ id, title: id, status: 'idle', created_at: at, updated_at: at, ...(pageId ? { page_id: pageId } : {}) });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
-describe('readable tool names', () => {
-  it('turns a tool name into words', () => {
-    expect(readableToolName('update_block')).toBe('Update block');
-    expect(readableToolName('add_faq_schema')).toBe('Add faq schema');
-    expect(readableToolName('read-page')).toBe('Read page');
-    expect(readableToolName('')).toBe('Step');
+describe('tables in an answer', () => {
+  it('are split from the text around them', () => {
+    expect(answerParts('Here are the pages:\n\n| Sida | Adress |\n| --- | :---: |\n| Start | / |\n| Kontakt | /kontakt |\n\nAnything else?')).toEqual([
+      { kind: 'text', text: 'Here are the pages:' },
+      { kind: 'table', header: ['Sida', 'Adress'], rows: [['Start', '/'], ['Kontakt', '/kontakt']] },
+      { kind: 'text', text: 'Anything else?' },
+    ]);
   });
 
-  it('counts steps', () => {
-    expect(stepCount(1)).toBe('1 step');
-    expect(stepCount(3)).toBe('3 steps');
+  it('give every row the header\'s number of cells and keep an escaped bar', () => {
+    expect(answerParts('| A | B |\n|---|---|\n| 1 |\n| 1 | 2 | 3 |\n| a \\| b | c |')).toEqual([
+      { kind: 'table', header: ['A', 'B'], rows: [['1', ''], ['1', '2'], ['a | b', 'c']] },
+    ]);
+  });
+
+  it('leave text that is not a whole table as text', () => {
+    expect(answerParts('Plain text.')).toEqual([{ kind: 'text', text: 'Plain text.' }]);
+    // Still being written: no row of dashes yet.
+    expect(answerParts('| Sida | Adress |')).toEqual([{ kind: 'text', text: '| Sida | Adress |' }]);
+    expect(answerParts('| A | B |\n| --- |')).toEqual([{ kind: 'text', text: '| A | B |\n| --- |' }]);
+    expect(answerParts('a | b\n--- | ---')).toEqual([{ kind: 'text', text: 'a | b\n--- | ---' }]);
+    expect(answerParts('')).toEqual([]);
   });
 });
 

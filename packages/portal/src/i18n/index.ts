@@ -18,3 +18,8 @@ export type Translator = (key: MessageKey, values?: Readonly<Record<string, stri
 export function translator(language: InterfaceLanguage): Translator {
   return (key, values) => translate(PORTAL_CATALOGS, language, key, values);
 }
+
+/** The chat's messages in a language, for the chat component's `labels` (./chat.ts). */
+export function chatLabels(language: InterfaceLanguage): { language: InterfaceLanguage; messages: Catalog } {
+  return { language, messages: Object.fromEntries(Object.entries(PORTAL_CATALOGS[language]).filter(([key]) => key.startsWith('chat.'))) };
+}
