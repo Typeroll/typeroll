@@ -679,12 +679,12 @@ describe('an event stream opened with an access token', () => {
       else if (ending === 'disabled') await getStore().updateDoc('auth_user/person', { disabled: true });
       else await getStore().updateDoc('auth_user/person', { credentialsValidAfter: new Date(Date.now() + 1000).toISOString() });
       await vi.advanceTimersByTimeAsync(STREAM_CREDENTIAL_CHECK_MS + 1000);
-      await settle();
-      // The source was cancelled with the stream: nothing more can be sent through it.
-      expect(() => push('event: change\ndata: {"secret":"after"}\n\n')).toThrow();
+      // The check reads real files, so the end is awaited instead of counted in turns of the loop.
       const next = await reader.read();
       expect(next.done, ending).toBe(true);
       expect(next.value).toBeUndefined();
+      // The source was cancelled with the stream: nothing more can be sent through it.
+      expect(() => push('event: change\ndata: {"secret":"after"}\n\n')).toThrow();
     }
   });
 
