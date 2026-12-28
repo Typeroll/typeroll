@@ -77,14 +77,17 @@ Open the authorization endpoint in the system browser (an
 A request with anything else answers 400 and never redirects. The person signs
 in, or creates an account, on Typeroll's own sign-in page (on Typeroll Cloud,
 at the identity provider) and sees **Sign in to the Typeroll app?** with the
-device's name. **Allow** returns to
+device's name and a reminder to continue only if they started it from the app
+on that device. **Sign in** returns to
 `typerollmobile://oauth?code=…&state=…`; **Cancel** returns
 `error=access_denied`. A person whose sign-in is more than ten minutes old
 confirms their password first. A person without any Organization can sign in
 too.
 
 Exchange the code within ten minutes at the token endpoint
-(`application/x-www-form-urlencoded` or JSON):
+(`application/x-www-form-urlencoded` or JSON). A device is signed in once per
+`device_id`: when two sign-ins of the same `device_id` are exchanged at the
+same moment, one gets tokens and the other `invalid_grant`.
 
 ```http
 POST /api/mcp/oauth/token
@@ -135,13 +138,19 @@ was used longest ago.
 - An event stream (`…/chat/conversations/{id}/events`) opened with an access
   token is closed by the server when that token expires. Reconnect with a
   fresh token; the conversation's snapshot has everything that was missed.
+  The server also checks the device every 30 seconds while the stream is open
+  and closes it when the device was signed out or the account lost access, so
+  a stream that ends may be followed by `401`: refresh, and sign in again when
+  the refresh answers `invalid_grant`.
 
 Refusals follow OAuth: `400` with `{ "error", "error_description" }`.
 `invalid_grant` means the code or refresh token cannot be used (wrong
 verifier, used before, the device was signed out, the password changed, the
 account lost access): sign in again. `invalid_target` means `resource` names
 another server, `invalid_request` a missing field, `unsupported_grant_type`
-another grant, and `429` too many requests. On `/api/v1`, `401` with
+another grant, and `429` too many requests: wait the seconds in `Retry-After`
+and send the same request again. A device may refresh ten times a minute,
+counted for that device alone, whatever address it uses. On `/api/v1`, `401` with
 `Invalid or revoked token` means the same as `invalid_grant` once a refresh
 has failed.
 
@@ -160,9 +169,12 @@ answer is 200 also for a token that was already invalid
 address.
 
 A device is also signed out when the person selects **Sign out** beside it in
-the portal, changes or resets their password, has their account disabled or
-deleted, or, with an OpenID Connect provider that sends back-channel logout,
-signs out there ([self-hosting](../../guides/self-hosting/#openid-connect-sign-in-optional)).
+the portal, changes or resets their password, or has their account disabled or
+deleted. With an OpenID Connect provider that sends back-channel logout, a
+logout of the whole account there (sign out everywhere, a password reset, a
+disabled or deleted account) signs out every device; signing out of one
+browser leaves devices signed in
+([self-hosting](../../guides/self-hosting/#openid-connect-sign-in-optional)).
 
 ## The person's own account
 
@@ -208,10 +220,20 @@ An account is never deleted through the API. The app opens
   signed-in person types their email address, confirms their password when
   their sign-in is more than ten minutes old, and the account is deleted: every
   session, device, personal token and AI connection ends, their memberships
-  are removed, and the account with its logins is erased. What they made stays
-  with the Organization. The only owner of an Organization is refused until
-  another member is an owner.
+  are removed, and the account with its logins is erased. The only owner of an
+  Organization is refused before anything changes, until another member is an
+  owner.
 - With provider-only sign-in the account belongs to the identity provider.
   Set `OIDC_SIGNIN_ACCOUNT_DELETION_URL` (HTTPS) to the provider's page; it is
   answered as `account_deletion_url`, and the provider reports the deletion to
-  Typeroll ([self-hosting](../../guides/self-hosting/#when-a-person-deletes-their-account-at-the-provider)).
+  Typeroll ([self-hosting](../../guides/self-hosting/#events-from-the-provider)).
+
+What stays after an account is deleted belongs to the Organization, not to the
+account:
+
+- Content the person made or changed, and the history and audit log entries
+  that name them by their account id (and, where an entry stored it, their
+  name or email address at the time).
+- Their conversations with the assistant. They stay with the Site version
+  they were held in, nobody else can open them, and they are erased with that
+  version or Site. Delete them in the Site first to remove them sooner.

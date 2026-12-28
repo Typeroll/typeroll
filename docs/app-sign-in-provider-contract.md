@@ -4,76 +4,122 @@ For the team that runs the OpenID Connect provider of an installation with
 provider-only sign-in (`ACCESS_PROVIDER_MODE=enforce`). The app's own contract
 is public: `packages/docs-site/src/content/docs/technical/app-sign-in.mdx`.
 Nothing here names a particular provider; Core has no provider-specific code.
+Every name a provider chooses is a setting of the installation.
 
 ## What already works
 
 The Typeroll app signs in through Typeroll's authorization endpoint in the
 system browser. Typeroll's sign-in page sends the person to the provider as
 for any other portal sign-in, account creation included (`prompt=create` with
-`OIDC_SIGNIN_SIGNUP=on`). The provider sees an ordinary portal sign-in.
+`OIDC_SIGNIN_SIGNUP=on`).
 
-## Back-channel logout also signs out devices
+## Telling an app sign-in from a browser sign-in
+
+Set `OIDC_SIGNIN_APP_PARAM` on the portal to one `name=value` pair, for
+example `surface=app`. Typeroll then adds that parameter to the authorization
+request it sends to the provider when the sign-in returns to the app's
+approval page, and to no other sign-in. Unset, nothing is added.
+
+- The name is lower-case letters, digits and underscores and is not a standard
+  authorization parameter (`prompt`, `resource`, `state`, `scope` and so on);
+  the value is letters, digits, dots, hyphens and underscores. Anything else
+  stops the portal at startup.
+- Typeroll alone sets it. A browser cannot send it, change it or ask for
+  another value: every authorization parameter from a request is refused,
+  except `prompt=create` with `OIDC_SIGNIN_SIGNUP=on`.
+- It is a plain query parameter, not signed. It says that the browser sign-in
+  was started to approve a device of the app, which anyone can start. Use it
+  as a label in a session list, never as proof of anything.
+
+## Back-channel logout and app devices
 
 `POST /api/auth/backchannel-logout` (unchanged address and token rules, see
-the self-hosting guide). From Core 0.3.179:
+the self-hosting guide).
 
-- `sub` alone: every session and every app device of the person ends.
-- `sid` (with or without `sub`): the sessions of that provider session end,
-  and the app devices that were signed in from a browser session of that
-  provider session. Typeroll records the ID token's `sid` on the device when
-  the person approves it. When no session recorded the `sid`, the devices
-  that recorded no `sid` end too, as the sessions do.
+- A logout token **with `sid`** ends the Typeroll sessions of that provider
+  session. App devices stay signed in.
+- A logout token **with `sub` and no `sid`** ends every session of the person
+  and signs out every app device of the person.
 
-So a provider that wants "sign out everywhere" to reach the app sends `sub`
-without `sid`; a provider that sends `sid` on an ordinary browser sign-out
-signs out only the devices approved in that browser session.
+So an ordinary sign-out of one browser session sends `sid`; sign out
+everywhere, a password reset, a disabled account, an administrator ending all
+sessions and a deleted account send `sub` alone.
 
-## Report a deleted account
+## Access events
+
+One address receives the provider's events:
 
 ```http
-POST https://<portal host>/api/access-provider/account-events
+POST https://<portal host>/api/access-provider/access-events
 Content-Type: application/x-www-form-urlencoded
 
-request_token=<JWT>
+event_token=<JWT>
 ```
 
 Server to server: no cookie, no `Origin`. The JWT is signed with a key from
 the provider's `jwks_uri`, with an algorithm from
-`id_token_signing_alg_values_supported`, exactly as the request token of
-`POST /api/access-provider/sites`:
+`id_token_signing_alg_values_supported`.
 
-| Part         | Value                                                              |
-| ------------ | ------------------------------------------------------------------ |
-| header `typ` | `provider-request+jwt`                                             |
-| `iss`        | the issuer (`OIDC_SIGNIN_ISSUER`)                                  |
-| `aud`        | Typeroll's client id (`OIDC_SIGNIN_CLIENT_ID`)                     |
-| `iat`        | now; at most five minutes old (60 seconds of skew)                 |
-| `exp`        | optional; not passed                                               |
-| `jti`        | unique; a token acts once                                          |
-| `events`     | `{ "urn:typeroll:event:account-deleted": { "sub": "<subject>" } }` |
+| Part         | Value                                                         |
+| ------------ | ------------------------------------------------------------- |
+| header `typ` | `access-event+jwt`                                            |
+| `iss`        | the issuer (`OIDC_SIGNIN_ISSUER`)                             |
+| `aud`        | Typeroll's client id (`OIDC_SIGNIN_CLIENT_ID`)                |
+| `iat`        | now; at most five minutes old (60 seconds of skew)            |
+| `exp`        | required; not passed (two minutes after `iat` is expected)    |
+| `jti`        | unique; a token acts once                                     |
+| `events`     | exactly one member, named by one of the two event names below |
 
-`sub` inside the event is the `sub` of the person's ID tokens. A logout token
-is not accepted here, and this token is not accepted as a logout token.
+The event names are settings of the portal, each a URI. An event whose
+setting is unset is refused; with both unset the address answers 404.
+
+| Setting                                 | Event content                                   | What Typeroll does                                                                                                                                     |
+| --------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ACCESS_PROVIDER_EVENT_ACCESS_CHANGED`  | `{ "organization_id", "account_id"?, "kind"? }` | Drops the access answers it kept. With `account_id` (the `sub`): that person's. Without: everyone's in that Organization. The next request asks again. |
+| `ACCESS_PROVIDER_EVENT_ACCOUNT_DELETED` | `{ "account_id" }` (the `sub` of the ID tokens) | Removes the account here: every device, personal token and AI connection stops, sessions and logins are deleted, then the user record.                 |
+
+`kind` (`grant`, `membership`, `activation`, `subscription`) is accepted and
+not used: every kind drops the same answers. `organization_id` is the
+provider's own id; Typeroll finds its Organization through the access
+provider, and drops every kept answer when it cannot.
+
+A logout token is not accepted here, and an event token is not accepted as a
+logout token or as the request token of `POST /api/access-provider/sites`
+(which keeps `request_token` and `provider-request+jwt`).
 
 Answers (`Cache-Control: no-store`, JSON):
 
-| Status | Body                                      | Meaning                                                    |
-| ------ | ----------------------------------------- | ---------------------------------------------------------- |
-| 200    | `{ "deleted": true }`                     | The account and everything that acts for it are gone.      |
-| 200    | `{ "deleted": false }`                    | No account here has that subject (also a repeated report). |
-| 400    | `{ "error", "code": "invalid_request" }`  | Not a valid, unused request token for this event.          |
-| 503    | `{ "code": "account_event_unavailable" }` | Not completed. Send it again (the same token is accepted). |
-| 404    |                                           | The installation has no provider-only sign-in.             |
+| Status | Body                                        | Meaning                                                      |
+| ------ | ------------------------------------------- | ------------------------------------------------------------ |
+| 200    | `{ "accepted": true, "dropped": <number> }` | Access changed: handled.                                     |
+| 200    | `{ "accepted": true, "deleted": true }`     | Account deleted: the account here is gone.                   |
+| 200    | `{ "accepted": true, "deleted": false }`    | No account here has that subject (also a repeated report).   |
+| 400    | `{ "error", "code": "invalid_request" }`    | Not a valid, unused event token with one configured event.   |
+| 503    | `{ "code": "access_event_unavailable" }`    | Not completed. `Retry-After: 2`; the same token is accepted. |
+| 404    |                                             | No provider-only sign-in, or no event name configured.       |
 
-What Typeroll does: stops every delegated credential of the person (devices,
-personal tokens, AI connections), removes the membership records it still
-stores, deletes sessions, logins and the user record. Before the user record
-goes, Typeroll calls the access provider's `forget` for the person; it must
-answer success for a person the provider has already deleted, otherwise the
-event answers 503 and the account stays here without access.
+### Removing a deleted account
 
-Send the event after the account is deleted at the provider, and retry on 503
-or a network error.
+Before the user record goes, Typeroll calls the access provider's `forget`
+for the person. For a deletion the provider itself reported, a failing
+`forget` (the provider answers that the account is already gone) does not
+stop the removal: it is logged and the account is removed here anyway.
+
+### When an event is lost
+
+Events are a shortcut, never the only protection.
+
+- **Access changed.** Typeroll keeps an access answer for at most 30 seconds.
+  Without the event, a change takes effect within that time. With it, the
+  server that received it asks again at once; another server of the same
+  installation may still use its own copy for up to 30 seconds.
+- **Account deleted.** The provider's back-channel logout for the deleted
+  account (`sub` without `sid`) ends every session and signs out every app
+  device, and the access provider refuses the person from then on, so nobody
+  acts for the account. Personal tokens and AI connections stop with the
+  account's access. What stays without the event is the unused account record
+  in Typeroll (email address, name, login). Nothing removes it automatically:
+  send the event again, or let an operator remove the account.
 
 ## The page where a person deletes their account
 
@@ -82,15 +128,11 @@ page. Typeroll answers it as `mobile_app.account_deletion_url` in
 `GET /api/version` and `GET /api/v1/account`, and links to it from
 `/account/delete`. The app opens it in the browser.
 
-## Not built: naming the app in the provider's session list
+## Settings on the portal, together
 
-Typeroll's authorization request to the provider is a plain URL (code, PKCE,
-nonce, the static `resource`), not a signed request object, and per-request
-parameters other than `prompt=create` are refused
-(`refuseAuthorizationParams` in
-`packages/portal/src/lib/identity/portal-auth.ts`). A label such as "signed in
-from the app" would be added there, as a configured parameter name that the
-sign-in page sets when it was opened by the app's authorization request
-(`packages/portal/src/pages/login.astro`, `next=/mcp/consent…` with the
-built-in client). It waits for the provider to confirm the parameter's name
-and that an unsigned value is acceptable.
+| Setting                                 | Example                             |
+| --------------------------------------- | ----------------------------------- |
+| `OIDC_SIGNIN_APP_PARAM`                 | `surface=app`                       |
+| `OIDC_SIGNIN_ACCOUNT_DELETION_URL`      | `https://id.example.com/account`    |
+| `ACCESS_PROVIDER_EVENT_ACCESS_CHANGED`  | `urn:example:event:access-changed`  |
+| `ACCESS_PROVIDER_EVENT_ACCOUNT_DELETED` | `urn:example:event:account-deleted` |
