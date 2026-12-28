@@ -73,8 +73,17 @@ const STATES: readonly AccessInvitation['state'][] = ['pending', 'accepted', 're
 const EMAIL_STATES: readonly AccessInvitation['email_status'][] = ['sent', 'failed', 'unknown', 'pending'];
 
 /** The roles people can be invited with, or null when the provider does not take invitations from Core. */
-export async function invitationRoles(): Promise<AccessInvitationRole[] | null> {
-  return (await accessProviderDescription())?.invitations?.roles ?? null;
+export async function invitationRoles(language?: string): Promise<AccessInvitationRole[] | null> {
+  const roles = (await accessProviderDescription())?.invitations?.roles ?? null;
+  return roles && language ? roles.map(role => roleInLanguage(role, language)) : roles;
+}
+
+/** A role with its name and description in `language`, where the provider gave them; else as it is. */
+export function roleInLanguage(role: AccessInvitationRole, language: string): AccessInvitationRole {
+  const words = role.translations?.[language];
+  const text = (value: unknown) => typeof value === 'string' && value.trim() ? value : null;
+  if (!words || typeof words !== 'object') return role;
+  return { ...role, name: text(words.name) ?? role.name, ...(text(words.description) ?? role.description ? { description: text(words.description) ?? role.description } : {}) };
 }
 
 /**

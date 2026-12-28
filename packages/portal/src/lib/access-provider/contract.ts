@@ -265,6 +265,11 @@ export interface AccessInvitationRole {
   id: string;
   name: string;
   description?: string;
+  /**
+   * Optional: the name and description in other interface languages, by language code (`sv`, `es`, `de`, `fr`,
+   * `nl`). Core shows the person's language when it is here, else `name` and `description`.
+   */
+  translations?: Record<string, { name?: string; description?: string }>;
   /** False: an external member (a client), limited to the Sites of the group. */
   internal: boolean;
   /**

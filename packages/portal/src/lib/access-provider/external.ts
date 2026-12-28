@@ -27,7 +27,7 @@ import { ACCOUNT_DELETED_AT_PROVIDER, providerNoLongerKnows } from './unlinked';
 import { fallBack, logSkipped } from '../runtime/error-log';
 import { joinOwn, RequestOwned } from '../runtime/request-owned';
 import { randomUUID } from 'node:crypto';
-import { isOrganizationRole, paths, type MemberRole, type Organization, type Site } from '@typeroll/shared';
+import { isInterfaceLanguage, isOrganizationRole, paths, type MemberRole, type Organization, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { PORTAL_AUTH_PREFIX } from '../identity/constants';
 import type { OrganizationChoice } from '../organization-session';
@@ -398,9 +398,23 @@ function invitationRoles(value: unknown): AccessInvitationRole[] | null {
       id: role.id, name: role.name.trim().slice(0, 80), internal: role.internal,
       ...(typeof role.description === 'string' && role.description.trim() ? { description: role.description.trim().slice(0, 300) } : {}),
       ...(role.content_limited === true ? { content_limited: true } : {}),
+      ...roleTranslations(role.translations),
     });
   }
   return roles.length ? roles : null;
+}
+
+/** A role's words in other interface languages: known language codes and bounded text only. */
+function roleTranslations(value: unknown): Pick<AccessInvitationRole, 'translations'> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const translations: NonNullable<AccessInvitationRole['translations']> = {};
+  for (const [language, words] of Object.entries(value as Record<string, { name?: unknown; description?: unknown } | null>)) {
+    if (!isInterfaceLanguage(language) || !words || typeof words !== 'object') continue;
+    const name = typeof words.name === 'string' && words.name.trim() ? words.name.trim().slice(0, 80) : null;
+    const description = typeof words.description === 'string' && words.description.trim() ? words.description.trim().slice(0, 300) : null;
+    if (name || description) translations[language] = { ...(name ? { name } : {}), ...(description ? { description } : {}) };
+  }
+  return Object.keys(translations).length ? { translations } : {};
 }
 
 /** A provider's word for an access group as Core shows it, or null when it is not two usable words. */
