@@ -340,7 +340,9 @@ width?, height? }]`, where `kind` is `video` or `poster`) and a `block` that
 `{ available, code?, max_bytes, content_types }` without starting anything, and
 each Site of `GET /api/v1/sites` says the same as `can.films`. Refusals carry a
 `code`: 403 `film_admin_required` (not a Site administrator), 409
-`film_app_required` (the Site has no Advanced Design app), 415
+`film_app_required` (the Site has no Advanced Design app) or
+`film_storage_required` (the Media library takes no uploads now, see the upload
+status above; asked before anything is sent), 415
 `unsupported_film_type`, 413 `film_too_large`, 400 `filename_required` or
 `film_upload_invalid`, 404 `film_job_not_found`, and the app's own refusal
 passed on as `film_upload_refused` or `film_processing_refused` (for example

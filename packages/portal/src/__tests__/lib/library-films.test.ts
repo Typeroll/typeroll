@@ -4,6 +4,8 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const storage = vi.hoisted(() => ({ enabled: true }));
+vi.mock('../../lib/datastore', async importOriginal => ({ ...await importOriginal<object>(), getStore: () => ({ getDoc: async () => ({ id: 'site', publishing_mode: 'static' }) }) }));
 const mocks = vi.hoisted(() => ({
   installations: [] as any[],
   version: null as any,
@@ -15,6 +17,7 @@ vi.mock('../../lib/app-records/load', () => ({ enabledInstallations: async () =>
 vi.mock('../../lib/extensions/resolution', () => ({ resolveExtensionVersion: async () => ({ version: mocks.version }) }));
 vi.mock('../../lib/extensions/native-admin', () => ({ approvedNativeAdmin: async () => mocks.approved }));
 vi.mock('../../lib/extensions/auth', async importOriginal => ({ ...await importOriginal<object>(), signDelegatedExtensionToken: mocks.signed, extensionIssuer: () => 'https://cms.example.org' }));
+vi.mock('../../lib/media/upload-status', () => ({ mediaUploadStatus: async () => ({ enabled: storage.enabled }) }));
 vi.mock('../../lib/extensions/admin-request', async importOriginal => ({ ...await importOriginal<object>(), requestApprovedAdmin: mocks.request }));
 
 import { createHash } from 'node:crypto';
@@ -67,6 +70,18 @@ describe('who may send a film', () => {
     expect(await libraryFilmAvailability(admin)).toEqual({ available: false, code: 'film_app_required' });
     // Whoever is not an administrator is told that, with or without the app.
     expect(await libraryFilmAvailability(editor)).toEqual({ available: false, code: 'film_admin_required' });
+  });
+
+  it('is refused before anything is sent when the library cannot take uploads', async () => {
+    storage.enabled = false;
+    try {
+      expect(await libraryFilmAvailability(admin)).toEqual({ available: false, code: 'film_storage_required' });
+      expect(await refusal(openLibraryFilm(admin, film))).toEqual({ status: 409, code: 'film_storage_required' });
+      expect(mocks.request).not.toHaveBeenCalled();
+      // A film already sent can still be followed.
+      mocks.request.mockResolvedValueOnce({ status: 200, data: { job: appJob() } });
+      expect((await readLibraryFilmJob(admin, JOB)).id).toBe(JOB);
+    } finally { storage.enabled = true; }
   });
 
   it('refuses every operation the same way, before the app is asked', async () => {
