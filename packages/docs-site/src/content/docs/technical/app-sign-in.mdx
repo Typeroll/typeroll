@@ -208,8 +208,9 @@ A device is also signed out when the person selects **Sign out** beside it in
 the portal, changes or resets their password, or has their account disabled or
 deleted. With an OpenID Connect provider that sends back-channel logout, a
 logout of the whole account there (sign out everywhere, a password reset, a
-disabled or deleted account) signs out every device; signing out of one
-browser leaves devices signed in
+disabled or deleted account) signs out every device, and ending the session
+the provider lists for the app signs out the device that was approved in it;
+signing out of one browser leaves devices signed in
 ([self-hosting](../../guides/self-hosting/#openid-connect-sign-in-optional)).
 
 ## The person's own account

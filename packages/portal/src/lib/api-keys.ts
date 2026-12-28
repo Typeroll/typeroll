@@ -544,6 +544,12 @@ export interface MobileDeviceRecord {
    * device.
    */
   pending_until?: string | null;
+  /**
+   * The identity provider's session (`sid`) of the browser sign-in that approved the device, when it had one.
+   * Kept on the device, so it is found also after that browser session is gone. Used only when the provider
+   * ends that session as an app session (identity/oidc-logout.ts). Never shown.
+   */
+  oidc_sid?: string;
 }
 
 /** Which connection is the one sign-in of a device (`hash`): claimed atomically when the app exchanges its code. */
@@ -554,7 +560,7 @@ interface DeviceSlot { connection_id: string; claimed_at: string }
  * The connection of a device being signed in, created when the person
  * approves. It has no limits: the app has exactly the person's own access.
  */
-export async function createMobileDevice(userId: string, device: { hash: string; name: string; platform?: 'ios' | 'android' | null }, pendingMs: number): Promise<NewKey> {
+export async function createMobileDevice(userId: string, device: { hash: string; name: string; platform?: 'ios' | 'android' | null; oidcSid?: string | null }, pendingMs: number): Promise<NewKey> {
   const key = generateNewKey();
   const now = Date.now();
   const createdAt = new Date(now).toISOString();
@@ -568,6 +574,7 @@ export async function createMobileDevice(userId: string, device: { hash: string;
   await store.setDoc(`${personalConnectionsPath(userId)}/${key.prefix}`, {
     name: device.name.slice(0, 80), created_at: createdAt, kind: 'mobile_app', device_hash: device.hash,
     ...(device.platform ? { platform: device.platform } : {}),
+    ...(device.oidcSid ? { oidc_sid: device.oidcSid.slice(0, 512) } : {}),
     pending_until: pendingUntil,
   });
   await store.setDoc(paths.apiKeyLookupEntry(key.prefix), {
@@ -628,8 +635,9 @@ export async function activateMobileDevice(userId: string, prefix: string, limit
 }
 
 /** Sign out every device of the person, approvals not completed yet included. Returns how many ended. */
-export async function revokeMobileDevices(userId: string): Promise<number> {
-  const devices = (await listPersonalConnections(userId)).filter(entry => entry.kind === 'mobile_app' && !entry.revoked_at);
+export async function revokeMobileDevices(userId: string, only?: { oidcSid: string }): Promise<number> {
+  // `only`: the devices approved in that provider session, by an exact match; a device that recorded none stays.
+  const devices = (await listPersonalConnections(userId)).filter(entry => entry.kind === 'mobile_app' && !entry.revoked_at && (!only || (!!only.oidcSid && entry.oidc_sid === only.oidcSid)));
   for (const device of devices) await revokePersonalConnection(userId, device.id);
   return devices.length;
 }

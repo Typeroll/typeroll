@@ -17,7 +17,8 @@ import { validRedirectUri } from '../../lib/mcp-consent';
 const session = vi.hoisted(() => ({
   value: { userId: 'person', email: 'person@example.test', orgId: 'org', authSource: 'account', signedInAtMs: Date.now() } as Record<string, unknown> | null,
 }));
-vi.mock('../../lib/auth', () => ({ getSession: async () => session.value && { ...session.value } }));
+const providerSession = vi.hoisted(() => ({ sid: null as string | null }));
+vi.mock('../../lib/auth', () => ({ getSession: async () => session.value && { ...session.value }, currentProviderSessionId: async () => providerSession.sid }));
 
 const { POST: complete } = await import('../../pages/api/mcp/oauth/complete');
 const { POST: tokenRoute } = await import('../../pages/api/mcp/oauth/token');
@@ -27,6 +28,7 @@ const { POST: registerClient } = await import('../../pages/api/mcp/oauth/registe
 const { GET: metadata } = await import('../../pages/.well-known/oauth-authorization-server');
 const { POST: hostedMcp } = await import('../../pages/api/mcp/index');
 const { GET: version } = await import('../../pages/api/version');
+const { GET: devicesRoute } = await import('../../pages/api/v1/account/devices/index');
 const { GET: appleAssociation } = await import('../../pages/.well-known/apple-app-site-association');
 const { GET: assetLinks } = await import('../../pages/.well-known/assetlinks.json');
 const { GET: appLinkPage } = await import('../../pages/mobile-app/oauth');
@@ -77,7 +79,7 @@ async function signIn(fields: Record<string, string> = {}): Promise<Tokens> {
 }
 const reads = async (token: string) => (await requireAnyApiKey(api('/api/v1/organizations', token))).ok;
 
-afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
+afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); providerSession.sid = null; });
 
 beforeEach(async () => {
   makeTmpFixtures(); await resetDatastore();
@@ -398,6 +400,20 @@ describe('the access token on the REST API', () => {
     expect(write.ok).toBe(false);
     const elsewhere = await requireAnyApiKey(api('/api/v1/access', limited.token, 'other'));
     expect(!elsewhere.ok && elsewhere.response.status).toBe(403);
+  });
+});
+
+describe('the provider session that approved a device', () => {
+  it('is recorded on the device and never shown', async () => {
+    providerSession.sid = 'op-session-1';
+    const first = await signIn();
+    providerSession.sid = null;
+    const second = await signIn({ device_id: 'another-device-0123456789' });
+    const records = await listPersonalConnections('person') as Array<{ id: string; oidc_sid?: string }>;
+    expect(records.find(record => record.id === first.device!.id)?.oidc_sid).toBe('op-session-1');
+    expect(records.find(record => record.id === second.device!.id)).not.toHaveProperty('oidc_sid');
+    const listed = await (devicesRoute as (context: never) => Promise<Response>)({ request: api('/api/v1/account/devices', first.access_token) } as never);
+    expect(JSON.stringify(await listed.json())).not.toContain('op-session-1');
   });
 });
 

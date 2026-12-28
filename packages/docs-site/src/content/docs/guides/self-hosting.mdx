@@ -733,7 +733,13 @@ provider account is `sub`, password sessions included. From Core 0.3.179 a
 token with `sub` and no `sid`, a logout of the whole account, also signs out
 the person's devices signed in with the
 [Typeroll app](../../technical/app-sign-in/). A token with `sid`, one browser
-signing out, leaves them signed in. It ends nothing else: personal API
+signing out, leaves them signed in, with one exception: when
+`OIDC_SIGNIN_APP_PARAM` is set and the token carries that name and value as a
+top-level claim (for example `"surface": "app"`) together with `sub`, the
+provider ended the session it listed for the app, and Typeroll also signs out
+the person's devices that were approved in that provider session. Typeroll
+keeps the `sid` on the device for this, so it works after the approving
+browser session has ended here. It ends nothing else: personal API
 tokens, Organization and Site API keys and MCP/OAuth connections stay. The
 answer is 200, also when no session matched, or 400 with
 `{ "error": "invalid_request", "error_description": "…" }`; without OpenID

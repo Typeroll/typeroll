@@ -158,6 +158,12 @@ export interface LogoutClaims {
   sub: string | null;
   sid: string | null;
   jti: string;
+  /**
+   * The token carries the installation's app parameter (OIDC_SIGNIN_APP_PARAM) as a top-level claim with
+   * exactly the configured value: the provider ended a session it had labelled as the Typeroll app's.
+   * Always false without the setting.
+   */
+  appSession: boolean;
 }
 
 /**
@@ -210,7 +216,7 @@ export async function signedFormField(request: Request, field: string): Promise<
  */
 export async function verifyLogoutToken(
   token: string,
-  { issuer, clientId, endpoints, now = Date.now() }: { issuer: string; clientId: string; endpoints: OidcLogoutEndpoints; now?: number },
+  { issuer, clientId, endpoints, now = Date.now(), appParam }: { issuer: string; clientId: string; endpoints: OidcLogoutEndpoints; now?: number; appParam?: { name: string; value: string } },
 ): Promise<LogoutClaims | string> {
   const verified = await verifyProviderToken(token, { issuer, clientId, endpoints, now });
   if (typeof verified === 'string') return verified;
@@ -228,14 +234,16 @@ export async function verifyLogoutToken(
   const sid = text(payload.sid);
   if (('sub' in payload && !sub) || ('sid' in payload && !sid)) return 'the sub or sid claim is not valid';
   if (!sub && !sid) return 'the token names neither sub nor sid';
-  return { sub, sid, jti };
+  // Read from the verified payload only, own property, a string equal to the configured value.
+  const appSession = !!appParam && Object.hasOwn(payload, appParam.name) && payload[appParam.name] === appParam.value;
+  return { sub, sid, jti, appSession };
 }
 
 /**
  * Signs out every device of the Typeroll app of a person (lib/api-keys.ts revokeMobileDevices).
  * Passed in by the route, since this module imports nothing that imports portal-auth.ts.
  */
-export type RevokeProviderDevices = (userId: string) => Promise<unknown>;
+export type RevokeProviderDevices = (userId: string, only?: { oidcSid: string }) => Promise<unknown>;
 
 type BackchannelDeps = {
   auth: PortalAuth;
@@ -264,7 +272,7 @@ export async function receiveBackchannelLogout(request: Request, { auth, oidc, s
   const context = await auth.$context;
   const endpoints = oidcLogoutEndpoints(oidc.discoveryUrl);
   if (!endpoints) return invalid('The provider\'s keys are not available right now.');
-  const claims = await verifyLogoutToken(token.value, { issuer: oidc.issuer, clientId: oidc.clientId, endpoints, now: now() });
+  const claims = await verifyLogoutToken(token.value, { issuer: oidc.issuer, clientId: oidc.clientId, endpoints, now: now(), appParam: oidc.appParam });
   if (typeof claims === 'string') return invalid(`The logout token is not valid: ${claims}.`);
   const seen = await claimLogoutToken(store, oidc.issuer, claims.jti, now()).catch(fallBack('oidc-logout/receiveBackchannelLogout/claimLogoutToken', null));
   if (seen === null) return invalid('The logout token cannot be recorded right now.');
@@ -308,14 +316,20 @@ type SessionRow = { token: string; userId: string; signInProvider?: string | nul
  * stays: signing out in one browser starts at Typeroll, which deletes that browser's session before the
  * provider's logout token names it, so the person's other devices are not signed out.
  *
- * Devices of the Typeroll app (`revokeDevices`) stay signed in until they are revoked: only a token with `sub`
- * and no `sid`, which a provider sends when the person is signed out everywhere, signs out every device of
- * the person. A token with `sid` is one browser signing out and never touches a device. Devices go first: a
- * failure then leaves sessions the provider's retry still finds.
+ * Devices of the Typeroll app (`revokeDevices`) stay signed in until they are revoked:
+ * - a token with `sub` and no `sid`, which a provider sends when the person is signed out everywhere, signs
+ *   out every device of the person;
+ * - a token with `sid` that the provider marked as an app session (`appSession`, the installation's
+ *   OIDC_SIGNIN_APP_PARAM as a claim) and `sub` signs out the person's devices that were approved in that
+ *   provider session. The `sid` is on the device itself, so this works when the approving browser session is
+ *   already gone. `sub` is required: without it no device is touched;
+ * - any other token with `sid` is one browser signing out and never touches a device.
+ * Devices go first: a failure then leaves sessions the provider's retry still finds.
  */
-export async function endProviderSessions(context: AuthContext, providerId: string, { sub, sid }: Pick<LogoutClaims, 'sub' | 'sid'>, revokeDevices?: RevokeProviderDevices): Promise<void> {
+export async function endProviderSessions(context: AuthContext, providerId: string, { sub, sid, appSession }: Pick<LogoutClaims, 'sub' | 'sid'> & { appSession?: boolean }, revokeDevices?: RevokeProviderDevices): Promise<void> {
   const userId = sub ? (await context.internalAdapter.findAccountByKey({ providerId, accountId: sub }))?.userId ?? null : null;
   if (sid) {
+    if (appSession && userId && revokeDevices) await revokeDevices(userId, { oidcSid: sid });
     const rows = (await context.adapter.findMany<SessionRow>({ model: 'session', where: [{ field: 'oidcSid', value: sid }] }))
       .filter(row => row.signInProvider === providerId && (!sub || row.userId === userId));
     const tokens = rows.map(row => row.token);

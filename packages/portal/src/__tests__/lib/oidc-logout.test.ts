@@ -83,9 +83,9 @@ async function receive(auth: PortalAuth, request: Request) {
   return receiveBackchannelLogout(request, { auth, oidc: OIDC, store: () => store, revokeDevices: revokeMobileDevices });
 }
 
-/** A signed-in device of the Typeroll app. */
-async function device(userId: string, name: string) {
-  const key = await createMobileDevice(userId, { hash: deviceHash(userId, `${name}-0123456789abcdef`), name }, 600_000);
+/** A signed-in device of the Typeroll app; `oidcSid`: the provider session of the browser that approved it. */
+async function device(userId: string, name: string, oidcSid?: string) {
+  const key = await createMobileDevice(userId, { hash: deviceHash(userId, `${name}-0123456789abcdef`), name, oidcSid }, 600_000);
   await activateMobileDevice(userId, key.prefix, 20);
   return key.token;
 }
@@ -275,6 +275,81 @@ describe('back-channel logout', () => {
     // The browser sessions those tokens name did end.
     expect(await sessionUser(browser)).toBeNull();
     expect(await sessionUser(elsewhere)).toBeNull();
+  });
+
+  describe('a provider session ended as the app’s (OIDC_SIGNIN_APP_PARAM as a claim of the logout token)', () => {
+    const APP = { ...OIDC, appParam: { name: 'surface', value: 'app' } };
+    const receiveApp = (auth: PortalAuth, request: Request, oidc: typeof OIDC = APP) => receiveBackchannelLogout(request, { auth, oidc, store: () => store, revokeDevices: revokeMobileDevices });
+    const setUp = async () => {
+      const auth = portalAuth();
+      const browser = await providerSignIn(auth, ADA, 'op-app');
+      const other = await providerSignIn(auth, ADA, 'op-other');
+      const ada = (await sessionUser(browser))!;
+      const theirBrowser = await providerSignIn(auth, GRACE, 'op-app');
+      const grace = (await sessionUser(theirBrowser))!;
+      return {
+        auth, browser, other, theirBrowser,
+        phone: await device(ada.id, 'phone', 'op-app'), tablet: await device(ada.id, 'tablet', 'op-other'), old: await device(ada.id, 'old'),
+        theirs: await device(grace.id, 'phone', 'op-app'),
+      };
+    };
+
+    it('signs out the devices approved in that session, and its browser session, and nothing else', async () => {
+      const { auth, browser, other, theirBrowser, phone, tablet, old, theirs } = await setUp();
+      expect((await receiveApp(auth, form(provider.logoutToken({ sub: ADA.sub, sid: 'op-app', surface: 'app' })))).status).toBe(200);
+      expect(await signedIn(phone)).toBe(false);
+      expect(await sessionUser(browser)).toBeNull();
+      // Another provider session's device, a device that recorded none, and another person's device with the same sid stay.
+      expect(await signedIn(tablet)).toBe(true);
+      expect(await signedIn(old)).toBe(true);
+      expect(await signedIn(theirs)).toBe(true);
+      expect(await sessionUser(other)).not.toBeNull();
+      expect(await sessionUser(theirBrowser)).not.toBeNull();
+    });
+
+    it('finds the devices when the browser session that approved them is already gone', async () => {
+      const { auth, phone, tablet, old } = await setUp();
+      for (const row of await sessions()) await store.deleteDoc(`auth_session/${row.id}`);
+      expect((await receiveApp(auth, form(provider.logoutToken({ sub: ADA.sub, sid: 'op-app', surface: 'app' })))).status).toBe(200);
+      expect(await signedIn(phone)).toBe(false);
+      expect(await signedIn(tablet)).toBe(true);
+      expect(await signedIn(old)).toBe(true);
+    });
+
+    it('leaves devices alone without the claim, with another value, without sub, or from anywhere but the token', async () => {
+      const { auth, phone } = await setUp();
+      const tokens = [
+        provider.logoutToken({ sub: ADA.sub, sid: 'op-app' }),
+        provider.logoutToken({ sub: ADA.sub, sid: 'op-app', surface: 'web' }),
+        provider.logoutToken({ sub: ADA.sub, sid: 'op-app', surface: ['app'] }),
+        provider.logoutToken({ sub: ADA.sub, sid: 'op-app', surface: true }),
+        provider.logoutToken({ sub: ADA.sub, sid: 'op-app', Surface: 'app' }),
+        provider.logoutToken({ sub: ADA.sub, sid: 'op-app', events: { 'http://schemas.openid.net/event/backchannel-logout': { surface: 'app' } } }),
+        // The provider always sends sub; a token without it names no person whose devices could end.
+        provider.logoutToken({ sid: 'op-app', surface: 'app' }),
+      ];
+      for (const [index, token] of tokens.entries()) {
+        expect((await receiveApp(auth, form(token))).status, `token ${index}`).toBe(200);
+        expect(await signedIn(phone), `token ${index}`).toBe(true);
+      }
+      // A form field or a query parameter beside the token is not a claim.
+      const beside = new Request(`${ORIGIN}/api/auth/backchannel-logout?surface=app`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ logout_token: provider.logoutToken({ sub: ADA.sub, sid: 'op-app' }), surface: 'app' }).toString() });
+      expect((await receiveApp(auth, beside)).status).toBe(200);
+      expect(await signedIn(phone)).toBe(true);
+      // A token that is not the provider's is refused whatever it claims.
+      expect((await receiveApp(auth, form(provider.logoutToken({ sub: ADA.sub, sid: 'op-app', surface: 'app' }, { key: provider.otherKey() })))).status).toBe(400);
+      expect(await signedIn(phone)).toBe(true);
+    });
+
+    it('never ends a device by sid without the setting, whatever the token claims', async () => {
+      const { auth, phone } = await setUp();
+      expect((await receive(auth, form(provider.logoutToken({ sub: ADA.sub, sid: 'op-app', surface: 'app' })))).status).toBe(200);
+      expect(await signedIn(phone)).toBe(true);
+      // Without sid every device still goes, with or without the setting.
+      expect((await receiveApp(auth, form(provider.logoutToken({ sub: ADA.sub, surface: 'app' })))).status).toBe(200);
+      expect(await signedIn(phone)).toBe(false);
+    });
   });
 
   it('leaves a device alone when the browser that approved it already signed out here and the provider names its session', async () => {

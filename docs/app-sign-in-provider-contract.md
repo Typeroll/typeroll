@@ -34,14 +34,28 @@ approval page, and to no other sign-in. Unset, nothing is added.
 ## Back-channel logout and app devices
 
 `POST /api/auth/backchannel-logout` (unchanged address and token rules, see
-the self-hosting guide).
+the self-hosting guide). Three cases:
 
-- A logout token **with `sid`** ends the Typeroll sessions of that provider
-  session. App devices stay signed in.
-- A logout token **with `sub` and no `sid`** ends every session of the person
-  and signs out every app device of the person.
+| Logout token                                                       | Browser sessions                      | App devices                                           |
+| ------------------------------------------------------------------ | ------------------------------------- | ----------------------------------------------------- |
+| `sub`, no `sid`                                                    | every session of the person           | every device of the person                            |
+| `sub`, `sid` and the app parameter as a claim (`"surface": "app"`) | the sessions of that provider session | the person's devices that were approved in that `sid` |
+| `sid` without that claim                                           | the sessions of that provider session | none                                                  |
 
-So an ordinary sign-out of one browser session sends `sid`; sign out
+- The claim is the installation's `OIDC_SIGNIN_APP_PARAM`: a top-level claim
+  of the logout token with that name and exactly that string value. It is read
+  from the verified token only. Without the setting, a `sid` never ends a
+  device.
+- Typeroll records, on each device, the `sid` of the ID token of the browser
+  sign-in that approved it. The device is found by that even when the browser
+  session is already gone at Typeroll.
+- `sub` is required for the second case: a token with `sid` and the claim but
+  no `sub` ends that session's browser sessions and no device.
+- A device approved in a browser session whose ID token had no `sid` is ended
+  only by the first case.
+
+So: an ordinary sign-out of one browser sends `sid`; ending the session the
+provider labelled as the app's sends `sid` with the claim; sign out
 everywhere, a password reset, a disabled account, an administrator ending all
 sessions and a deleted account send `sub` alone.
 
