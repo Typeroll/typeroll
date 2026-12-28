@@ -23,6 +23,8 @@ interface UploadState {
   retryable?: boolean;
   cdnUrl?: string;
   error?: string;
+  /** What failed, when it was not the upload itself (a film that was sent but could not be prepared). */
+  errorTitle?: string;
   /** Uploaded, but with a problem to know about (a HEIC picture); the row stays until dismissed. */
   warning?: string;
   /** What happened to the file on the way, such as a HEIC photo converted to JPEG. */
@@ -53,7 +55,7 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
   const [items, setItems] = useState<Media[]>(initialItems);
   const [uploads, setUploads] = useState<UploadState[]>([]);
   const [dragOver, setDragOver] = useState(false);
-  const [uploadStatus, setUploadStatus] = useState<{ enabled: boolean; reason?: string } | null>(null);
+  const [uploadStatus, setUploadStatus] = useState<{ enabled: boolean; reason?: string; missing?: string[]; settings_url?: string } | null>(null);
   // A Site with a film app takes films the library's own upload refuses (larger than its limit, or a MOV), from its administrators.
   const [takesFilms, setTakesFilms] = useState(false);
   const takesFilmsNow = useRef(false);
@@ -291,7 +293,7 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
       setUploads((u) => u.map((x) => x.id === id ? { ...x, phase: 'complete', progress: 100 } : x));
       window.setTimeout(() => setUploads((u) => u.filter((x) => x.id !== id)), 1200);
     } catch (error) {
-      setUploads((u) => u.map((x) => x.id === id ? { ...x, phase: 'error', error: error instanceof Error ? error.message : 'The film could not be processed.' } : x));
+      setUploads((u) => u.map((x) => x.id === id ? { ...x, phase: 'error', errorTitle: 'The film could not be prepared.', error: error instanceof Error ? error.message : '' } : x));
     }
   }
 
@@ -379,9 +381,13 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
           <div>
             <div style={{ fontWeight: 600, marginBottom: 4 }}>Media uploads are disabled</div>
             <div className="text-sm">{uploadStatus.reason}</div>
-            <div className="text-sm muted" style={{ marginTop: 6 }}>
-              Set these in <code>packages/portal/.env</code> (or the hosting platform's env vars in production), then restart the dev server.
-            </div>
+            {uploadStatus.settings_url
+              ? <div className="text-sm" style={{ marginTop: 6 }}><a href={uploadStatus.settings_url}>Open Publishing</a></div>
+              : uploadStatus.missing?.length ? (
+                <div className="text-sm muted" style={{ marginTop: 6 }}>
+                  Set these in <code>packages/portal/.env</code> (or the hosting platform's env vars in production), then restart the dev server.
+                </div>
+              ) : null}
           </div>
         </div>
       )}
@@ -435,12 +441,12 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
                 )}
                 {u.error && (
                   <div className="media__upload-error">
-                    <strong>Upload failed.</strong> {u.error}
+                    <strong>{u.errorTitle ?? 'Upload failed.'}</strong> {u.error}
                   </div>
                 )}
               </div>
               <div className="media__upload-status">
-                {u.phase === 'error' ? '⚠' : u.phase === 'complete' ? '✓' : u.phase === 'queued' ? 'Waiting to upload…' : u.phase === 'processing' ? 'Processing film…' : u.phase === 'verifying' || u.progress >= 100 ? 'Verifying upload…' : `${Math.round(u.progress)}%`}
+                {u.phase === 'error' ? '⚠' : u.phase === 'complete' ? '✓' : u.phase === 'queued' ? 'Waiting to upload…' : u.phase === 'processing' ? (u.progress > 0 ? `Processing film… ${Math.round(u.progress)}%` : 'Processing film…') : u.phase === 'verifying' || u.progress >= 100 ? 'Verifying upload…' : `${Math.round(u.progress)}%`}
               </div>
               {u.error && u.retryable && u.finalize && <button type="button" className="btn btn--secondary btn--sm" onClick={() => void retryVerification(u)}>Retry verification</button>}
               {(u.error || u.warning) && (

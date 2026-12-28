@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const storage = vi.hoisted(() => ({ enabled: true }));
 const mocks = vi.hoisted(() => ({
   /** Sites with the film app enabled. */
   sites: new Set<string>(),
@@ -28,6 +29,7 @@ vi.mock('../../lib/extensions/resolution', async importOriginal => ({
 }));
 vi.mock('../../lib/extensions/native-admin', async importOriginal => ({ ...await importOriginal<object>(), approvedNativeAdmin: async () => true }));
 vi.mock('../../lib/extensions/auth', async importOriginal => ({ ...await importOriginal<object>(), signDelegatedExtensionToken: () => ({ token: 'synthetic-delegation' }), extensionIssuer: () => 'https://cms.example.org' }));
+vi.mock('../../lib/media/upload-status', () => ({ mediaUploadStatus: async () => ({ enabled: storage.enabled }) }));
 vi.mock('../../lib/extensions/admin-request', async importOriginal => ({ ...await importOriginal<object>(), requestApprovedAdmin: mocks.request }));
 vi.mock('../../lib/access', async importOriginal => {
   const original = await importOriginal<typeof import('../../lib/access')>();

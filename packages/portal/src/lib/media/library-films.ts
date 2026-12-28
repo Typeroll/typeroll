@@ -12,7 +12,10 @@
 // belongs to a conversation: the portal's Media library and API clients (the
 // mobile app) use it through the two route families under …/media/films.
 
-import type { SharePermission } from '@typeroll/shared';
+import type { SharePermission, Site } from '@typeroll/shared';
+import { paths } from '@typeroll/shared';
+import { getStore } from '../datastore';
+import { mediaUploadStatus } from './upload-status';
 import { FILM_MAX_BYTES, FILM_TYPES, FilmUploadError, filmApp, openFilmUpload, parseFilmUpload, requestFilmApp, type FilmApp, type FilmPerson } from '../chat/film';
 import { logError } from '../runtime/error-log';
 
@@ -57,9 +60,19 @@ const record = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 
 /** Whether this caller could send a film on this Site, and why not. Asks the same question as every operation below. */
-export async function libraryFilmAvailability(caller: Pick<LibraryFilmCaller, 'orgId' | 'siteId' | 'permission'>): Promise<{ available: true } | { available: false; code: 'film_admin_required' | 'film_app_required' }> {
+export async function libraryFilmAvailability(caller: Pick<LibraryFilmCaller, 'orgId' | 'siteId' | 'permission'>): Promise<{ available: true } | { available: false; code: 'film_admin_required' | 'film_app_required' | 'film_storage_required' }> {
   if (caller.permission !== 'admin') return { available: false, code: 'film_admin_required' };
-  return await libraryFilmApp(caller.orgId, caller.siteId, caller.permission) ? { available: true } : { available: false, code: 'film_app_required' };
+  if (!await libraryFilmApp(caller.orgId, caller.siteId, caller.permission)) return { available: false, code: 'film_app_required' };
+  return await libraryTakesUploads(caller.orgId, caller.siteId) ? { available: true } : { available: false, code: 'film_storage_required' };
+}
+
+/**
+ * Whether the library the film's files are written to takes uploads now: the same answer as the library's own
+ * upload status. Asked before a film is sent, so that nobody uploads and waits for a film that cannot be saved.
+ */
+async function libraryTakesUploads(orgId: string, siteId: string): Promise<boolean> {
+  const site = await getStore().getDoc<Site>(paths.site(orgId, siteId));
+  return !site || (await mediaUploadStatus(orgId, site)).enabled;
 }
 
 async function libraryFilmApp(orgId: string, siteId: string, permission: SharePermission): Promise<(FilmApp & { jobs: string; recipe: string }) | null> {
@@ -108,6 +121,8 @@ export function libraryFilmJob(value: unknown): LibraryFilmJob | null {
 /** Open an upload for a film. The answer is where the file's parts go; nothing else of the app's is passed on. */
 export async function openLibraryFilm(caller: LibraryFilmCaller, input: unknown): Promise<LibraryFilmUpload> {
   const app = await requireFilmApp(caller);
+  if (!await libraryTakesUploads(caller.orgId, caller.siteId))
+    throw new LibraryFilmError('The Media library cannot take uploads now, so the film could not be saved. Connect media storage first.', 409, 'film_storage_required');
   const { upload } = await openFilmUpload(app, caller, parseFilmUpload(input));
   const { upload_id, part_size, parts, part_url, complete_url } = upload;
   if (typeof upload_id !== 'string' || typeof part_size !== 'number' || typeof parts !== 'number' || typeof part_url !== 'string' || typeof complete_url !== 'string')
