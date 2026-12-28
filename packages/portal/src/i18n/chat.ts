@@ -5,7 +5,7 @@
 // here. Only the English catalog is bundled, as what a missing message or a
 // chat without labels reads. No server imports.
 import { translate, type Catalog, type InterfaceLanguage } from '@typeroll/shared';
-import en from './catalogs/en.json' with { type: 'json' };
+import en from './catalogs/en/chat.json' with { type: 'json' };
 
 type ChatKey = Extract<keyof typeof en, `chat.${string}`>;
 /** A chat message, or the base of one that has plural forms (`chat.steps` for `chat.steps.one`). */
