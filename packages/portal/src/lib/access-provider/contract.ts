@@ -363,10 +363,14 @@ export interface AccessOrganizationFor {
 
 export interface AccessProviderError {
   /**
-   * `sign_in_required`: the provider holds no usable credential for the
-   * person (never signed in through it, or the provider refused the stored
-   * one); the person must sign in again, and their devices of the Typeroll
-   * app are signed out. `account_deleted` (only from `access`): the account
+   * `sign_in_required`: the person's link to the provider has ended (they
+   * never signed in through it, the link was removed, or the provider
+   * refused it for good); the person must sign in again. From `access`,
+   * answer it only then, because Core signs out the person's devices of the
+   * Typeroll app on it. A refreshable or transient condition (an expired
+   * session the provider can renew, an upstream that did not answer) is not
+   * that: answer `provider_unavailable`, or keep answering from the
+   * provider's own state. `account_deleted` (only from `access`): the account
    * no longer exists at the provider and never will again; Core then removes
    * its own record of the person. A provider that cannot tell the two apart
    * answers `sign_in_required`. Anything else means the provider

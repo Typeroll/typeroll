@@ -761,21 +761,31 @@ only the account is removed, never an Organization or a Site. Before the
 confirmation the page says what is left behind:
 
 - **Left without any member**: Organizations where the person is the only
-  member, with their Sites. Published Sites stay online, scheduled publishing
-  and form delivery keep running, and API keys keep working. Pending
-  invitations to such an Organization and to its Sites are revoked, because
-  nobody is left to vouch for them or take them back, and one of them could
-  make a stranger its administrator.
+  member, with their Sites and the number of its API keys. Published Sites
+  stay online, scheduled publishing and form delivery keep running, and API
+  keys keep working. Pending invitations to such an Organization and to its
+  Sites are revoked whatever role the person had, because nobody is left to
+  vouch for them or take them back, and one of them could make a stranger its
+  administrator. For the same reason an Organization API key cannot create an
+  invitation while the Organization has no member
+  (`409 organization_without_members`).
 - **Left without an owner**: Organizations where the person is the only owner
   and other members remain, with a link to **Members** to make someone else an
   owner first. That is recommended, not required. Nobody is promoted
   automatically. The members who remain keep their roles, and an administrator
-  still manages members, invitations and API keys. What only an owner can do
+  still manages members, invitations and API keys. When no owner and no
+  administrator remains, nobody could take a pending invitation to the
+  Organization back, so those are revoked too. What only an owner can do
   waits for an owner: deleting a Site, proposing a Site transfer, changing the
   Organization's email account and making someone an owner.
 
 Leaving an Organization on the Members page keeps its rule: the last owner
 cannot leave or be removed there.
+
+If the deletion cannot finish, the person is signed out and the page says
+what already happened: their devices, API tokens and AI connections were
+signed out, and how many Organizations they left and whether pending
+invitations were revoked. Trying again finishes it.
 
 To give such an Organization an owner again, the installation's operator
 writes a member document with the role `owner` for a person who has an account
@@ -801,7 +811,9 @@ change, a new name, a signed-out device and an ended session too, as an
 one `name=value` pair, for example `surface=app`. Typeroll adds it to the
 address it sends the browser to at the provider when that sign-in returns to
 the app's approval page, and to no other sign-in. The name is lower-case
-letters, digits and underscores and no standard authorization parameter; the
+letters, digits and underscores and neither a standard authorization parameter
+nor a standard token claim (`sub`, `sid`, `iss`, `aud`, `nonce` and the like,
+which every logout token may carry); the
 value is letters, digits, dots, hyphens and underscores. Only Typeroll sets it:
 a parameter from a browser is refused. It is not signed, so a provider uses it
 as a label, not as proof.
@@ -830,7 +842,8 @@ first in `GET /api/version`, serves `/.well-known/apple-app-site-association`
 (for that path only) and `/.well-known/assetlinks.json` from these values, and
 shows a page at the callback's address that tells a person to open the app
 when a browser opened the link instead. No other client can register that
-path. The Android settings are set together. A value that is not exactly an
+path on the portal's own address; the same path on a client's own host or
+scheme is that client's. The Android settings are set together. A value that is not exactly an
 identity is logged as `mobile_app_links_misconfigured` and no app can sign in
 until it is corrected, so that a mistake never publishes an association with
 another app.
@@ -992,7 +1005,7 @@ names the contract's version as `access_provider_version` (now `1`).
 | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `describe()`                                                     | `{ api: "typeroll-access-provider", version: 1, name, manage_url }`. `name` and `manage_url` (HTTPS or `null`) appear where Typeroll points people to manage members. A refusal, or another `api` or `version`, counts as no description.                                                                                                                                                                                                                    |
 | `signedIn(input)`                                                | Called once for every OpenID Connect sign-in, before the sign-in completes: `{ user_id, provider_id, subject, email, tokens: { access_token, refresh_token, access_token_expires_at, scope } }`. Answer `{ stored: boolean, organizations?, access? }` (see [Organizations named at sign-in](#organizations-named-at-sign-in-optional)); `access`, optional, is the person's access as `access` would answer it now. A refusal or failure fails the sign-in. |
-| `access({ user_id })`                                            | The person's access: `{ organizations: [{ id, name, role, groups: [{ id, name, default, internal, capabilities }] }] }`. Answer `sign_in_required` when the person has to sign in again; any other refusal means the provider cannot answer.                                                                                                                                                                                                                 |
+| `access({ user_id })`                                            | The person's access: `{ organizations: [{ id, name, role, groups: [{ id, name, default, internal, capabilities }] }] }`. Answer `sign_in_required` only when the person's link has ended (their app devices are then signed out); any other refusal means the provider cannot answer.                                                                                                                                                                        |
 | `members(query)`                                                 | An Organization's people for display and email: `{ organization_id, group_id?, default_group?, acting_user_id? }`, answer `{ members: [{ user_id, subject, name, role, group? }] }`. See below.                                                                                                                                                                                                                                                              |
 | `forget({ user_id })`                                            | Typeroll is about to remove the person's link to the identity provider (that sign-in account, or the whole Typeroll account). Drop what `signedIn` recorded; answer `{ forgotten: boolean }`. Idempotent. A refusal stops the removal.                                                                                                                                                                                                                       |
 | `navigation(query)`                                              | Optional. The shared navigation for a person on a page: `{ user_id, organization_id?, group_id? }`, answer `{ data, attributes?, fallback }`. See [Shared navigation](#shared-navigation-optional).                                                                                                                                                                                                                                                          |
@@ -1501,7 +1514,11 @@ link to it.
 Typeroll fails closed: it never falls back to its own members and roles.
 
 - `sign_in_required` (or an id Typeroll cannot use): API requests answer 401
-  `access_sign_in_required`; pages send the person to sign in again.
+  `access_sign_in_required`; pages send the person to sign in again, and the
+  person's devices of the Typeroll app are signed out. A provider answers it
+  from `access` only when the person's link has ended. For a session it can
+  refresh, or a condition that will pass, it answers `provider_unavailable`
+  or keeps answering from its own state.
 - Anything else, including a thrown error or a malformed answer: API requests
   answer 503 `access_provider_unavailable` with `Retry-After: 5`; pages show
   **Try again in a moment**, with **Try again** and **Sign out**. Nothing was

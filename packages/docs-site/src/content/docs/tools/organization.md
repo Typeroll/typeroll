@@ -151,6 +151,13 @@ invites, newest first, with their `id`, `state` (`active`, `used`, `expired` or
 people who already joined keep their membership. All three need an organization
 key; a site-scoped key gets `403`.
 
+An organization key cannot create an invite, to the Organization or to one of
+its Sites, while the Organization has no member (its last member deleted their
+account): the answer is `409 organization_without_members`. Otherwise the key
+would let whoever holds it make themselves its administrator. The key keeps
+working for everything else, and the installation's operator adds an owner
+first.
+
 Every invite is stored by the portal and is **single use** unless `max_uses`
 says otherwise: once it is used up, the link stops working, and a person who
 was removed from the Organization cannot use the same link to come back.
@@ -281,14 +288,14 @@ are kept for two years (730 days) and then deleted.
 
 **Refusals.** Errors carry `error` and `code`:
 
-| Status | `code`                                                                                                                                                                                                                          |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | `invalid_email`, `invalid_role`, `invalid_capabilities`, `invalid_ttl`, `empty_change`                                                                                                                                          |
-| `403`  | `site_member_permission`                                                                                                                                                                                                        |
-| `404`  | `not_found`, `invite_not_found`, `member_not_found`                                                                                                                                                                             |
-| `409`  | `already_org_member` (they reach the Site through their role already), `already_site_member`, `invite_exists` (resend or revoke it), `invite_limit`, `invite_not_active`, `site_archived`, `invite_conflict`, `member_conflict` |
-| `429`  | `invite_rate_limited`                                                                                                                                                                                                           |
-| `503`  | `invites_not_configured`                                                                                                                                                                                                        |
+| Status | `code`                                                                                                                                                                                                                                                                                                                      |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | `invalid_email`, `invalid_role`, `invalid_capabilities`, `invalid_ttl`, `empty_change`                                                                                                                                                                                                                                      |
+| `403`  | `site_member_permission`                                                                                                                                                                                                                                                                                                    |
+| `404`  | `not_found`, `invite_not_found`, `member_not_found`                                                                                                                                                                                                                                                                         |
+| `409`  | `already_org_member` (they reach the Site through their role already), `already_site_member`, `invite_exists` (resend or revoke it), `invite_limit`, `invite_not_active`, `site_archived`, `invite_conflict`, `member_conflict`, `organization_without_members` (an organization key, while the Organization has no member) |
+| `429`  | `invite_rate_limited`                                                                                                                                                                                                                                                                                                       |
+| `503`  | `invites_not_configured`                                                                                                                                                                                                                                                                                                    |
 
 On an archived Site, inviting and changing are refused with `409`; removing a
 member and leaving still work.

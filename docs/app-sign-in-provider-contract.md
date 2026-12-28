@@ -138,11 +138,18 @@ Events are a shortcut, never the only protection.
 Typeroll acts on the answer when that person's access is next asked for;
 nothing runs on a schedule.
 
-| `access` error code | Meaning                                                                                  | What Typeroll does                                                           |
-| ------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `sign_in_required`  | No usable link: never signed in, removed the link, must sign in again, or cannot be told | Signs out the person's app devices. Deletes nothing; they may sign in again. |
-| `account_deleted`   | The account no longer exists at the provider and its subject never returns               | Removes the account here, as for the account-deleted event.                  |
-| anything else       | The provider could not answer                                                            | Refuses the request and changes nothing.                                     |
+| `access` error code | Meaning                                                                             | What Typeroll does                                                           |
+| ------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `sign_in_required`  | The person's link has ended: never signed in, removed the link, or refused for good | Signs out the person's app devices. Deletes nothing; they may sign in again. |
+| `account_deleted`   | The account no longer exists at the provider and its subject never returns          | Removes the account here, as for the account-deleted event.                  |
+| anything else       | The provider could not answer                                                       | Refuses the request and changes nothing.                                     |
+
+Answer `sign_in_required` from `access` only when the person's link has
+ended, because Typeroll signs out their app devices on it. A condition the
+provider can refresh or that will pass (an expired session it can renew, an
+upstream that did not answer, a 403 that does not say the link is gone) is
+not that: answer `provider_unavailable`, or keep answering from the
+provider's own state. Typeroll then refuses the request and signs nobody out.
 
 `account_deleted` is what makes up for a lost account-deleted event. A
 provider (or the Worker that implements the access-provider contract for it)
