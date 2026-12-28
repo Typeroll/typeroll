@@ -9,10 +9,13 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { catalogFont, fontSampleText, isSystemFont, type CatalogFont, type FontService, type SiteFontFile, type SiteFontRole } from '@typeroll/shared';
 import {
-  CATEGORY_LABEL, ROLE_LABEL, describeFontValue, describeWeights, effectiveRoleFamilies, flatOptions, fontPickerSections, moveActive,
+  CATEGORY_LABEL, categoryLabel, describeFontValue, describeWeights, effectiveRoleFamilies, flatOptions, fontPickerSections, moveActive, roleLabel,
   previewFamily, previewFontStack, previewStylesheet, sampleFontStack, type FontOption, type FontPickerFilters, type SiteFonts,
 } from './font-picker-model';
 import { ensureSampleFace, ensureStylesheet, ensureUploadFaces, previewFamilyHref } from './font-preview';
+import { englishMediaWords, type MediaTranslator } from '../lib/media/media-words';
+import { useMediaWords } from './use-media-words';
+import type { Labels } from '../i18n/client';
 
 export interface FontPickerProps {
   siteId: string;
@@ -37,6 +40,8 @@ export interface FontPickerProps {
   renderVersion?: number | null;
   disabled?: boolean;
   help?: ReactNode;
+  /** The picker's words in the person's language (labelsFor(language, 'media.')). Without them it follows the page's language. */
+  labels?: Labels | null;
 }
 
 const CATEGORIES = Object.keys(CATEGORY_LABEL) as CatalogFont['category'][];
@@ -62,7 +67,7 @@ function loadFontSample(option: FontOption | undefined, context: PreviewContext)
 }
 
 /** The chosen family next to the site's other roles. */
-export function RoleContextSample({ role, fonts, language, renderVersion = null }: { role: SiteFontRole; fonts: SiteFonts; language?: string; renderVersion?: number | null }) {
+export function RoleContextSample({ role, fonts, language, renderVersion = null, t = englishMediaWords }: { role: SiteFontRole; fonts: SiteFonts; language?: string; renderVersion?: number | null; t?: MediaTranslator }) {
   const sample = fontSampleText(language);
   const families = effectiveRoleFamilies(fonts, renderVersion);
   const line = (lineRole: SiteFontRole, text: string, style: React.CSSProperties = {}) => {
@@ -70,7 +75,7 @@ export function RoleContextSample({ role, fonts, language, renderVersion = null 
     const option = family ? describeFontValue(family) : undefined;
     return (
       <div className={`fp-sample${lineRole === role ? ' fp-sample--current' : ''}`}>
-        <span className="fp-sample__role">{ROLE_LABEL[lineRole]} · {family ? (isSystemFont(family) ? 'system font' : family) : 'system monospace'}</span>
+        <span className="fp-sample__role">{roleLabel(lineRole, t)} · {family ? (isSystemFont(family) ? t('media.fonts.system_font_lower') : family) : t('media.fonts.system_monospace_lower')}</span>
         <span className="fp-sample__text" style={{ fontFamily: lineRole === 'mono' && !family ? 'ui-monospace, monospace' : previewFontStack(family, option?.category), ...style }}>{text}</span>
       </div>
     );
@@ -84,8 +89,9 @@ export function RoleContextSample({ role, fonts, language, renderVersion = null 
 }
 
 export default function FontPicker({
-  siteId, role, label, value, onChange, name, emptyLabel, fonts = {}, language, uploads = null, services = [], renderVersion = null, disabled = false, help,
+  siteId, role, label, value, onChange, name, emptyLabel, fonts = {}, language, uploads = null, services = [], renderVersion = null, disabled = false, help, labels,
 }: FontPickerProps) {
+  const t = useMediaWords(labels);
   const baseId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const [own, setOwn] = useState(value);
   const current = onChange ? value : own;
@@ -101,7 +107,7 @@ export default function FontPicker({
   const first = useRef(true);
   const sample = fontSampleText(language);
 
-  const sections = useMemo(() => fontPickerSections({ query, filters, uploads, services }), [query, filters, uploads, services]);
+  const sections = useMemo(() => fontPickerSections({ query, filters, uploads, services }, t), [query, filters, uploads, services, t]);
   const options = useMemo(() => flatOptions(sections), [sections]);
   const option = current ? describeFontValue(current, uploads, services) : null;
   const siteFonts: SiteFonts = { ...fonts, [role]: current || undefined };
@@ -174,8 +180,10 @@ export default function FontPicker({
   }
 
   const toggle = (key: 'variable' | 'italic' | 'latin_ext') => { setFilters(previous => ({ ...previous, [key]: !previous[key] })); setActive(-1); };
-  const currentName = !current ? `${emptyLabel ?? 'Default'}${fallbackRole ? ` (${effectiveRoleFamilies(fonts)[fallbackRole]})` : ''}`
-    : isSystemFont(current) ? 'System font' : current;
+  const currentName = !current ? `${emptyLabel ?? t('media.fonts.default')}${fallbackRole ? ` (${effectiveRoleFamilies(fonts)[fallbackRole]})` : ''}`
+    : isSystemFont(current) ? t('media.fonts.system_font') : current;
+  // German nouns keep their capital inside a sentence.
+  const labelInSentence = t.language === 'de' ? label : label.toLocaleLowerCase(t.language);
   let index = -1;
 
   return (
@@ -185,46 +193,46 @@ export default function FontPicker({
       <div className="fp-head">
         <span className="fp-label" id={`${baseId}-label`}>{label}</span>
         <span className="fp-current-name" id={`${baseId}-current`}>{currentName}</span>
-        {option && <span className="fp-meta">{describeWeights(option)}</span>}
+        {option && <span className="fp-meta">{describeWeights(option, t)}</span>}
       </div>
       {help && <div className="fp-help">{help}</div>}
-      <RoleContextSample role={role} fonts={siteFonts} language={language} renderVersion={renderVersion} />
+      <RoleContextSample role={role} fonts={siteFonts} language={language} renderVersion={renderVersion} t={t} />
       <div className="fp-actions">
         <button ref={trigger} type="button" className="btn btn--secondary btn--sm" disabled={disabled} aria-expanded={open} aria-controls={`${baseId}-panel`}
           aria-describedby={`${baseId}-current`} onClick={() => setOpen(!open)}>
-          {open ? 'Close font list' : `Change ${label.toLowerCase()}`}
+          {open ? t('media.fonts.picker.close') : t('media.fonts.picker.change', { label: labelInSentence })}
         </button>
         {emptyLabel && current && !disabled && <button type="button" className="btn btn--ghost btn--sm" onClick={() => choose('')}>{emptyLabel}</button>}
       </div>
       {open && (
         <div className="fp-panel" id={`${baseId}-panel`} role="group" aria-labelledby={`${baseId}-label`}>
-          <label className="fp-search-label" htmlFor={`${baseId}-search`}>Search fonts</label>
+          <label className="fp-search-label" htmlFor={`${baseId}-search`}>{t('media.fonts.picker.search')}</label>
           <input
             ref={search} id={`${baseId}-search`} className="fp-search" type="search" role="combobox" autoComplete="off" spellCheck={false}
             aria-expanded="true" aria-controls={`${baseId}-listbox`} aria-autocomplete="list"
             aria-activedescendant={active >= 0 ? `${baseId}-option-${active}` : undefined}
-            placeholder="Family name, e.g. Lora" value={query}
+            placeholder={t('media.fonts.picker.search_placeholder')} value={query}
             onChange={event => { setQuery(event.target.value); setActive(-1); }} onKeyDown={onSearchKey}
             // Searching changes nothing in the surrounding form.
             onInput={event => event.stopPropagation()}
           />
           <div className="fp-filters">
-            <div role="group" aria-label="Category" className="fp-chips">
-              <button type="button" className="fp-chip" aria-pressed={!filters.category} onClick={() => { setFilters({ ...filters, category: '' }); setActive(-1); }}>All</button>
+            <div role="group" aria-label={t('media.fonts.picker.category')} className="fp-chips">
+              <button type="button" className="fp-chip" aria-pressed={!filters.category} onClick={() => { setFilters({ ...filters, category: '' }); setActive(-1); }}>{t('media.kind.all')}</button>
               {CATEGORIES.map(category => (
                 <button key={category} type="button" className="fp-chip" aria-pressed={filters.category === category}
-                  onClick={() => { setFilters({ ...filters, category: filters.category === category ? '' : category }); setActive(-1); }}>{CATEGORY_LABEL[category]}</button>
+                  onClick={() => { setFilters({ ...filters, category: filters.category === category ? '' : category }); setActive(-1); }}>{categoryLabel(category, t)}</button>
               ))}
             </div>
-            <div role="group" aria-label="Features" className="fp-chips">
-              <button type="button" className="fp-chip" aria-pressed={!!filters.variable} onClick={() => toggle('variable')}>Variable</button>
-              <button type="button" className="fp-chip" aria-pressed={!!filters.italic} onClick={() => toggle('italic')}>Italic</button>
-              <button type="button" className="fp-chip" aria-pressed={!!filters.latin_ext} aria-describedby={`${baseId}-latin`} onClick={() => toggle('latin_ext')}>Extended Latin</button>
+            <div role="group" aria-label={t('media.fonts.picker.features')} className="fp-chips">
+              <button type="button" className="fp-chip" aria-pressed={!!filters.variable} onClick={() => toggle('variable')}>{t('media.fonts.picker.variable')}</button>
+              <button type="button" className="fp-chip" aria-pressed={!!filters.italic} onClick={() => toggle('italic')}>{t('media.fonts.italic')}</button>
+              <button type="button" className="fp-chip" aria-pressed={!!filters.latin_ext} aria-describedby={`${baseId}-latin`} onClick={() => toggle('latin_ext')}>{t('media.fonts.picker.latin_ext')}</button>
             </div>
-            <p className="fp-hint" id={`${baseId}-latin`}>Every family has Swedish, Norwegian, Danish, Finnish and German letters (å ä ö æ ø ü ß). Extended Latin adds Polish, Czech, Turkish and more.</p>
+            <p className="fp-hint" id={`${baseId}-latin`}>{t('media.fonts.picker.latin_hint')}</p>
           </div>
           <div ref={list} className="fp-listbox" id={`${baseId}-listbox`} role="listbox" aria-labelledby={`${baseId}-label`}>
-            {sections.length === 0 && <p className="fp-empty">No font matches. Type a Google Fonts family name exactly to use it by name.</p>}
+            {sections.length === 0 && <p className="fp-empty">{t('media.fonts.picker.empty')}</p>}
             {sections.map(section => (
               <div key={section.id} role="group" aria-labelledby={`${baseId}-section-${section.id}`} className="fp-section">
                 <div role="presentation" id={`${baseId}-section-${section.id}`} className="fp-section__label">{section.label}</div>
@@ -236,8 +244,8 @@ export default function FontPicker({
                     <div key={`${section.id}:${item.family}`} id={`${baseId}-option-${itemIndex}`} role="option" aria-selected={selected}
                       data-family={item.family} data-active={itemIndex === active || undefined} className="fp-option"
                       onMouseDown={event => event.preventDefault()} onClick={() => choose(item.family)} onMouseEnter={() => setActive(itemIndex)}>
-                      <span className="fp-option__name">{item.source === 'custom' ? `Use “${item.family}” from Google Fonts` : item.source === 'system' ? 'System font' : item.family}</span>
-                      <span className="fp-option__meta">{describeWeights(item)}</span>
+                      <span className="fp-option__name">{item.source === 'custom' ? t('media.fonts.picker.use_google', { family: item.family }) : item.source === 'system' ? t('media.fonts.system_font') : item.family}</span>
+                      <span className="fp-option__meta">{describeWeights(item, t)}</span>
                       <span className="fp-option__sample" style={{ fontFamily: sampleFontStack(item) }}>{sample.heading}</span>
                     </div>
                   );
@@ -246,8 +254,7 @@ export default function FontPicker({
             ))}
           </div>
           <p className="fp-hint">
-            Not in the list? Type the exact name of any Google Fonts family to use it by name.{' '}
-            <a href={`/app/sites/${encodeURIComponent(siteId)}/fonts`}>Upload your own fonts</a> in the Fonts library.
+            {t('media.fonts.picker.not_listed').split('{link}')[0]}<a href={`/app/sites/${encodeURIComponent(siteId)}/fonts`}>{t('media.fonts.picker.upload_own')}</a>{t('media.fonts.picker.not_listed').split('{link}')[1]}
           </p>
         </div>
       )}

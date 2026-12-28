@@ -28,6 +28,9 @@ import { externalAccessActive } from '../../lib/access-provider';
 import { rememberAccessGroup } from '../../lib/access-provider/current-group';
 import { organizationAccessGroups } from '../../lib/access-provider/site-groups';
 import { safeReturnPath } from '../../lib/return-path';
+import type { InterfaceLanguage } from '@typeroll/shared';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../lib/interface-language';
+import { translator } from '../../i18n';
 
 export const MEMBERS_PAGE = '/app/settings/members';
 
@@ -36,22 +39,24 @@ const go = (location: string) => new Response(null, { status: 303, headers: { Lo
 const escapeHtml = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** Ask before switching for a link from another site; the link here is same-origin. */
-function confirmation(name: string, url: URL): Response {
+function confirmation(name: string, url: URL, language: InterfaceLanguage): Response {
   const here = `${url.pathname}${url.search}`;
-  const body = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Open Organization</title>'
+  const t = translator(language);
+  const say = (key: Parameters<typeof t>[0]) => escapeHtml(t(key, { name }));
+  const body = `<!doctype html><html lang="${language}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${say('core.switch.title')}</title>`
     + '<main style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem">'
-    + `<h1>Open ${escapeHtml(name)}?</h1><p>A link from another site asks to open Typeroll in the Organization ${escapeHtml(name)}.</p>`
-    + `<p><a href="${escapeHtml(here)}">Open ${escapeHtml(name)}</a></p><p><a href="/app">Stay where I was</a></p></main></html>`;
+    + `<h1>${say('core.switch.heading')}</h1><p>${say('core.switch.body')}</p>`
+    + `<p><a href="${escapeHtml(here)}">${say('core.switch.open')}</a></p><p><a href="/app">${say('core.switch.stay')}</a></p></main></html>`;
   return new Response(body, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
 }
 
-export const GET: APIRoute = async ({ cookies, url, request }) => {
+export const GET: APIRoute = async ({ cookies, url, request, locals }) => {
   const session = await getSession(cookies);
   if (!session) return go(`/login?next=${encodeURIComponent(url.pathname + url.search)}`);
   const orgId = url.searchParams.get('organization_id');
   const membership = orgId ? await organizationMembership(session.userId, orgId) : null;
   if (orgId && membership) {
-    if (request.headers.get('sec-fetch-site') === 'cross-site') return confirmation(membership.name, url);
+    if (request.headers.get('sec-fetch-site') === 'cross-site') return confirmation(membership.name, url, locals?.interfaceLanguage ?? requestedInterfaceLanguage(cookies.get(LANGUAGE_COOKIE)?.value, request.headers.get('accept-language')));
     if (session.orgId) await rememberOrganization(session.userId, session.orgId);
     await rememberOrganization(session.userId, orgId);
     if (orgId !== session.orgId) selectOrganization(cookies, session.userId, orgId);

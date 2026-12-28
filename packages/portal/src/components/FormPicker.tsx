@@ -3,6 +3,8 @@
 // form's id, so a block written through the API or MCP (create_form) reads
 // the same; an id that matches no form is kept and flagged, never dropped.
 import { useEffect, useState } from 'react';
+import { useContentT } from './content-i18n';
+import { slotted } from './field-text';
 
 export interface SiteFormOption { id: string; name: string; submit_text?: string }
 
@@ -78,14 +80,14 @@ export default function FormPicker({ id, siteId, value, onChange, required, desc
   selectStyle: React.CSSProperties;
   inputStyle: React.CSSProperties;
 }) {
+  const t = useContentT();
   const { forms, failed } = useSiteForms(siteId);
-  const createLink = <a href={formsManagerHref(siteId, true)} target="_blank" rel="noopener" style={link} data-form-picker-link="create">Create form…</a>;
+  const createLink = <a href={formsManagerHref(siteId, true)} target="_blank" rel="noopener" style={link} data-form-picker-link="create">{t('content.fields.form.create')}</a>;
   if (failed) {
     // Without the list the id can still be typed, as before.
     return <>
       <input id={id} type="text" value={value} aria-required={required || undefined} aria-describedby={describedBy} onChange={(e) => onChange(e.target.value)} style={inputStyle} />
-      <p role="status" style={note} data-form-picker-note="unavailable">The site's forms could not be loaded. Type the form's id, or look it up under{' '}
-        <a href={formsManagerHref(siteId)} target="_blank" rel="noopener" style={link}>Forms</a>.</p>
+      <p role="status" style={note} data-form-picker-note="unavailable">{slotted(t('content.fields.form.unavailable'), { link: <a href={formsManagerHref(siteId)} target="_blank" rel="noopener" style={link}>{t('content.fields.form.forms_link')}</a> })}</p>
     </>;
   }
   const labels = formOptionLabels(forms ?? []);
@@ -94,18 +96,18 @@ export default function FormPicker({ id, siteId, value, onChange, required, desc
   return <>
     <select id={id} value={value} aria-required={required || undefined} aria-describedby={describedBy} aria-invalid={notFound || undefined}
       onChange={(e) => onChange(e.target.value)} style={selectStyle} data-form-picker="">
-      <option value="">{forms === null ? 'Loading forms…' : forms.length ? 'Choose a form…' : 'No forms yet'}</option>
+      <option value="">{forms === null ? t('content.fields.form.loading') : forms.length ? t('content.fields.form.choose') : t('content.fields.form.none')}</option>
       {(forms ?? []).map(form => <option key={form.id} value={form.id}>{labels.get(form.id)}</option>)}
-      {value && !current && <option value={value}>{forms === null ? value : `${value} (not found)`}</option>}
+      {value && !current && <option value={value}>{forms === null ? value : t('content.fields.form.not_found_option', { id: value })}</option>}
     </select>
     {notFound && <p role="alert" style={warning} data-form-picker-note="not-found">
-      This site has no form with the id “{value}”, so the page shows no form here. Choose one of the site's forms, or create one with that id.
+      {t('content.fields.form.not_found', { id: value })}
     </p>}
-    {forms !== null && forms.length === 0 && !value && <p style={note} data-form-picker-note="empty">This site has no forms yet. Create one, then choose it here.</p>}
-    {current?.submit_text && <p style={note} data-form-picker-note="submit-text">The form's submit button reads “{current.submit_text}”.</p>}
+    {forms !== null && forms.length === 0 && !value && <p style={note} data-form-picker-note="empty">{t('content.fields.form.empty')}</p>}
+    {current?.submit_text && <p style={note} data-form-picker-note="submit-text">{t('content.fields.form.submit_text', { text: current.submit_text })}</p>}
     <div style={links}>
       {createLink}
-      {current && <a href={`${formsManagerHref(siteId)}/${encodeURIComponent(current.id)}`} target="_blank" rel="noopener" style={link} data-form-picker-link="edit">Edit this form</a>}
+      {current && <a href={`${formsManagerHref(siteId)}/${encodeURIComponent(current.id)}`} target="_blank" rel="noopener" style={link} data-form-picker-link="edit">{t('content.fields.form.edit')}</a>}
     </div>
   </>;
 }

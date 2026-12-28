@@ -9,6 +9,8 @@ import { getSession } from '../../../lib/auth';
 import { listMobileDevices } from '../../../lib/api-keys';
 import { ACCOUNT_DELETION_PATH, MOBILE_CLIENT_NAME } from '../../../lib/mobile-app';
 import { oidcSignInConfig, passwordSignInConfig } from '../../../lib/identity/portal-auth';
+import { orgPage } from '../../../lib/org-page';
+import { segments } from '../../../components/org-i18n';
 
 const session = await getSession(Astro.cookies);
 if (!session) return Astro.redirect('/login?next=/app/settings/account');
@@ -22,40 +24,42 @@ const ownName = nameManagedHere() && session.authSource === 'account';
 const ownPassword = !managed && security.password && passwordSignInConfig().signIn;
 // Phones and tablets signed in with the Typeroll app (lib/mobile-app.ts).
 const devices = await listMobileDevices(session.userId);
-const day = (value: string) => new Date(value).toLocaleDateString('en-GB');
+const { t, labels, locale } = orgPage(Astro);
+const day = (value: string) => new Date(value).toLocaleDateString(locale);
+const waysText = new Intl.ListFormat(locale, { type: 'conjunction' }).format(ways);
 const platformName = { ios: 'iOS', android: 'Android' } as const;
 ---
-<AppLayout title="Your account">
+<AppLayout title={t('org.account.title')}>
   <div class="stack" style="max-width: 720px;">
-    <h1>Your account</h1>
+    <h1>{t('org.account.title')}</h1>
     <section class="card stack">
-      <div class="field"><label for="account-email">Email</label><input id="account-email" value={session.email} readonly /></div>
-      {ownName ? <div><NameForm client:load initialName={session.displayName ?? ''} /></div> : session.displayName && <div class="field"><label for="account-name">Name</label><input id="account-name" value={session.displayName} readonly /></div>}
-      {managed && provider && <p>Your name, email address and password are managed in {provider.name}.</p>}
-      {managed && provider?.manage_url && <div><a class="btn btn--secondary" href={provider.manage_url} rel="noopener">Open {provider.name}</a></div>}
+      <div class="field"><label for="account-email">{t('org.account.email')}</label><input id="account-email" value={session.email} readonly /></div>
+      {ownName ? <div><NameForm client:load initialName={session.displayName ?? ''} labels={labels} /></div> : session.displayName && <div class="field"><label for="account-name">{t('org.account.name')}</label><input id="account-name" value={session.displayName} readonly /></div>}
+      {managed && provider && <p>{t('org.account.managed_in', { provider: provider.name })}</p>}
+      {managed && provider?.manage_url && <div><a class="btn btn--secondary" href={provider.manage_url} rel="noopener">{t('org.common.open_provider', { provider: provider.name })}</a></div>}
     </section>
-    {ownPassword && <section class="card stack"><h2>Password</h2><PasswordForm client:load email={session.email} /></section>}
-    {!managed && ways.length > 0 && <p class="muted">You can sign in with {ways.join(' and ')}.</p>}
+    {ownPassword && <section class="card stack"><h2>{t('org.account.password')}</h2><PasswordForm client:load email={session.email} labels={labels} /></section>}
+    {!managed && ways.length > 0 && <p class="muted">{t('org.account.sign_in_ways', { ways: waysText })}</p>}
     {security.sessions.length > 0 && <section class="card stack">
-      <h2>Signed in on</h2>
-      <div><SessionList client:load initial={security.sessions} /></div>
-      <p class="muted text-sm" style="margin: 0;">AI tools are separate: see <a href="/app/settings/ai-connections">AI connections</a>.</p>
+      <h2>{t('org.account.signed_in_on')}</h2>
+      <div><SessionList client:load initial={security.sessions} labels={labels} /></div>
+      <p class="muted text-sm" style="margin: 0;">{segments(t('org.account.ai_tools_separate')).map(part => part.slot === 'link' ? <a href="/app/settings/ai-connections">{t('org.connections.title')}</a> : part.text)}</p>
     </section>}
     {(devices.length > 0 || Astro.url.searchParams.has('device_signed_out')) && <section class="card stack" id="devices">
-      <h2>Devices</h2>
-      {Astro.url.searchParams.has('device_signed_out') && <p role="status">Device signed out.</p>}
+      <h2>{t('org.account.devices')}</h2>
+      {Astro.url.searchParams.has('device_signed_out') && <p role="status">{t('org.account.device_signed_out')}</p>}
       {devices.map(device => <div style="display:flex; gap:0.75rem; align-items:center; justify-content:space-between; flex-wrap:wrap;">
         <div>
           <strong style="overflow-wrap:anywhere;">{device.name}</strong>
-          <div class="muted text-sm">{[MOBILE_CLIENT_NAME, device.platform && platformName[device.platform], `Signed in ${day(device.created_at)}`, device.last_used_at && `Last used ${day(device.last_used_at)}`].filter(Boolean).join(' · ')}</div>
+          <div class="muted text-sm">{[MOBILE_CLIENT_NAME, device.platform && platformName[device.platform], t('org.account.signed_in_date', { date: day(device.created_at) }), device.last_used_at && t('org.common.last_used_date', { date: day(device.last_used_at) })].filter(Boolean).join(' · ')}</div>
         </div>
         <form action="/api/account/ai-connections" method="POST">
           <input type="hidden" name="connection_id" value={device.id} />
           <input type="hidden" name="from" value="account" />
-          <button class="btn btn--ghost" type="submit">Sign out</button>
+          <button class="btn btn--ghost" type="submit">{t('org.account.sign_out')}</button>
         </form>
       </div>)}
     </section>}
-    {!managed && session.authSource === 'account' && <p><a href={ACCOUNT_DELETION_PATH}>Delete account</a></p>}
+    {!managed && session.authSource === 'account' && <p><a href={ACCOUNT_DELETION_PATH}>{t('org.account.delete_account')}</a></p>}
   </div>
 </AppLayout>

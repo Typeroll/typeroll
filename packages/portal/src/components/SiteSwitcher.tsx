@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Site } from '@typeroll/shared';
+import { clientTranslator, type Labels } from '../i18n/client';
+import english from '../i18n/catalogs/en/core.json' with { type: 'json' };
 
 interface Props {
   sites: Site[];
   currentSiteId?: string;
   /** The switcher's own words in the person's interface language; English when left out. */
   labels?: { site: string; allSites: string };
+  /** The words of the open menu (`core.switcher.`, `nav.new_site`); English when left out. */
+  text?: Labels;
 }
 
 // The dot + label used to come from Site.status, a lifecycle field that was
@@ -24,14 +28,8 @@ function domainStateOf(site: { domain?: string; domain_status?: string }): Domai
   return 'pending';
 }
 
-const STATUS_LABEL: Record<DomainState, string> = {
-  live: 'Live',
-  pending: 'DNS pending',
-  failed: 'DNS failed',
-  none: 'No domain',
-};
-
-export default function SiteSwitcher({ sites, currentSiteId, labels = { site: 'Site', allSites: 'All sites' } }: Props) {
+export default function SiteSwitcher({ sites, currentSiteId, labels = { site: 'Site', allSites: 'All sites' }, text }: Props) {
+  const t = clientTranslator<keyof typeof english>(english, text);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const current = sites.find((s) => s.id === currentSiteId);
@@ -91,10 +89,10 @@ export default function SiteSwitcher({ sites, currentSiteId, labels = { site: 'S
       </button>
 
       {open && (
-        <div className="ws__menu" role="listbox" aria-label="Switch site">
-          <div className="ws__menu-label">Sites</div>
+        <div className="ws__menu" role="listbox" aria-label={t('core.switcher.switch_site')}>
+          <div className="ws__menu-label">{t('core.switcher.sites')}</div>
           {sites.length === 0 ? (
-            <div className="ws__empty">No sites yet</div>
+            <div className="ws__empty">{t('core.switcher.no_sites')}</div>
           ) : (
             sites.map((s) => (
               <button
@@ -109,9 +107,9 @@ export default function SiteSwitcher({ sites, currentSiteId, labels = { site: 'S
                 <span className="ws__item-body">
                   <span className="ws__item-name">{s.name}</span>
                   <span className="ws__item-meta">
-                    {s.domain ?? 'no domain'}
+                    {s.domain ?? t('core.switcher.no_domain')}
                     <span className="ws__sep">·</span>
-                    {STATUS_LABEL[domainStateOf(s)]}
+                    {t(`core.switcher.status.${domainStateOf(s)}`)}
                   </span>
                 </span>
                 {s.id === currentSiteId && (
@@ -124,7 +122,7 @@ export default function SiteSwitcher({ sites, currentSiteId, labels = { site: 'S
           )}
           <a href="/app/sites/new" className="ws__new">
             <span className="ws__new-icon" aria-hidden>+</span>
-            New site
+            {t('nav.new_site')}
           </a>
         </div>
       )}

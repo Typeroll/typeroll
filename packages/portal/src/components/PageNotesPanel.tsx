@@ -8,6 +8,7 @@ import SiteRecordList from './SiteRecordList';
 import { answerAction } from './NotebookQuestions';
 import { recordTypeView } from './site-records-model';
 import './SiteRecords.css';
+import { useContentT } from './content-i18n';
 
 export interface PageNotesPanelProps {
   siteId: string;
@@ -22,17 +23,18 @@ const pageNote = NOTEBOOK_RECORD_TYPES.find(item => item.type === 'page_note')!;
 const question = NOTEBOOK_RECORD_TYPES.find(item => item.type === 'question')!;
 
 export default function PageNotesPanel({ siteId, pageId, permission, dark = false }: PageNotesPanelProps) {
+  const t = useContentT();
   const notes = recordTypeView(pageNote, permission);
   const questions = recordTypeView(question, permission);
   return (
     <div className={`records records-page-notes${dark ? ' records--dark' : ''}`} data-page-notes={pageId}>
       <SiteRecordList siteId={siteId} view={notes} pageId={pageId} compact headingLevel={4} pageSize={10}
-        title="Notes on this Page" addLabel="Add note" emptyText="No notes on this Page yet." />
+        title={t('content.editor.notes.title')} addLabel={t('content.editor.notes.add')} emptyText={t('content.editor.notes.empty')} />
       <SiteRecordList siteId={siteId} view={questions} pageId={pageId} compact headingLevel={4} pageSize={10}
         fixedFilters={{ status: 'open' }} actions={answerAction(siteId, questions)}
-        title="Open questions" addLabel="Ask a question" emptyText="No open questions on this Page." />
+        title={t('content.editor.notes.questions')} addLabel={t('content.editor.notes.ask')} emptyText={t('content.editor.notes.questions_empty')} />
       <p className="records-muted records-note">
-        <a href={`/app/sites/${encodeURIComponent(siteId)}/notebook?kind=page_note`}>Open the Site's notebook</a>
+        <a href={`/app/sites/${encodeURIComponent(siteId)}/notebook?kind=page_note`}>{t('content.editor.notes.open_notebook')}</a>
       </p>
     </div>
   );

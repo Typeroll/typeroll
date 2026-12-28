@@ -3,6 +3,12 @@
 // OrganizationMembers.tsx stays thin around these.
 
 import { ASSIGNABLE_ROLES, ORGANIZATION_ROLES, ROLE_DESCRIPTIONS, ROLE_LABELS, type MemberRole } from '@typeroll/shared';
+import { clientTranslator, type Labels } from '../i18n/client';
+import english from '../i18n/catalogs/en/core.json' with { type: 'json' };
+
+// The texts below read in the language of the `labels` a page gives its component
+// (coreLabels(language, 'members') in i18n/core.ts); English without them.
+const words = (labels?: Labels | null) => clientTranslator<keyof typeof english>(english, labels);
 
 export interface OrganizationMember {
   id: string;
@@ -57,12 +63,13 @@ export const initialInviteDraft = (): InviteDraft => ({ role: DEFAULT_INVITE_ROL
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export function inviteProblems(draft: InviteDraft): Partial<Record<keyof InviteDraft, string>> {
+export function inviteProblems(draft: InviteDraft, labels?: Labels | null): Partial<Record<keyof InviteDraft, string>> {
+  const t = words(labels);
   const problems: Partial<Record<keyof InviteDraft, string>> = {};
-  if (!ASSIGNABLE_ROLES.includes(draft.role)) problems.role = 'Choose Administrator, Builder or Editor.';
-  if (draft.email.trim() && !EMAIL.test(draft.email.trim())) problems.email = 'Enter an email address, or leave it empty.';
-  if (!Number.isInteger(draft.ttlDays) || draft.ttlDays < 1 || draft.ttlDays > 30) problems.ttlDays = 'Between 1 and 30 days.';
-  if (!Number.isInteger(draft.maxUses) || draft.maxUses < 1 || draft.maxUses > 50) problems.maxUses = 'Between 1 and 50 people.';
+  if (!ASSIGNABLE_ROLES.includes(draft.role)) problems.role = t('core.members.problem.role');
+  if (draft.email.trim() && !EMAIL.test(draft.email.trim())) problems.email = t('core.members.problem.email');
+  if (!Number.isInteger(draft.ttlDays) || draft.ttlDays < 1 || draft.ttlDays > 30) problems.ttlDays = t('core.members.problem.days');
+  if (!Number.isInteger(draft.maxUses) || draft.maxUses < 1 || draft.maxUses > 50) problems.maxUses = t('core.members.problem.uses');
   return problems;
 }
 
@@ -74,17 +81,18 @@ export function inviteBody(draft: InviteDraft): Record<string, unknown> {
   };
 }
 
-const STATE_LABELS: Record<InviteSummary['state'], string> = { active: 'Active', expired: 'Expired', used: 'Used', revoked: 'Revoked' };
-export const inviteStateLabel = (state: InviteSummary['state']) => STATE_LABELS[state] ?? state;
+const STATES: readonly InviteSummary['state'][] = ['active', 'expired', 'used', 'revoked'];
+export const inviteStateLabel = (state: InviteSummary['state'], labels?: Labels | null) => STATES.includes(state) ? words(labels)(`core.members.state.${state}`) : state;
 
 /** A readable error from a members or invite response. */
-export function memberApiError(body: unknown, status: number, action: string): string {
+export function memberApiError(body: unknown, status: number, action: string, labels?: Labels | null): string {
+  const t = words(labels);
   const record = body && typeof body === 'object' ? body as Record<string, unknown> : {};
   const code = typeof record.code === 'string' ? record.code : '';
-  if (code === 'last_owner') return 'An organization needs at least one owner. Make someone else an owner first.';
+  if (code === 'last_owner') return t('core.members.error.last_owner');
   if (typeof record.error === 'string' && record.error) return record.error;
-  if (status === 403 || status === 404) return 'Only organization owners and administrators can manage members.';
-  return `${action} failed (${status}).`;
+  if (status === 403 || status === 404) return t('core.members.error.not_allowed');
+  return t('core.members.error.failed', { action, status });
 }
 
 /** "7 Nov 2026" in the reader's locale; the raw value when it isn't a date. */

@@ -7,23 +7,26 @@ import OrganizationDnsSettings from '../../../components/OrganizationDnsSettings
 import { publishingAdmin } from '../../../lib/publishing/http';
 import { organizationMembership } from '../../../lib/organization-session';
 import '../../../styles/site-dns.css';
+import { orgPage } from '../../../lib/org-page';
+import { segments } from '../../../components/org-i18n';
 
 const guard = await publishingAdmin(Astro);
 if (!guard.ok) return guard.response;
 Astro.response.headers.set('Cache-Control', 'no-store');
 const organization = await organizationMembership(guard.value.userId, guard.value.orgId);
-const organizationName = organization?.name ?? 'your organization';
+const { t, labels } = orgPage(Astro, 'core.common.', 'core.dns.');
+const organizationName = organization?.name ?? t('org.common.your_organization');
 ---
-<AppLayout title="Site DNS">
+<AppLayout title={t('org.dns.title')}>
   <div class="app-header">
     <div>
-      <h1>Site DNS</h1>
+      <h1>{t('org.dns.title')}</h1>
       <p class="muted" style="max-width: 720px;">
-        DNS records of <strong>{organizationName}</strong>’s site domains, managed in Typeroll without a Cloudflare login. Set which records people with DNS access may not change.
+        {segments(t('org.dns.intro')).map(part => part.slot === 'organization' ? <strong>{organizationName}</strong> : part.text)}
       </p>
     </div>
   </div>
   <div class="site-dns-page">
-    <OrganizationDnsSettings client:load orgId={guard.value.orgId} organizationName={organizationName} />
+    <OrganizationDnsSettings client:load orgId={guard.value.orgId} organizationName={organizationName} labels={labels} />
   </div>
 </AppLayout>

@@ -5,6 +5,8 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import type { BlockTypeProblem, FieldDefinition } from '@typeroll/shared';
 import { templateCompletions, type Completion } from '../lib/block-type-builder';
+import { useContentT } from './content-i18n';
+import { rich } from './template-rich-text';
 
 export default function BlockTypeMarkupEditor({ value, schema, problems, onChange, blockName }: {
   value: string;
@@ -14,6 +16,7 @@ export default function BlockTypeMarkupEditor({ value, schema, problems, onChang
   onChange: (template: string) => void;
   blockName: string;
 }) {
+  const t = useContentT();
   const area = useRef<HTMLTextAreaElement>(null);
   const gutter = useRef<HTMLDivElement>(null);
   const listId = useId();
@@ -48,9 +51,9 @@ export default function BlockTypeMarkupEditor({ value, schema, problems, onChang
 
   return (
     <div className="bb-panel">
-      <label htmlFor={`${listId}-area`} className="bb-field" style={{ marginBottom: 6 }}><span>Markup</span></label>
+      <label htmlFor={`${listId}-area`} className="bb-field" style={{ marginBottom: 6 }}><span>{t('content.block_types.tab.markup')}</span></label>
       <p id={helpId} className="bb-help" style={{ margin: '0 0 .5rem' }}>
-        HTML with fields in double braces. Type <code>{'{{'}</code> for suggestions; use the arrow keys and Enter to insert one. The output is sanitized: no scripts or event handlers.
+        {rich(t('content.block_types.markup.help', { braces: '{{' }))}
       </p>
       <div className="bb-code">
         <div ref={gutter} className="bb-code__gutter" aria-hidden="true">
@@ -91,7 +94,7 @@ export default function BlockTypeMarkupEditor({ value, schema, problems, onChang
         />
       </div>
       {suggest && (
-        <ul id={listId} className="bb-suggest" role="listbox" aria-label="Suggestions">
+        <ul id={listId} className="bb-suggest" role="listbox" aria-label={t('content.block_types.markup.suggestions')}>
           {suggest.items.map((item, index) => (
             <li key={item.label} id={`${listId}-${index}`} role="option" aria-selected={index === active}
               onMouseDown={e => { e.preventDefault(); accept(item); }}>
@@ -102,21 +105,23 @@ export default function BlockTypeMarkupEditor({ value, schema, problems, onChang
       )}
       {problems.length > 0 && (
         <ul id={`${listId}-problems`} className="bb-problems" style={{ marginTop: '.5rem' }}>
-          {problems.map((problem, i) => <li key={i} className={`is-${problem.severity}`}><strong>{problem.severity === 'error' ? 'Error' : 'Warning'}{problem.line ? `, line ${problem.line}` : ''}:</strong> {problem.message}</li>)}
+          {problems.map((problem, i) => <li key={i} className={`is-${problem.severity}`}><strong>{problem.line
+            ? t(problem.severity === 'error' ? 'content.block_types.problem.error_line' : 'content.block_types.problem.warning_line', { line: problem.line })
+            : t(problem.severity === 'error' ? 'content.block_types.problem.error' : 'content.block_types.problem.warning')}:</strong> {problem.message}</li>)}
         </ul>
       )}
       <details className="bb-details" style={{ marginTop: '1rem' }}>
-        <summary>Template syntax</summary>
+        <summary>{t('content.block_types.markup.syntax')}</summary>
         <dl className="bb-syntax">
-          <dt>{'{{title}}'}</dt><dd>A field, HTML-escaped.</dd>
-          <dt>{'{{{body}}}'}</dt><dd>Raw HTML: only formatted text fields and derived HTML such as <code>{'{{{icon_svg}}}'}</code>.</dd>
-          <dt>{'{{#each items}}…{{/each}}'}</dt><dd>Repeat for each list item. Inside: the item's fields, <code>{'{{@index}}'}</code>, <code>{'{{@number}}'}</code>, <code>{'{{@first}}'}</code>, <code>{'{{@last}}'}</code>.</dd>
-          <dt>{'{{#field}}…{{/field}}'}</dt><dd>Shown when the field has a value.</dd>
-          <dt>{'{{^field}}…{{/field}}'}</dt><dd>Shown when the field is empty.</dd>
-          <dt>{'{{#link link class="x"}}…{{/link}}'}</dt><dd>Wraps the content in a link when the link field has an address.</dd>
-          <dt>{'{{link.href}}'}</dt><dd>A link field's address; also <code>.target</code> and <code>.rel</code>.</dd>
-          <dt>{'{{page.title}} {{site.name}}'}</dt><dd>Values of the page and the Site.</dd>
-          <dt>{'{{children}}'}</dt><dd>Child blocks, for container block types.</dd>
+          <dt>{'{{title}}'}</dt><dd>{t('content.block_types.markup.syntax_field')}</dd>
+          <dt>{'{{{body}}}'}</dt><dd>{rich(t('content.block_types.markup.syntax_raw', { icon_svg: '{{{icon_svg}}}' }))}</dd>
+          <dt>{'{{#each items}}…{{/each}}'}</dt><dd>{rich(t('content.block_types.markup.syntax_each', { index: '{{@index}}', number: '{{@number}}', first: '{{@first}}', last: '{{@last}}' }))}</dd>
+          <dt>{'{{#field}}…{{/field}}'}</dt><dd>{t('content.block_types.markup.syntax_when_set')}</dd>
+          <dt>{'{{^field}}…{{/field}}'}</dt><dd>{t('content.block_types.markup.syntax_when_empty')}</dd>
+          <dt>{'{{#link link class="x"}}…{{/link}}'}</dt><dd>{t('content.block_types.markup.syntax_link')}</dd>
+          <dt>{'{{link.href}}'}</dt><dd>{rich(t('content.block_types.markup.syntax_link_parts', { target: '.target', rel: '.rel' }))}</dd>
+          <dt>{'{{page.title}} {{site.name}}'}</dt><dd>{t('content.block_types.markup.syntax_page_site')}</dd>
+          <dt>{'{{children}}'}</dt><dd>{t('content.block_types.markup.syntax_children')}</dd>
         </dl>
       </details>
     </div>

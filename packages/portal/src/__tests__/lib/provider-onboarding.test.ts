@@ -97,15 +97,15 @@ describe('/onboarding with an access provider', () => {
 
   it('offers access from an administrator, an own account and signing out', () => {
     const managed = page.slice(page.indexOf('{managed ? ('), page.indexOf(') : ('));
-    expect(page).toContain("'No Typeroll organization yet'");
+    expect(page).toContain("t('core.onboarding.heading_none')");
     expect(managed).toContain('{session.email}');
-    expect(managed).toContain('Ask an administrator to give you access in {providerName}, then sign in again.');
+    expect(managed).toContain("t('core.onboarding.ask_admin', { provider: providerName })");
     expect(managed).toContain('{provider?.manage_url && ');
-    expect(managed).toMatch(/href=\{signUpPath\}[^>]*>Create a Typeroll account</);
+    expect(managed).toMatch(/href=\{signUpPath\}[^>]*>\{t\('core\.onboarding\.create_account'\)\}</);
     // The portal's own sign-out: a same-origin POST (pages/api/auth/logout.ts).
     expect(managed).toContain('<form method="POST" action="/api/auth/logout">');
     expect(managed).not.toContain('OnboardingForm');
-    expect(page.slice(page.indexOf(') : ('))).toContain('<OnboardingForm client:load next={next} />');
+    expect(page.slice(page.indexOf(') : ('))).toContain('<OnboardingForm client:load next={next} labels={formLabels} />');
   });
 
   it('sends on only a person with an Organization or a Site to open', () => {

@@ -16,7 +16,9 @@ import {
   addBlockTo, duplicateBlockIn, findBlockIn, moveBlockIn, removeBlockFrom, setBlockNameIn, setStyleOverridesIn, updateBlockDataIn,
 } from '../lib/block-tree-ops';
 import { bindingOptions, describeBinding, isBindableField, itemScopeFor, parseBinding, propFieldFrom, suggestFieldName } from '../lib/block-type-builder';
-import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
+import { confirmInPage } from '../lib/confirm-dialog';
+import { useContentT } from './content-i18n';
+import { dangerQuestion, rich } from './template-rich-text';
 
 const NEW_FIELD = '__new_field__';
 
@@ -33,6 +35,7 @@ export default function BlockTypeCompositionEditor({ siteId, composition, schema
   /** The inspector's text while no block is selected. */
   emptyHelp?: string;
 }) {
+  const t = useContentT();
   const [tab, setTab] = useState<'add' | 'structure'>(composition.length ? 'structure' : 'add');
   const [selectedId, setSelectedId] = useState<string | null>(composition[0]?.id ?? null);
   const selected = selectedId ? findBlockIn(composition, selectedId) : null;
@@ -99,8 +102,8 @@ export default function BlockTypeCompositionEditor({ siteId, composition, schema
         <div className="bb-bound">
           <span className="bb-bound__label">{field.label}</span>
           <span className="bb-bound__value">
-            <span>Filled from <strong>{describeBinding(binding, scope)}</strong></span>
-            <button type="button" aria-label={`Unbind ${field.label}`} onClick={() => set(undefined)}>Unbind</button>
+            <span>{rich(t('content.block_types.compose.filled_from', { field: describeBinding(binding, scope) }))}</span>
+            <button type="button" aria-label={t('content.block_types.compose.unbind_field', { field: field.label })} onClick={() => set(undefined)}>{t('content.block_types.compose.unbind')}</button>
           </span>
         </div>
       );
@@ -110,14 +113,14 @@ export default function BlockTypeCompositionEditor({ siteId, composition, schema
       <>
         {control}
         <div className="bb-bind">
-          <select aria-label={`Bind ${field.label} to a field`} value="" onChange={event => {
+          <select aria-label={t('content.block_types.compose.bind_field', { field: field.label })} value="" onChange={event => {
             const choice = event.target.value;
             if (!choice) return;
             set(choice === NEW_FIELD ? addField(field, item) : choice);
           }}>
-            <option value="">Bind to field…</option>
+            <option value="">{t('content.block_types.compose.bind')}</option>
             {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-            {field.type !== 'array' && <option value={NEW_FIELD}>New field “{field.label}”{item ? ` in ${item.label}` : ''}</option>}
+            {field.type !== 'array' && <option value={NEW_FIELD}>{item ? t('content.block_types.compose.new_field_in', { field: field.label, group: item.label }) : t('content.block_types.compose.new_field', { field: field.label })}</option>}
           </select>
         </div>
       </>
@@ -125,7 +128,7 @@ export default function BlockTypeCompositionEditor({ siteId, composition, schema
   };
 
   async function remove(id: string) {
-    if (!await confirmInPage(dangerConfirmation('Remove this block?', 'Everything inside it is removed too.', 'Remove block'))) return;
+    if (!await confirmInPage(dangerQuestion(t, t('content.block_types.compose.remove_title'), t('content.block_types.compose.remove_body'), t('content.block_types.compose.remove_confirm')))) return;
     onChange(removeBlockFrom(latest.current, id));
     setSelectedId(current => current === id ? null : current);
   }
@@ -134,9 +137,9 @@ export default function BlockTypeCompositionEditor({ siteId, composition, schema
     <div className="bb-compose">
       <DndContext {...dnd.contextProps}>
         <div className="bb-compose__left">
-          <div className="bb-compose__tabs" role="tablist" aria-label="Blocks">
-            <button type="button" role="tab" aria-selected={tab === 'add'} onClick={() => setTab('add')}><Plus size={14} aria-hidden="true" /> Add</button>
-            <button type="button" role="tab" aria-selected={tab === 'structure'} onClick={() => setTab('structure')}><GripVertical size={14} aria-hidden="true" /> Structure</button>
+          <div className="bb-compose__tabs" role="tablist" aria-label={t('content.block_types.tab.blocks')}>
+            <button type="button" role="tab" aria-selected={tab === 'add'} onClick={() => setTab('add')}><Plus size={14} aria-hidden="true" /> {t('content.common.add')}</button>
+            <button type="button" role="tab" aria-selected={tab === 'structure'} onClick={() => setTab('structure')}><GripVertical size={14} aria-hidden="true" /> {t('content.block_types.compose.structure')}</button>
           </div>
           <div>
             {tab === 'add'
@@ -150,7 +153,7 @@ export default function BlockTypeCompositionEditor({ siteId, composition, schema
         </div>
         <DragOverlay dropAnimation={null}>{dnd.overlay}</DragOverlay>
       </DndContext>
-      <section className="bb-compose__inspector" aria-label="Selected block" onBlur={event => {
+      <section className="bb-compose__inspector" aria-label={t('content.block_types.compose.selected_block')} onBlur={event => {
         if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
         void fieldFlush.current?.().catch(() => {});
       }}>
@@ -177,7 +180,7 @@ export default function BlockTypeCompositionEditor({ siteId, composition, schema
             fieldDecorator={bindings ? decorate(selected.block) : undefined}
           />
         ) : (
-          <p className="bb-help">{emptyHelp ?? 'Select a block under Structure to set its fields, or add one. Bind a field to let people fill it in when they place this block; everything else stays as you set it here.'}</p>
+          <p className="bb-help">{emptyHelp ?? t('content.block_types.compose.empty_help')}</p>
         )}
       </section>
     </div>

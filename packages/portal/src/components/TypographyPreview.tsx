@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
+import { clientTranslator, type Labels } from '../i18n/client';
 import { siteThemeCss, siteStylesCss, contentWellCss, resolveRenderVersion, resolveBreakpointWidths, typographyError, designScalesError, type SiteSettings } from '@typeroll/shared';
 import { parseServicesValue, previewFontCsp } from './font-picker-model';
 import { useSandboxFontHead, useSiteFontFiles } from './font-preview';
@@ -16,7 +18,7 @@ export function typographyPreviewDocument(settings: SiteSettings, fontHead = '')
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${previewFontCsp(fontHead)}">${fontHead}<style>${css}
 html{font-size:var(--font-size-base)}body{margin:0;font-family:var(--font-body),sans-serif;color:var(--color-text);background:var(--color-background)}main{padding:var(--space-lg)}p{font-size:var(--body-size,1rem);line-height:var(--body-leading,1.65);max-width:var(--measure-prose)}section{padding:var(--space-xl) var(--space-md);background:var(--color-surface)}h1,h2,h3,h4,h5,h6{font-family:var(--font-heading),serif;margin:0}h1{font-size:var(--h1-size,var(--type-h1));line-height:var(--h1-leading)}h2{font-size:var(--h2-size,var(--type-h2));line-height:var(--h2-leading)}h3{font-size:var(--h3-size,var(--type-h3));line-height:var(--h3-leading)}h4{font-size:var(--h4-size,var(--type-h4));line-height:var(--h4-leading)}h5{font-size:var(--h5-size,var(--type-h5));line-height:var(--h5-leading)}h6{font-size:var(--h6-size,var(--type-h6));line-height:var(--h6-leading)}</style></head><body><main class="page-content"><h1>A clear beginning</h1><p>Good typography gives each page a comfortable rhythm. Headings guide the reader and the text has room to breathe.</p><h2>The next idea</h2><p>Adjust the site controls to compare the same scale at phone, tablet and desktop widths.</p><h3>Details that matter</h3><p>Content remains readable as the space changes.</p><h4>A smaller heading</h4><h5>A supporting detail</h5><h6>A short label</h6><section><div class="block-section-inner"><div data-block="heading"><h2>A boxed heading</h2></div><p>The section provides its own padding. Its opening heading adds no top margin.</p></div></section></main></body></html>`;
 }
-function PreviewFrame({ width, document }: { width: number; document: string }) {
+function PreviewFrame({ width, document, title }: { width: number; document: string; title: string }) {
   const frame = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
   useEffect(() => {
@@ -28,12 +30,13 @@ function PreviewFrame({ width, document }: { width: number; document: string }) 
   }, [width]);
   return <div ref={frame} style={{width:'100%',maxWidth:width,height:1000*scale,overflow:'hidden'}}>
     {/* A new frame for each document: changing srcdoc in place adds a step to the browser history, and Back would only undo the preview. */}
-    <iframe key={document} title={`Typography at ${width}px`} sandbox="" srcDoc={document} style={{width,height:1000,border:'1px solid #ddd',boxSizing:'border-box',display:'block',transform:`scale(${scale})`,transformOrigin:'top left'}} />
+    <iframe key={document} title={title} sandbox="" srcDoc={document} style={{width,height:1000,border:'1px solid #ddd',boxSizing:'border-box',display:'block',transform:`scale(${scale})`,transformOrigin:'top left'}} />
   </div>;
 }
 const OPTIONAL_ROLES = ['mono', 'display', 'accent'] as const;
 
-export default function TypographyPreview({ settings, siteId }: { settings: SiteSettings; siteId?: string }) {
+export default function TypographyPreview({ settings, siteId, labels }: { settings: SiteSettings; siteId?: string; /** The preview's words in the person's interface language; English when left out. */ labels?: Labels }) {
+  const t = useMemo(() => clientTranslator(english, labels), [labels]);
   const root = useRef<HTMLDivElement>(null);
   const [current, setCurrent] = useState(settings);
   const [error, setError] = useState('');
@@ -64,21 +67,21 @@ export default function TypographyPreview({ settings, siteId }: { settings: Site
         if (data.get('typography.line_length_none')) next.typography.line_length = 'none';
         const validation = typographyError(next.typography) ?? designScalesError(next.design_scales);
         if (validation) { setError(validation); return; }
-        if (!Number.isFinite(next.fonts.size_base) || next.fonts.size_base < 12 || next.fonts.size_base > 24) { setError('Base font size must be from 12 to 24px.'); return; }
+        if (!Number.isFinite(next.fonts.size_base) || next.fonts.size_base < 12 || next.fonts.size_base > 24) { setError(t('site.settings.typography_preview.size_error')); return; }
         setError(''); setCurrent(next);
-      } catch { setError('Enter valid JSON for responsive scale maps.'); }
+      } catch { setError(t('site.settings.typography_preview.json_error')); }
     };
     form.addEventListener('input', update);
     return () => form.removeEventListener('input', update);
-  }, [settings]);
+  }, [settings, t]);
   return <div ref={root}>
-    <h3>Typography at three widths</h3>
-    <p>Live preview of unsaved controls and your saved role styles, in the site's fonts. Fixed role sizes override the scale. Previews scale to fit this panel; their layout uses the labeled viewport width.</p>
-    {resolveRenderVersion(settings.render_version) < 10 && <p>Fluid defaults require render version 10. Upgrade in Rendering after checking your site preview.</p>}
+    <h3>{t('site.settings.typography_preview.title')}</h3>
+    <p>{t('site.settings.typography_preview.intro')}</p>
+    {resolveRenderVersion(settings.render_version) < 10 && <p>{t('site.settings.typography_preview.before_10')}</p>}
     {error && <p role="alert">{error}</p>}
     {[375,768,1280].map(width => <details key={width} open={width === 375}>
-      <summary>{width === 375 ? 'Phone' : width === 768 ? 'Tablet' : 'Desktop'} — {width}px</summary>
-      <PreviewFrame width={width} document={typographyPreviewDocument(current, fontHead)} />
+      <summary>{width === 375 ? t('site.settings.typography_preview.phone') : width === 768 ? t('site.settings.typography_preview.tablet') : t('site.settings.typography_preview.desktop')} — {width}px</summary>
+      <PreviewFrame width={width} title={t('site.settings.typography_preview.frame_title', { width })} document={typographyPreviewDocument(current, fontHead)} />
     </details>)}
   </div>;
 }

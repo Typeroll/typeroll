@@ -4,6 +4,8 @@
 // but show nothing (or only the consent note) to visitors.
 import { useEffect, useState } from 'react';
 import { blockedIframeSources } from '@typeroll/shared';
+import { useContentT } from './content-i18n';
+import { slotted } from './field-text';
 
 export interface EmbedSettings { cookie_banner_enabled: boolean; iframe_allowed_hosts: string[] }
 
@@ -47,28 +49,30 @@ const link: React.CSSProperties = { color: '#a5b4fc' };
 
 /** Under "Load after cookie consent" set to "Only after…", when the site has no cookie banner. */
 export function EmbedConsentBannerNote({ siteId }: { siteId: string }) {
+  const t = useContentT();
   const settings = useEmbedSettings(siteId);
   if (!settings || settings.cookie_banner_enabled) return null;
   return (
     <p role="status" data-embed-note="consent-without-banner" style={note}>
-      The site's cookie banner is off, so visitors can never accept all cookies and see only the note instead of this embed.{' '}
-      <a href={`/app/sites/${encodeURIComponent(siteId)}/settings?section=integrations`} target="_blank" rel="noopener" style={link}>Turn on the cookie banner in Site settings › Integrations</a>
-      {' '}or choose "Always".
+      {slotted(t('content.fields.embed.consent'), { link: <a href={`/app/sites/${encodeURIComponent(siteId)}/settings?section=integrations`} target="_blank" rel="noopener" style={link}>{t('content.fields.embed.consent_link')}</a> })}
     </p>
   );
 }
 
 /** Under the Embed block's HTML, for each iframe host the published page drops. */
 export function EmbedIframeHostNote({ siteId, html }: { siteId: string; html: string }) {
+  const t = useContentT();
   const settings = useEmbedSettings(siteId);
   const hosts = blockedEmbedHosts(html, settings);
   if (!hosts.length) return null;
   const named = hosts.filter((host): host is string => !!host);
   return (
     <p role="status" data-embed-note="iframe-host-blocked" style={note}>
-      {named.length > 0 && <>{named.length === 1 ? 'The iframe host ' : 'The iframe hosts '}<code>{named.join(', ')}</code>{named.length === 1 ? ' is' : ' are'} not allowed, so the published page drops the iframe's address and it stays empty, also after cookie consent.{' '}
-        <a href={`/app/sites/${encodeURIComponent(siteId)}/settings?section=advanced`} target="_blank" rel="noopener" style={link}>Add {named.length === 1 ? 'it' : 'them'} under Site settings › Advanced › Additional iframe hosts</a>.</>}
-      {hosts.includes(null) && <>{named.length > 0 ? ' ' : ''}An iframe with a relative address stays empty on the published page; use a full https:// address on an allowed host.</>}
+      {named.length > 0 && slotted(t('content.fields.embed.hosts_blocked', { count: named.length }), {
+        hosts: <code>{named.join(', ')}</code>,
+        link: <a href={`/app/sites/${encodeURIComponent(siteId)}/settings?section=advanced`} target="_blank" rel="noopener" style={link}>{t('content.fields.embed.add_hosts', { count: named.length })}</a>,
+      })}
+      {hosts.includes(null) && <>{named.length > 0 ? ' ' : ''}{t('content.fields.embed.relative')}</>}
     </p>
   );
 }

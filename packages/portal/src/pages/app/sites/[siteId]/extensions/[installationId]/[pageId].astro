@@ -6,11 +6,16 @@ import { getStore } from '../../../../../../lib/datastore';
 import { extensionIssuer, issueExtensionLaunchGrant } from '../../../../../../lib/extensions/auth';
 import { resolveExtensionVersion } from '../../../../../../lib/extensions/resolution';
 import { paths, type ExtensionInstallation } from '@typeroll/shared';
+import { labelsFor, translator } from '../../../../../../i18n';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../../lib/interface-language';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
 const { site, owner_org_id: orgId, session, permission } = ctx;
 const { installationId, pageId } = Astro.params;
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
+const escaped = (text: string) => text.replace(/[&<>"']/g, character => `&#${character.charCodeAt(0)};`);
 if (!installationId || !pageId) return Astro.redirect(`/app/sites/${site.id}`);
 
 const installation = await getStore().getDoc<ExtensionInstallation>(
@@ -26,7 +31,7 @@ const allowed = requirePermission(ctx, page.minimum_permission);
 if (!allowed.ok) return allowed.response;
 
 const native = page.native && version && await approvedNativeAdmin(installation, version) ? page.native : null;
-if (page.native && !native) return new Response('This app release is not approved for portal integration', { status: 403 });
+if (page.native && !native) return new Response(t('site.extensions.admin.not_approved'), { status: 403, headers: { 'content-type': 'text/plain; charset=utf-8' } });
 const launch = native ? null : await issueExtensionLaunchGrant({
   ownerOrgId: orgId,
   siteId: site.id,
@@ -50,12 +55,12 @@ const frameName = `tr-extension-${installationId}-${pageId}`;
     <div class="app-header">
       <div>
         <h1>{page.label}</h1>
-        <p class="muted">Provided by {manifest.developer.name}</p>
+        <p class="muted">{t('site.extensions.admin.provided_by', { developer: manifest.developer.name })}</p>
       </div>
-      <a class="btn btn--secondary" href={`/app/sites/${site.id}/settings/extensions`}>Extension settings</a>
+      <a class="btn btn--secondary" href={`/app/sites/${site.id}/settings/extensions`}>{t('site.extensions.admin.settings_link')}</a>
     </div>
-    {ctx.versionId !== 'main' && <p class="alert">Editing public configuration for version <strong>{ctx.versionId}</strong>. Credentials, permissions and provider-owned data remain shared. Publish this version to test, then promote it to main.</p>}
-    {native ? <div data-native-admin data-site-version={ctx.versionId} data-site-id={site.id} data-installation-id={installation.id} data-page-id={page.id}>Loading app…</div> : <>
+    {ctx.versionId !== 'main' && <p class="alert" set:html={t('site.extensions.admin.version_notice', { version: escaped(ctx.versionId) })} />}
+    {native ? <div data-native-admin data-site-version={ctx.versionId} data-site-id={site.id} data-installation-id={installation.id} data-page-id={page.id}>{t('site.extensions.admin.loading')}</div> : <>
     <iframe
       name={frameName}
       title={page.label}
@@ -68,7 +73,7 @@ const frameName = `tr-extension-${installationId}-${pageId}`;
       <input type="hidden" name="issuer" value={extensionIssuer()} />
       <input type="hidden" name="installation_id" value={installation.id} />
       <input type="hidden" name="page_id" value={page.id} />
-      <noscript><button type="submit" class="btn">Open {page.label}</button></noscript>
+      <noscript><button type="submit" class="btn">{t('site.extensions.admin.open', { name: page.label })}</button></noscript>
     </form>
     </>}
   </div>

@@ -37,6 +37,11 @@ export function blockUsageCount(usage: BlockUsage): number {
   return usage.pages.length + usage.templates.length + usage.global_blocks.length;
 }
 
+type UsageTextKey = 'content.partials.usage.pages' | 'content.partials.usage.templates' | 'content.partials.usage.global_blocks'
+  | 'content.partials.usage.and' | 'content.partials.usage.used_on' | 'content.partials.usage.used_in';
+/** The content screens' translator (components/content-i18n.tsx); English without one, as the API and agents read it. */
+export type UsageTranslator = (key: UsageTextKey, values?: Readonly<Record<string, string | number>>) => string;
+
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
@@ -46,9 +51,16 @@ function plural(n: number, one: string, many: string): string {
  * "used in 1 template". Pages are always named when nothing else uses the
  * block, so an unused block reads "used on 0 pages".
  */
-export function describeBlockUsage(usage: BlockUsage): string {
+export function describeBlockUsage(usage: BlockUsage, t?: UsageTranslator): string {
   const parts: string[] = [];
   const namePages = usage.pages.length > 0 || blockUsageCount(usage) === 0;
+  if (t) {
+    if (namePages) parts.push(t('content.partials.usage.pages', { count: usage.pages.length }));
+    if (usage.templates.length) parts.push(t('content.partials.usage.templates', { count: usage.templates.length }));
+    if (usage.global_blocks.length) parts.push(t('content.partials.usage.global_blocks', { count: usage.global_blocks.length }));
+    const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} ${t('content.partials.usage.and')} ${parts[parts.length - 1]}` : parts[0]!;
+    return t(namePages ? 'content.partials.usage.used_on' : 'content.partials.usage.used_in', { list });
+  }
   if (namePages) parts.push(plural(usage.pages.length, 'page', 'pages'));
   if (usage.templates.length) parts.push(plural(usage.templates.length, 'template', 'templates'));
   if (usage.global_blocks.length) parts.push(plural(usage.global_blocks.length, 'global block', 'global blocks'));

@@ -6,6 +6,8 @@ import HandoverEditor from '../../../../../components/HandoverEditor.tsx';
 import { OpenQuestions } from '../../../../../components/OpenQuestions.tsx';
 import { openNotebookQuestions } from '../../../../../lib/notebook-open-questions';
 import '../../../../../components/SiteRecords.css';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../lib/interface-language';
+import { labelsFor, translator } from '../../../../../i18n';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -15,6 +17,11 @@ const siteId = site.id;
 // Design rights (administrators and builders), as PATCH /api/sites/{siteId}/settings { handover }.
 if (!design) return Astro.redirect(`/app/sites/${siteId}`);
 
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
+// A sentence around the Site's name, which is shown in bold.
+const around = (key: Parameters<typeof t>[0]) => t(key, { site: '\u0000' }).split('\u0000');
+const intro = around('site.handover.intro');
 const settings = await vstore.settings(orgId, siteId, versionId);
 const pages = (await vstore.pageSummaries(orgId, siteId, versionId))
   .map(page => ({ id: page.id, title: page.title, path: page.path || (page.slug ? `/${page.slug}` : '/') }))
@@ -22,20 +29,20 @@ const pages = (await vstore.pageSummaries(orgId, siteId, versionId))
 // The notebook's open questions, next to the checklist.
 const openQuestions = await openNotebookQuestions({ orgId, siteId }, permission, async id => pages.find(page => page.id === id)?.title ?? null);
 ---
-<AppLayout title={`Handover — ${site.name}`} siteId={siteId}>
+<AppLayout title={`${t('site.handover.heading')} — ${site.name}`} siteId={siteId}>
   <div class="app-header">
-    <h1>Handover</h1>
+    <h1>{t('site.handover.heading')}</h1>
     <p class="muted text-sm" style="max-width: 720px;">
-      Hand <strong>{site.name}</strong> over to the people who edit it: a checklist of what is left, the page they start on, and an optional lock so editors change text and images but not the structure.
+      {intro[0]}<strong>{site.name}</strong>{intro[1]}
     </p>
   </div>
 
   <div class="handover-with-questions" style="max-width: 1180px;">
-    <HandoverEditor client:load siteId={siteId} initial={settings?.handover ?? null} pages={pages} />
+    <HandoverEditor client:load siteId={siteId} initial={settings?.handover ?? null} pages={pages} labels={labelsFor(language, 'site.handover.', 'site.common.')} />
     <OpenQuestions siteId={siteId} questions={openQuestions.questions} more={openQuestions.more} />
   </div>
 
   <p class="text-sm muted" style="margin-top: 1.5rem;">
-    <a href={`/app/sites/${siteId}/settings?section=access`}>← Back to site settings</a>
+    <a href={`/app/sites/${siteId}/settings?section=access`}>{t('site.sharing.back_to_settings')}</a>
   </p>
 </AppLayout>

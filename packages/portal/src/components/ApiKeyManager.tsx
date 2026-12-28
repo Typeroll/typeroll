@@ -6,7 +6,9 @@
 // return the secret again — only metadata. We make this loud in the UI
 // so a user who clicks "Copy" understands they can't come back later.
 
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
+import { clientTranslator, type Labels } from '../i18n/client';
 import { Copy, Check, KeyRound, Trash2 } from 'lucide-react';
 import PasswordConfirmation from './PasswordConfirmation';
 import { asksForPassword } from '../lib/recent-sign-in';
@@ -27,9 +29,22 @@ interface Props {
   initialKeys: ApiKeySummary[];
   /** A link asked for the form for a new key, with this name suggested (may be empty). */
   newName?: string | null;
+  /** The component's words in the person's interface language (labelsFor(language, 'site.api_keys.', 'site.sharing.', 'site.common.', 'core.password_confirmation.', 'core.common.')); English when left out. */
+  labels?: Labels;
 }
 
-export default function ApiKeyManager({ siteId, initialKeys, newName = null }: Props) {
+/** A translated sentence with elements in place of its {name} markers. */
+function rich(text: string, parts: Record<string, ReactNode>): ReactNode[] {
+  return text.split(/(\{\w+\})/).map((piece, index) => {
+    const name = /^\{(\w+)\}$/.exec(piece)?.[1];
+    return name && name in parts ? <Fragment key={index}>{parts[name]}</Fragment> : piece;
+  });
+}
+
+export default function ApiKeyManager({ siteId, initialKeys, newName = null, labels }: Props) {
+  const t = useMemo(() => clientTranslator(english, labels), [labels]);
+  // Dates follow the person's language; the browser's own without labels, as before.
+  const locale = labels?.language;
   const [keys, setKeys] = useState<ApiKeySummary[]>(initialKeys);
   const [creating, setCreating] = useState(newName !== null);
   const [name, setName] = useState(newName ?? '');
@@ -61,7 +76,7 @@ export default function ApiKeyManager({ siteId, initialKeys, newName = null }: P
         // A key outlives the session: after an older sign-in the server asks for the password.
         if (asksForPassword(data.code)) setAskPassword(true);
         setPassword('');
-        throw new Error(data.error ?? `Create failed (${res.status})`);
+        throw new Error(data.error ?? t('site.sharing.create_failed_status', { status: res.status }));
       }
       setNewToken(data.token);
       setNewKeyMeta(data.key);
@@ -71,19 +86,19 @@ export default function ApiKeyManager({ siteId, initialKeys, newName = null }: P
       setAskPassword(false);
       setPassword('');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Create failed');
+      setError(e instanceof Error ? e.message : t('site.sharing.create_failed'));
     }
   }
 
   async function revoke(prefix: string, label: string) {
-    if (!await confirmInPage(dangerConfirmation(`Revoke “${label}”?`, 'Any client using this key stops working immediately.', 'Revoke key'))) return;
+    if (!await confirmInPage(dangerConfirmation(t('site.api_keys.revoke_confirm_title', { name: label }), t('site.api_keys.revoke_confirm_body'), t('site.api_keys.revoke_key')))) return;
     try {
       const res = await fetch(`/api/sites/${siteId}/api-keys/${prefix}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error(`Revoke failed (${res.status})`);
+      if (!res.ok) throw new Error(t('site.sharing.revoke_failed_status', { status: res.status }));
       const revokedAt = new Date().toISOString();
       setKeys((existing) => existing.map((k) => (k.id === prefix ? { ...k, revoked_at: revokedAt } : k)));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Revoke failed');
+      setError(e instanceof Error ? e.message : t('site.sharing.revoke_failed'));
     }
   }
 
@@ -121,37 +136,33 @@ export default function ApiKeyManager({ siteId, initialKeys, newName = null }: P
       <div className="card stack">
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <h2 style={{ fontSize: '1.125rem', margin: 0 }}>API keys</h2>
+            <h2 style={{ fontSize: '1.125rem', margin: 0 }}>{t('site.api_keys.heading')}</h2>
             <p className="muted text-sm" style={{ margin: '0.25rem 0 0' }}>
-              For access via the public REST API and the{' '}
-              <a href="https://www.npmjs.com/package/@typeroll/mcp-server" target="_blank" rel="noopener">
-                Typeroll MCP server
-              </a>
-              .
+              {rich(t('site.api_keys.lead'), { link: <a href="https://www.npmjs.com/package/@typeroll/mcp-server" target="_blank" rel="noopener">{t('site.api_keys.mcp_server')}</a> })}
             </p>
           </div>
           {!creating && (
             <button type="button" className="btn" onClick={() => setCreating(true)}>
-              <KeyRound size={14} /> New key
+              <KeyRound size={14} /> {t('site.api_keys.new_key')}
             </button>
           )}
         </div>
 
         {creating && (
           <form className="stack" onSubmit={createKey}>
-            {askPassword && <PasswordConfirmation value={password} onChange={setPassword} />}
+            {askPassword && <PasswordConfirmation value={password} onChange={setPassword} labels={labels} />}
             <div className="row" style={{ gap: '0.5rem' }}>
             <input
               ref={inputRef}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Key name (e.g. Website assistant)"
+              placeholder={t('site.api_keys.name_placeholder')}
               maxLength={80}
               style={{ flex: 1 }}
             />
-            <button type="submit" className="btn">Create</button>
+            <button type="submit" className="btn">{t('site.common.create')}</button>
             <button type="button" onClick={() => { setCreating(false); setName(''); setError(null); setAskPassword(false); setPassword(''); }}>
-              Cancel
+              {t('site.common.cancel')}
             </button>
             </div>
           </form>
@@ -165,7 +176,7 @@ export default function ApiKeyManager({ siteId, initialKeys, newName = null }: P
 
         {keys.length === 0 && !creating && (
           <p className="muted text-sm" style={{ margin: 0 }}>
-            No keys yet. Create one to connect Claude Code or call the REST API directly.
+            {t('site.api_keys.empty')}
           </p>
         )}
 
@@ -177,9 +188,9 @@ export default function ApiKeyManager({ siteId, initialKeys, newName = null }: P
                   <div className="api-keys__name">{k.name}</div>
                   <div className="api-keys__meta muted text-sm">
                     <code>typeroll_live_{k.id}_…</code>
-                    {' · '}created {new Date(k.created_at).toLocaleDateString()} by {k.created_by}
+                    {' · '}{t('site.api_keys.created_by', { date: new Date(k.created_at).toLocaleDateString(locale), person: k.created_by })}
                     {k.last_used_at && (
-                      <> · last used {new Date(k.last_used_at).toLocaleString()}</>
+                      <> · {t('site.api_keys.last_used', { date: new Date(k.last_used_at).toLocaleString(locale) })}</>
                     )}
                   </div>
                 </div>
@@ -187,7 +198,7 @@ export default function ApiKeyManager({ siteId, initialKeys, newName = null }: P
                   type="button"
                   className="api-keys__revoke"
                   onClick={() => revoke(k.id, k.name)}
-                  title="Revoke this key"
+                  title={t('site.api_keys.revoke_tooltip')}
                 >
                   <Trash2 size={14} />
                 </button>
@@ -198,7 +209,7 @@ export default function ApiKeyManager({ siteId, initialKeys, newName = null }: P
 
         {revoked.length > 0 && (
           <details>
-            <summary className="muted text-sm">Revoked ({revoked.length})</summary>
+            <summary className="muted text-sm">{t('site.api_keys.revoked_summary', { count: revoked.length })}</summary>
             <ul className="api-keys">
               {revoked.map((k) => (
                 <li key={k.id} className="api-keys__row api-keys__row--revoked">
@@ -206,7 +217,7 @@ export default function ApiKeyManager({ siteId, initialKeys, newName = null }: P
                     <div className="api-keys__name">{k.name}</div>
                     <div className="api-keys__meta muted text-sm">
                       <code>typeroll_live_{k.id}_…</code>
-                      {' · '}revoked {k.revoked_at && new Date(k.revoked_at).toLocaleString()}
+                      {' · '}{t('site.api_keys.revoked_at', { date: k.revoked_at ? new Date(k.revoked_at).toLocaleString(locale) : '' })}
                     </div>
                   </div>
                 </li>
@@ -219,28 +230,28 @@ export default function ApiKeyManager({ siteId, initialKeys, newName = null }: P
       {newToken && newKeyMeta && (
         <div className="modal-backdrop" onClick={() => setNewToken(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ marginTop: 0 }}>Your new key — copy it now</h3>
+            <h3 style={{ marginTop: 0 }}>{t('site.api_keys.modal_title')}</h3>
             <p className="text-sm" style={{ color: 'var(--color-danger)' }}>
-              This is the only time the full key will be shown. Once you close this dialog, the secret is unrecoverable. If you lose it, create a new key.
+              {t('site.api_keys.modal_warning')}
             </p>
             <div className="modal__key">
               <code>{newToken}</code>
               <button type="button" onClick={copyToken} className="modal__copy">
-                {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy'}
+                {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? t('site.common.copied') : t('site.common.copy')}
               </button>
             </div>
 
-            <h4 style={{ marginBottom: '0.25rem' }}>Use with Claude Code</h4>
+            <h4 style={{ marginBottom: '0.25rem' }}>{t('site.api_keys.use_with_claude')}</h4>
             <p className="text-sm muted" style={{ margin: 0 }}>
-              Add this to your <code>.claude.json</code> under <code>mcpServers</code>:
+              {rich(t('site.api_keys.add_to_config'), { file: <code>.claude.json</code>, section: <code>mcpServers</code> })}
             </p>
             <pre className="modal__snippet"><code>{mcpSnippet}</code></pre>
 
-            <h4 style={{ marginBottom: '0.25rem' }}>Or call the REST API directly</h4>
+            <h4 style={{ marginBottom: '0.25rem' }}>{t('site.api_keys.or_rest')}</h4>
             <pre className="modal__snippet"><code>{`curl -H "Authorization: Bearer ${newToken}" \\\n  ${typeof window !== 'undefined' ? window.location.origin : 'https://app.typeroll.com'}/api/v1/sites/${siteId}/pages`}</code></pre>
 
             <div className="row" style={{ justifyContent: 'flex-end', marginTop: '1rem' }}>
-              <button type="button" className="btn" onClick={() => setNewToken(null)}>I've saved it</button>
+              <button type="button" className="btn" onClick={() => setNewToken(null)}>{t('site.api_keys.saved_it')}</button>
             </div>
           </div>
         </div>

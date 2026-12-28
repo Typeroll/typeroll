@@ -8,6 +8,7 @@ import {
   type FieldDefinition, type FieldType, type OpeningHours, type SiteFieldError, type SiteFieldGroup, type Weekday,
 } from '@typeroll/shared';
 import { suggestFieldName } from '../lib/block-type-builder';
+import { englishContent, type ContentKey, type ContentT } from './content-i18n';
 
 /** Index path to a field: its index in the group, then in each nested `fields`. */
 export type FieldPath = number[];
@@ -17,16 +18,27 @@ export const GROUP_ID_PATTERN = /^[a-z][a-z0-9_-]{0,63}$/;
 /** Lists and groups nest at most three levels (the shared validator's limit). */
 export const MAX_SITE_FIELD_DEPTH = 3;
 
-export const SITE_FIELD_TYPE_LABELS: Record<string, string> = {
-  text: 'Text', textarea: 'Long text', richtext: 'Formatted text', boolean: 'Checkbox (yes / no)', number: 'Number',
-  select: 'Choice', multiselect: 'Multiple choice', date: 'Date', datetime: 'Date and time', image: 'Image',
-  url: 'Web address', email: 'Email address', page_ref: 'Page', array: 'List of items', object: 'Group of fields',
+const TYPE_KEYS: Record<string, ContentKey> = {
+  text: 'content.site_fields.type.text', textarea: 'content.site_fields.type.textarea', richtext: 'content.site_fields.type.richtext',
+  boolean: 'content.site_fields.type.boolean', number: 'content.site_fields.type.number', select: 'content.site_fields.type.select',
+  multiselect: 'content.site_fields.type.multiselect', date: 'content.site_fields.type.date', datetime: 'content.site_fields.type.datetime',
+  image: 'content.site_fields.type.image', url: 'content.site_fields.type.url', email: 'content.site_fields.type.email',
+  page_ref: 'content.site_fields.type.page_ref', array: 'content.site_fields.type.array', object: 'content.site_fields.type.object',
 };
 
-export const WEEKDAY_LABELS: Record<Weekday, string> = {
-  monday: 'Monday', tuesday: 'Tuesday', wednesday: 'Wednesday', thursday: 'Thursday',
-  friday: 'Friday', saturday: 'Saturday', sunday: 'Sunday',
+const WEEKDAY_KEYS: Record<Weekday, ContentKey> = {
+  monday: 'content.site_fields.weekday.monday', tuesday: 'content.site_fields.weekday.tuesday', wednesday: 'content.site_fields.weekday.wednesday',
+  thursday: 'content.site_fields.weekday.thursday', friday: 'content.site_fields.weekday.friday', saturday: 'content.site_fields.weekday.saturday',
+  sunday: 'content.site_fields.weekday.sunday',
 };
+
+/** What a field type is called in the person's language; an unknown type by its id. */
+export const siteFieldTypeLabel = (type: string, t: ContentT = englishContent): string => (TYPE_KEYS[type] ? t(TYPE_KEYS[type]) : type);
+export const weekdayLabel = (day: Weekday, t: ContentT = englishContent): string => t(WEEKDAY_KEYS[day]);
+
+/** The English names; a screen in another language asks siteFieldTypeLabel() and weekdayLabel(). */
+export const SITE_FIELD_TYPE_LABELS: Record<string, string> = Object.fromEntries(Object.keys(TYPE_KEYS).map((type) => [type, siteFieldTypeLabel(type)]));
+export const WEEKDAY_LABELS = Object.fromEntries(Object.keys(WEEKDAY_KEYS).map((day) => [day, weekdayLabel(day as Weekday)])) as Record<Weekday, string>;
 
 export const isOpeningHours = (field: FieldDefinition) => field.presentation === 'opening_hours' && field.type === 'object';
 
@@ -48,16 +60,16 @@ export function suggestGroupId(label: string, taken: Iterable<string>): string {
 }
 
 /** Why a field name cannot be used, or null. `taken` are the other names it must not repeat. */
-export function fieldNameProblem(name: string, taken: Iterable<string>): string | null {
-  if (!name) return 'Give the field a name';
-  if (!FIELD_NAME_PATTERN.test(name)) return 'Use lowercase letters, digits and underscores, starting with a letter';
-  if (new Set(taken).has(name)) return `The field name ${name} is already used on this site`;
+export function fieldNameProblem(name: string, taken: Iterable<string>, t: ContentT = englishContent): string | null {
+  if (!name) return t('content.site_fields.problem.name_missing');
+  if (!FIELD_NAME_PATTERN.test(name)) return t('content.site_fields.problem.name_pattern');
+  if (new Set(taken).has(name)) return t('content.site_fields.problem.name_taken', { name });
   return null;
 }
 
-export function groupIdProblem(id: string, taken: Iterable<string>): string | null {
-  if (!GROUP_ID_PATTERN.test(id)) return 'Use lowercase letters, digits, - and _, starting with a letter';
-  if (new Set(taken).has(id)) return 'Settings page ids must be unique';
+export function groupIdProblem(id: string, taken: Iterable<string>, t: ContentT = englishContent): string | null {
+  if (!GROUP_ID_PATTERN.test(id)) return t('content.site_fields.problem.id_pattern');
+  if (new Set(taken).has(id)) return t('content.site_fields.problem.id_taken');
   return null;
 }
 
@@ -213,10 +225,11 @@ export function addFieldTo(groups: SiteFieldGroup[], groupIndex: number, parent:
 }
 
 /** Insert a ready opening-hours field (week plus exceptions) at the end of the group. */
-export function addOpeningHours(groups: SiteFieldGroup[], groupIndex: number): { groups: SiteFieldGroup[]; path: FieldPath } {
+export function addOpeningHours(groups: SiteFieldGroup[], groupIndex: number, t: ContentT = englishContent): { groups: SiteFieldGroup[]; path: FieldPath } {
   const taken = siteFieldNames(groups);
   const name = suggestFieldName('opening_hours', taken);
-  const field = openingHoursField(name, taken.includes('opening_hours') ? `Opening hours ${name.replace(/^opening_hours_/, '')}` : 'Opening hours');
+  const label = t('content.site_fields.opening_hours');
+  const field = openingHoursField(name, taken.includes('opening_hours') ? `${label} ${name.replace(/^opening_hours_/, '')}` : label);
   const group = groups[groupIndex]!;
   return {
     groups: groups.map((g, i) => (i === groupIndex ? { ...g, fields: [...g.fields, field] } : g)),
@@ -225,12 +238,12 @@ export function addOpeningHours(groups: SiteFieldGroup[], groupIndex: number): {
 }
 
 /** The patch that changes a field's type, dropping settings the new type has no use for. */
-export function typeChange(field: FieldDefinition, type: FieldType): Partial<FieldDefinition> {
+export function typeChange(field: FieldDefinition, type: FieldType, t: ContentT = englishContent): Partial<FieldDefinition> {
   const patch: Partial<FieldDefinition> = { type, default: undefined, presentation: undefined };
   const choice = type === 'select' || type === 'multiselect';
   if (choice && !field.options?.length) patch.options = ['option_1', 'option_2'];
   if (!choice) { patch.options = undefined; patch.option_labels = undefined; }
-  if (type === 'array' || type === 'object') { if (!field.fields?.length) patch.fields = [{ name: 'title', type: 'text', label: 'Title' }]; }
+  if (type === 'array' || type === 'object') { if (!field.fields?.length) patch.fields = [{ name: 'title', type: 'text', label: t('content.common.title') }]; }
   else patch.fields = undefined;
   if (type !== 'array') { patch.item_label = undefined; patch.min_items = undefined; patch.max_items = undefined; }
   if (type !== 'number') { patch.min = undefined; patch.max = undefined; }
@@ -333,11 +346,11 @@ export function problemsUnder(problems: ValueProblem[], prefix: string): ValuePr
 }
 
 /** A readable location for a nested problem: `Week › item 1 › Opens`. */
-export function describeProblemPath(field: FieldDefinition, path: string): string {
+export function describeProblemPath(field: FieldDefinition, path: string, t: ContentT = englishContent): string {
   const parts: string[] = [];
   let current: FieldDefinition | undefined = field;
   for (const segment of parseErrorPath(path)) {
-    if (typeof segment === 'number') { parts.push(`item ${segment + 1}`); continue; }
+    if (typeof segment === 'number') { parts.push(t('content.site_fields.problem.item', { number: segment + 1 })); continue; }
     current = current?.fields?.find((child) => child.name === segment);
     parts.push(current?.label ?? segment);
   }
@@ -379,36 +392,36 @@ export function canEditGroup(group: SiteFieldGroup, permission: 'read' | 'write'
 }
 
 /** A short text of a stored value for read-only display. */
-export function describeValue(field: FieldDefinition, value: unknown): string {
+export function describeValue(field: FieldDefinition, value: unknown, t: ContentT = englishContent): string {
   if (!hasValue(value)) return '—';
   switch (field.type) {
-    case 'boolean': return value ? 'Yes' : 'No';
+    case 'boolean': return value ? t('content.common.yes') : t('content.common.no');
     case 'select': {
       const index = field.options?.indexOf(String(value)) ?? -1;
       return index >= 0 ? field.option_labels?.[index] ?? String(value) : String(value);
     }
-    case 'multiselect': return Array.isArray(value) ? value.map((item) => describeValue({ ...field, type: 'select' }, item)).join(', ') : String(value);
+    case 'multiselect': return Array.isArray(value) ? value.map((item) => describeValue({ ...field, type: 'select' }, item, t)).join(', ') : String(value);
     case 'richtext': return String(value).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-    case 'array': { const n = Array.isArray(value) ? value.length : 0; return `${n} ${n === 1 ? 'item' : 'items'}`; }
+    case 'array': return t('content.site_fields.value.items', { count: Array.isArray(value) ? value.length : 0 });
     case 'object': return (field.fields ?? []).filter((child) => hasValue((value as Record<string, unknown>)[child.name]))
-      .map((child) => `${child.label}: ${describeValue(child, (value as Record<string, unknown>)[child.name])}`).join('; ') || '—';
+      .map((child) => `${child.label}: ${describeValue(child, (value as Record<string, unknown>)[child.name], t)}`).join('; ') || '—';
     default: return String(value);
   }
 }
 
 /** How a template uses a site field. */
-export function fieldUsage(field: FieldDefinition): { placeholder: string; condition?: string; hint: string } {
+export function fieldUsage(field: FieldDefinition, t: ContentT = englishContent): { placeholder: string; condition?: string; hint: string } {
   const placeholder = `{{site.fields.${field.name}}}`;
   if (isOpeningHours(field)) {
-    return { placeholder, hint: `Add a Site field block, choose “${field.label}” and pick how to show it: the week, today or open now.` };
+    return { placeholder, hint: t('content.site_fields.usage.hours', { label: field.label }) };
   }
   if (field.type === 'boolean') {
-    return { placeholder, condition: `site.fields.${field.name}`, hint: 'Show or hide a block with the condition, or add a Site field block.' };
+    return { placeholder, condition: `site.fields.${field.name}`, hint: t('content.site_fields.usage.boolean') };
   }
   if (field.type === 'array' || field.type === 'object') {
-    return { placeholder, hint: `Add a Site field block, or reach a part with {{site.fields.${field.name}.<name>}}.` };
+    return { placeholder, hint: t('content.site_fields.usage.nested', { path: `{{site.fields.${field.name}.<name>}}` }) };
   }
-  return { placeholder, hint: 'Type it into any text, or add a Site field block to show the value.' };
+  return { placeholder, hint: t('content.site_fields.usage.text') };
 }
 
 // ─── Opening hours ──────────────────────────────────────────────────────
@@ -541,30 +554,30 @@ export function removeException(value: unknown, index: number): OpeningHours {
 const TIME = /^([01]?\d|2[0-3]):([0-5]\d)$/;
 
 /** A problem with a row's times the editor can point out before saving. */
-export function timeProblem(row: { closed: boolean; opens: string; closes: string }): string | null {
+export function timeProblem(row: { closed: boolean; opens: string; closes: string }, t: ContentT = englishContent): string | null {
   if (row.closed) return null;
   const opens = row.opens.trim(), closes = row.closes.trim();
   if (!opens && !closes) return null;
-  if (!opens || !closes) return 'Give both an opening and a closing time, or mark it closed';
-  if (!TIME.test(opens) || !TIME.test(closes)) return 'Use 24-hour times like 09:00';
+  if (!opens || !closes) return t('content.site_fields.problem.time_both');
+  if (!TIME.test(opens) || !TIME.test(closes)) return t('content.site_fields.problem.time_format', { example: '09:00' });
   const minutes = (time: string) => Number(time.split(':')[0]) * 60 + Number(time.split(':')[1]);
-  if (minutes(closes) <= minutes(opens)) return 'The closing time is before the opening time';
+  if (minutes(closes) <= minutes(opens)) return t('content.site_fields.problem.time_order');
   return null;
 }
 
 const minutesOf = (time: string) => Number(time.split(':')[0]) * 60 + Number(time.split(':')[1]);
 
 /** A problem with a row's break: both times, in order and inside the opening hours. */
-export function breakProblem(row: { closed: boolean; opens: string; closes: string; break_starts: string; break_ends: string }): string | null {
+export function breakProblem(row: { closed: boolean; opens: string; closes: string; break_starts: string; break_ends: string }, t: ContentT = englishContent): string | null {
   if (row.closed) return null;
   const starts = row.break_starts.trim(), ends = row.break_ends.trim();
   if (!starts && !ends) return null;
-  if (!starts || !ends) return 'Give the break both a start and an end';
-  if (!TIME.test(starts) || !TIME.test(ends)) return 'Use 24-hour times like 12:00';
-  if (minutesOf(ends) <= minutesOf(starts)) return 'The break ends before it starts';
+  if (!starts || !ends) return t('content.site_fields.problem.break_both');
+  if (!TIME.test(starts) || !TIME.test(ends)) return t('content.site_fields.problem.time_format', { example: '12:00' });
+  if (minutesOf(ends) <= minutesOf(starts)) return t('content.site_fields.problem.break_order');
   const opens = row.opens.trim(), closes = row.closes.trim();
   if (TIME.test(opens) && TIME.test(closes) && (minutesOf(starts) <= minutesOf(opens) || minutesOf(ends) >= minutesOf(closes))) {
-    return `The break must lie inside the opening hours (${opens}–${closes})`;
+    return t('content.site_fields.problem.break_inside', { opens, closes });
   }
   return null;
 }

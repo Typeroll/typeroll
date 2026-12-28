@@ -4,6 +4,7 @@ import { postDeploy, type PublicationTargetsView } from '../../components/liveDo
 import { mediaKind, type MediaKind } from './media-search';
 import { thumbnailSource } from './thumbnail-source';
 import { mediaReadiness } from './readiness';
+import { mediaT, type MediaKey } from './media-words';
 
 /**
  * What can be done to one library file, shared by its details screen
@@ -20,7 +21,7 @@ export interface MediaActionOptions {
 export const EXTENSION = /\.[a-z0-9]{1,5}$/i;
 export const extensionOf = (name: string) => EXTENSION.exec(name)?.[0] ?? '';
 export const baseOf = (name: string) => name.replace(EXTENSION, '');
-export const label = (item: Pick<Media, 'title' | 'filename'>) => item.title || item.filename || 'Untitled file';
+export const label = (item: Pick<Media, 'title' | 'filename'>) => item.title || item.filename || mediaT('media.untitled_file');
 export const siteUrl = (siteId: string, rest = '') => `/api/sites/${encodeURIComponent(siteId)}/media${rest}`;
 /** Pictures a browser can crop and write back in the same kind (not animation or vector graphics). */
 export const CROPPABLE = /^image\/(jpeg|png|webp|avif|bmp)$/i;
@@ -59,7 +60,7 @@ function shell(title: string): Shell {
   const titleId = `tr-mp-title-${Math.random().toString(36).slice(2, 8)}`;
   dialog.setAttribute('aria-labelledby', titleId);
   const heading = el('h2', '', title); heading.id = titleId;
-  const close = button('Close');
+  const close = button(mediaT('media.close'));
   const head = el('div', 'tr-mp__head'); head.append(heading, close);
   const form = el('form', 'tr-mp__up'); form.noValidate = true;
   const body = el('div', 'tr-mp__body'); body.append(form);
@@ -76,7 +77,7 @@ function shell(title: string): Shell {
 export function preview(item: Media): HTMLElement {
   const box = el('div', 'tr-mp__preview');
   const kind = mediaKind(item);
-  if (!mediaReadiness(item).selectable) box.textContent = 'Not ready yet';
+  if (!mediaReadiness(item).selectable) box.textContent = mediaT('media.not_ready_yet');
   else if (kind === 'image') { const image = el('img'); image.src = thumbnailSource(item, 640); image.alt = ''; box.append(image); }
   else if (kind === 'video') { const video = el('video'); video.src = item.cdn_url; video.controls = true; video.muted = true; video.playsInline = true; video.preload = 'metadata'; box.append(video); }
   else box.textContent = (extensionOf(item.filename ?? '').slice(1) || kind).toUpperCase();
@@ -103,9 +104,9 @@ export function describeFields(item: Media, values: { name: string; alt: string;
   const alt = el('textarea'); alt.rows = 2; alt.value = values.alt;
   const title = el('input'); title.value = values.title; title.maxLength = 300;
   const caption = el('textarea'); caption.rows = 2; caption.value = values.caption;
-  const nodes = [field('File name', name, nameHelp, suffix)];
-  if (mediaKind(item) === 'image') nodes.push(field('Alt text', alt, 'Describe the picture for people who cannot see it. Leave it empty when the picture is only decoration.'));
-  nodes.push(field('Title (optional)', title), field('Caption (optional)', caption, 'A description shown with the file where a block shows captions.'));
+  const nodes = [field(mediaT('media.field.file_name'), name, nameHelp, suffix)];
+  if (mediaKind(item) === 'image') nodes.push(field(mediaT('media.field.alt'), alt, mediaT('media.field.alt_help')));
+  nodes.push(field(mediaT('media.field.title_optional'), title), field(mediaT('media.field.caption_optional'), caption, mediaT('media.field.caption_help')));
   return { nodes, name, alt, title, caption };
 }
 
@@ -114,10 +115,13 @@ export async function errorText(response: Response, fallback: string): Promise<s
   return typeof data?.error === 'string' ? data.error : fallback;
 }
 
+/** The file could not be read in this browser; its message says so in the person's language. */
+export class FileUnreadableError extends Error {}
+
 /** The file's bytes, read the way the browser reads the library (private files through their signed address). */
 export async function fileBytes(item: Media): Promise<Blob> {
   const response = await fetch(item.cdn_url, { credentials: 'same-origin' }).catch(() => null);
-  if (!response?.ok) throw new Error('This file could not be read here, so no variant can be made from it.');
+  if (!response?.ok) throw new FileUnreadableError(mediaT('media.variant.unreadable'));
   return response.blob();
 }
 
@@ -143,7 +147,7 @@ interface References {
 export type DeleteTarget = Media | string;
 export interface DeleteOutcome { deleted: true; warnings: string[]; forward?: DeleteTarget; usages?: DeleteTarget; publication?: { job_id: string } }
 
-const KIND_WORDS: Record<string, string> = { page: 'Page', partial: 'Partial', menu: 'Menu', settings: 'Site settings' };
+const KIND_WORDS: Record<string, MediaKey> = { page: 'media.place.page', partial: 'media.place.partial', menu: 'media.place.menu', settings: 'media.place.settings' };
 const targetBody = (target: DeleteTarget) => typeof target === 'string' ? { url: target } : { media_id: target.id };
 /** An absolute http(s) address or a path on the site. */
 export function forwardAddress(value: string): string | null {
@@ -159,9 +163,9 @@ function targetChooser(item: Media, pick: ((kind: MediaKind) => Promise<Media | 
   const box = el('div', 'tr-mp__targets');
   let mode: 'media' | 'url' = pick ? 'media' : 'url';
   let media: Media | null = null;
-  const url = el('input'); url.type = 'url'; url.placeholder = 'https://… or /path'; url.spellcheck = false; url.setAttribute('autocapitalize', 'off');
-  url.setAttribute('aria-label', 'Address');
-  const choose = button('Choose a file…', 'tr-mp__pick');
+  const url = el('input'); url.type = 'url'; url.placeholder = mediaT('media.forward.address_placeholder'); url.spellcheck = false; url.setAttribute('autocapitalize', 'off');
+  url.setAttribute('aria-label', mediaT('media.forward.address'));
+  const choose = button(mediaT('media.forward.choose_file'), 'tr-mp__pick');
   const option = (value: 'media' | 'url', text: string, extra: HTMLElement) => {
     const wrap = el('label', 'tr-mp__choice');
     const radio = el('input'); radio.type = 'radio'; radio.name = name; radio.value = value; radio.checked = value === mode;
@@ -172,17 +176,17 @@ function targetChooser(item: Media, pick: ((kind: MediaKind) => Promise<Media | 
   if (pick) {
     choose.addEventListener('click', async () => {
       const chosen = await pick(mediaKind(item));
-      if (chosen && chosen.id !== item.id) { media = chosen; mode = 'media'; choose.textContent = `${label(chosen)} · Change`; (box.querySelector('input[value="media"]') as HTMLInputElement).checked = true; }
+      if (chosen && chosen.id !== item.id) { media = chosen; mode = 'media'; choose.textContent = mediaT('media.forward.chosen_change', { name: label(chosen) }); (box.querySelector('input[value="media"]') as HTMLInputElement).checked = true; }
       changed();
     });
-    box.append(option('media', 'A file in the library (upload a new one there if you like)', choose));
+    box.append(option('media', mediaT('media.forward.library_file'), choose));
   }
-  box.append(option('url', 'An address', url));
+  box.append(option('url', mediaT('media.forward.an_address'), url));
   url.addEventListener('input', () => { if (mode !== 'url') { mode = 'url'; (box.querySelector('input[value="url"]') as HTMLInputElement).checked = true; } changed(); });
   return {
     element: box,
     value: (): DeleteTarget | null => mode === 'media' ? media : forwardAddress(url.value),
-    problem: () => mode === 'media' ? (media ? '' : 'Choose a file.') : url.value.trim() && !forwardAddress(url.value) ? 'Enter an address that starts with https:// or /.' : forwardAddress(url.value) ? '' : 'Enter an address.',
+    problem: () => mode === 'media' ? (media ? '' : mediaT('media.forward.problem_file')) : url.value.trim() && !forwardAddress(url.value) ? mediaT('media.forward.problem_address_form') : forwardAddress(url.value) ? '' : mediaT('media.forward.problem_address'),
   };
 }
 
@@ -216,16 +220,16 @@ export async function replaceDeletedFile(options: MediaActionOptions & { pickRep
 
 async function forwardingScreen({ siteId, item, signal, pickReplacement, mode, hadAddress }: MediaActionOptions & { pickReplacement?: (kind: MediaKind) => Promise<Media | null>; mode: 'delete' | 'replace'; hadAddress?: boolean }): Promise<DeleteOutcome | null> {
   const replacing = mode === 'replace';
-  const ui = shell(replacing ? `Replace the deleted file ${item.filename ?? label(item)}` : `Delete ${label(item)}`);
+  const ui = shell(replacing ? mediaT('media.delete.replace_title', { name: item.filename ?? label(item) }) : mediaT('media.delete.title', { name: label(item) }));
   ui.dialog.classList.add('tr-del');
-  const status = el('p', 'tr-mp__note', 'Checking where it is used…'); status.setAttribute('role', 'status');
+  const status = el('p', 'tr-mp__note', mediaT('media.delete.checking')); status.setAttribute('role', 'status');
   const usedBox = el('div', 'tr-mp__field');
   const choices = el('div', 'tr-del__choices');
   const summary = el('section', 'tr-del__summary'); summary.setAttribute('aria-live', 'polite');
-  const cancel = button('Cancel');
-  const confirm = el('button', replacing ? 'tr-mp__primary' : 'tr-mp__danger', replacing ? 'Replace' : 'Delete'); confirm.type = 'submit'; confirm.disabled = true;
+  const cancel = button(mediaT('media.cancel'));
+  const confirm = el('button', replacing ? 'tr-mp__primary' : 'tr-mp__danger', replacing ? mediaT('media.replace') : mediaT('media.delete')); confirm.type = 'submit'; confirm.disabled = true;
   ui.actions.append(cancel, confirm);
-  const side = el('div', 'tr-del__file'); side.append(...(replacing ? [el('p', 'tr-mp__note', 'Deleted. Choose what its old address and the places that still use it lead to now.')] : [preview(item)]), el('p', 'tr-del__name', item.filename ?? label(item)), status, usedBox);
+  const side = el('div', 'tr-del__file'); side.append(...(replacing ? [el('p', 'tr-mp__note', mediaT('media.delete.replace_intro'))] : [preview(item)]), el('p', 'tr-del__name', item.filename ?? label(item)), status, usedBox);
   const columns = el('div', 'tr-del__columns'); columns.append(side, choices);
   ui.form.append(columns, summary, ui.problem, ui.progress.box, ui.actions);
   const { result, settle } = modal<DeleteOutcome | null>(ui.dialog, null, signal);
@@ -265,30 +269,30 @@ async function forwardingScreen({ siteId, item, signal, pickReplacement, mode, h
     const publish = Boolean(forwardTo || usagesTo);
 
     // What will happen, in order, before anything does.
-    const steps: string[] = replacing ? [] : [`${item.filename ?? label(item)} is deleted from the library, with its stored copies.`];
-    if (forwardTo) steps.push(`Its address forwards to ${describeTarget(forwardTo)}.`);
-    else if (hasAddress) steps.push(replacing ? 'Its old address does not lead anywhere.' : 'Its address stops working.');
-    if (usagesTo) steps.push(`The places that use it show ${describeTarget(usagesTo)} instead.`);
-    else if (used) steps.push(replacing ? 'The places that use it keep showing no file; each publication warns about it.' : 'The places that use it show no file from the next publication, which warns about it. You can replace it later under Deleted files.');
-    if (!steps.length) steps.push('Nothing changes.');
+    const steps: string[] = replacing ? [] : [mediaT('media.delete.step_deleted', { name: item.filename ?? label(item) })];
+    if (forwardTo) steps.push(mediaT('media.delete.step_forwards', { target: describeTarget(forwardTo) }));
+    else if (hasAddress) steps.push(replacing ? mediaT('media.delete.step_old_address_dead') : mediaT('media.delete.step_address_stops'));
+    if (usagesTo) steps.push(mediaT('media.delete.step_usages', { target: describeTarget(usagesTo) }));
+    else if (used) steps.push(replacing ? mediaT('media.delete.step_usages_stay_empty') : mediaT('media.delete.step_usages_empty'));
+    if (!steps.length) steps.push(mediaT('media.delete.step_nothing'));
     const where = setup?.publication?.live_domains.length ? setup.publication.live_domains.join(', ') : setup?.publication?.targets.join(', ') ?? '';
-    if (publish) steps.push(`The site is built and published${where ? ` to ${where}` : ''} straight away${otherChanges ? `, together with ${otherChanges} other saved ${otherChanges === 1 ? 'change' : 'changes'} not yet published` : ''}.`);
+    if (publish) steps.push(`${where ? mediaT('media.delete.step_publish_to', { where }) : mediaT('media.delete.step_publish')}${otherChanges ? mediaT('media.delete.step_publish_with', { count: otherChanges }) : ''}.`);
     const list = el('ol', 'tr-mp__list'); for (const step of steps) list.append(el('li', '', step));
-    summary.replaceChildren(el('h3', '', 'What happens'), list);
+    summary.replaceChildren(el('h3', '', mediaT('media.delete.what_happens')), list);
     let blocked = '';
     if (publish) {
-      if (!setup) blocked = 'Publishing could not be checked, so this cannot be done together with a publication now. Try again in a moment.';
-      else if (!setup.ready) blocked = `The site cannot be published yet: ${setup.required.map(need => need.message).join(' ')} Choose “Nothing” for the places that use it and no forwarding, or finish the publishing setup first.`;
+      if (!setup) blocked = mediaT('media.delete.publishing_unchecked');
+      else if (!setup.ready) blocked = mediaT('media.delete.cannot_publish', { reasons: setup.required.map(need => need.message).join(' ') });
       if (blocked) summary.append(el('p', 'tr-mp__problem', blocked));
       else {
         const consent = el('label', 'tr-mp__check-row tr-del__consent');
-        consent.append(publishConsent, el('span', '', `Start a new build and publish the site${where ? ` to ${where}` : ''} as part of this ${replacing ? 'replacement' : 'deletion'}.`));
+        consent.append(publishConsent, el('span', '', mediaT(`media.delete.consent_${replacing ? 'replacement' : 'deletion'}${where ? '_to' : ''}`, { where })));
         summary.append(consent);
       }
     }
-    confirm.textContent = replacing ? (publish ? 'Replace and publish' : 'Replace') : publish ? 'Delete and publish' : 'Delete';
+    confirm.textContent = replacing ? (publish ? mediaT('media.delete.replace_and_publish') : mediaT('media.replace')) : publish ? mediaT('media.delete.delete_and_publish') : mediaT('media.delete');
     confirm.disabled = Boolean(problem || blocked || (publish && !publishConsent.checked) || (replacing && !publish));
-    confirm.title = problem || blocked || (publish && !publishConsent.checked ? 'Confirm the publication first.' : '');
+    confirm.title = problem || blocked || (publish && !publishConsent.checked ? mediaT('media.delete.confirm_first') : '');
   }
 
   try {
@@ -296,22 +300,22 @@ async function forwardingScreen({ siteId, item, signal, pickReplacement, mode, h
     if (!response.ok) throw new Error();
     const references = await response.json() as References;
     if (references.replaced_media.length) {
-      status.textContent = `This file is shown in place of ${references.replaced_media.map(other => other.filename || other.id).join(', ')}. It cannot be deleted while it stands in for them.`;
+      status.textContent = mediaT('media.delete.stands_in', { files: references.replaced_media.map(other => other.filename || other.id).join(', ') });
       status.className = 'tr-mp__problem';
       return result;
     }
     used = references.content_total > 0;
-    status.textContent = replacing && used ? `It is still used in ${references.content_total} ${references.content_total === 1 ? 'place' : 'places'}:` : used
-      ? `It is used in ${references.content_total} ${references.content_total === 1 ? 'place' : 'places'}:`
-      : 'It is not used on any page, partial or menu, or in the site settings.';
+    status.textContent = replacing && used ? mediaT('media.delete.still_used_in', { count: references.content_total }) : used
+      ? mediaT('media.delete.used_in', { count: references.content_total })
+      : mediaT('media.delete.not_used');
     if (used) {
       const list = el('ul', 'tr-mp__list');
-      for (const place of references.content) list.append(el('li', '', `${KIND_WORDS[place.kind] ?? place.kind}: ${place.title || place.id}`));
-      if (references.content_total > references.content.length) list.append(el('li', '', `and ${references.content_total - references.content.length} more`));
+      for (const place of references.content) list.append(el('li', '', `${KIND_WORDS[place.kind] ? mediaT(KIND_WORDS[place.kind]!) : place.kind}: ${place.title || place.id}`));
+      if (references.content_total > references.content.length) list.append(el('li', '', mediaT('media.delete.and_more', { count: references.content_total - references.content.length })));
       usedBox.append(list);
     }
     if (references.redirects.length) {
-      usedBox.append(el('p', 'tr-mp__note', `${references.redirects.length === 1 ? 'A redirect leads' : `${references.redirects.length} redirects lead`} to it; change ${references.redirects.length === 1 ? 'it' : 'them'} under Redirects afterwards:`));
+      usedBox.append(el('p', 'tr-mp__note', mediaT('media.delete.redirects', { count: references.redirects.length })));
       const list = el('ul', 'tr-mp__list');
       for (const rule of references.redirects.slice(0, 10)) list.append(el('li', '', `${rule.from_path} → ${rule.to_path}`));
       usedBox.append(list);
@@ -319,7 +323,7 @@ async function forwardingScreen({ siteId, item, signal, pickReplacement, mode, h
 
     if (hasAddress) {
       const group = el('fieldset', 'tr-mp__group');
-      group.append(el('legend', '', replacing ? 'Its old address' : 'Its address'));
+      group.append(el('legend', '', replacing ? mediaT('media.delete.its_old_address') : mediaT('media.delete.its_address')));
       const toggle = el('label', 'tr-mp__check-row');
       const box = el('input'); box.type = 'checkbox';
       box.addEventListener('change', () => {
@@ -327,15 +331,15 @@ async function forwardingScreen({ siteId, item, signal, pickReplacement, mode, h
         if (forwardOn && used && usagesMode === 'other' && !other?.value()) { usagesMode = 'forward'; const radio = choices.querySelector<HTMLInputElement>('input[data-usages="forward"]'); if (radio) radio.checked = true; }
         update();
       });
-      toggle.append(box, el('span', '', 'Forward visitors who open its address, from old links or bookmarks, to:'));
+      toggle.append(box, el('span', '', mediaT('media.delete.forward_visitors')));
       forward = targetChooser(item, pickReplacement, update);
-      group.append(toggle, forward.element, el('small', '', 'Without forwarding, its address stops working.'));
+      group.append(toggle, forward.element, el('small', '', mediaT('media.delete.without_forwarding')));
       choices.append(group);
     }
 
     if (used) {
       const group = el('fieldset', 'tr-mp__group');
-      group.append(el('legend', '', replacing ? 'The places that still use it show' : 'The places that use it show'));
+      group.append(el('legend', '', replacing ? mediaT('media.delete.places_still_show') : mediaT('media.delete.places_show')));
       const name = `tr-mp-usages-${++choosers}`;
       const option = (value: typeof usagesMode, text: string, className = '') => {
         const wrap = el('label', `tr-mp__choice ${className}`.trim());
@@ -345,15 +349,15 @@ async function forwardingScreen({ siteId, item, signal, pickReplacement, mode, h
         return wrap;
       };
       other = targetChooser(item, pickReplacement, update);
-      const otherOption = option('other', 'Another file or address');
+      const otherOption = option('other', mediaT('media.delete.other_target'));
       otherOption.append(other.element);
-      group.append(option('forward', 'The same as its address is forwarded to', 'tr-mp__same'), otherOption,
-        option('leave', replacing ? 'Nothing for now: they keep showing no file' : 'Nothing: they show no file (you can replace it later)'), el('small', '', 'Saved pages keep their text and alt text; the change is made when the site is built.'));
+      group.append(option('forward', mediaT('media.delete.same_as_forward'), 'tr-mp__same'), otherOption,
+        option('leave', replacing ? mediaT('media.delete.nothing_for_now') : mediaT('media.delete.nothing')), el('small', '', mediaT('media.delete.saved_pages_note')));
       choices.append(group);
       usagesMode = 'other';
       group.querySelector<HTMLInputElement>('input[data-usages="other"]')!.checked = true;
     }
-    if (!choices.childElementCount) choices.append(el('p', 'tr-mp__note', replacing ? 'Nothing uses it any more and it had no public address, so there is nothing to replace.' : 'It has never been published and nothing uses it, so there is nothing to forward or change.'));
+    if (!choices.childElementCount) choices.append(el('p', 'tr-mp__note', replacing ? mediaT('media.delete.nothing_to_replace') : mediaT('media.delete.nothing_to_forward')));
     // Only needed when the choices start a publication; fetched once, up front.
     const [publishing, changes] = await Promise.all([
       fetch(`/api/sites/${encodeURIComponent(siteId)}/publishing`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null),
@@ -364,7 +368,7 @@ async function forwardingScreen({ siteId, item, signal, pickReplacement, mode, h
     checked = true;
     update();
   } catch {
-    status.textContent = 'Where it is used could not be checked. Pages that use it show no file after the next publication, which warns about it.';
+    status.textContent = mediaT('media.delete.check_failed');
     confirm.disabled = false;
   }
 
@@ -374,41 +378,41 @@ async function forwardingScreen({ siteId, item, signal, pickReplacement, mode, h
     const { forwardTo, usagesTo } = chosen();
     const publish = Boolean(forwardTo || usagesTo);
     confirm.disabled = true; cancel.disabled = true; ui.problem.hidden = true; ui.dialog.dataset.busy = '1';
-    ui.progress.box.hidden = false; ui.progress.bar.removeAttribute('value'); ui.progress.text.textContent = replacing ? 'Replacing…' : 'Deleting…';
+    ui.progress.box.hidden = false; ui.progress.bar.removeAttribute('value'); ui.progress.text.textContent = replacing ? mediaT('media.delete.replacing') : mediaT('media.delete.deleting');
     let outcome: DeleteOutcome;
     try {
       const body = { ...(forwardTo ? { forward: targetBody(forwardTo) } : {}), ...(usagesTo ? { usages: targetBody(usagesTo) } : {}) };
       const response = publish
         ? await fetch(siteUrl(siteId, `/${encodeURIComponent(item.id)}/${replacing ? 'forward' : 'delete'}`), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
         : await fetch(siteUrl(siteId, `/${encodeURIComponent(item.id)}`), { method: 'DELETE' });
-      if (!response.ok && response.status !== 207) throw new Error(await errorText(response, replacing ? 'The file could not be replaced.' : 'The file could not be deleted.'));
+      if (!response.ok && response.status !== 207) throw new Error(await errorText(response, replacing ? mediaT('media.delete.replace_failed') : mediaT('media.delete.failed')));
       const data = await response.json().catch(() => ({})) as { warnings?: unknown };
       const warnings = (Array.isArray(data.warnings) ? data.warnings : []).filter((note): note is string => typeof note === 'string');
       if (response.status === 207 && !warnings.length) warnings.push('Some copies of this file were not removed yet. Retry with remove_published_media_copies for this media id.');
       outcome = { deleted: true, warnings, ...(forwardTo ? { forward: forwardTo } : {}), ...(usagesTo ? { usages: usagesTo } : {}) };
     } catch (error) {
       ui.progress.box.hidden = true;
-      ui.problem.textContent = error instanceof Error ? error.message : replacing ? 'The file could not be replaced.' : 'The file could not be deleted.'; ui.problem.hidden = false;
+      ui.problem.textContent = error instanceof Error ? error.message : replacing ? mediaT('media.delete.replace_failed') : mediaT('media.delete.failed'); ui.problem.hidden = false;
       confirm.disabled = false; cancel.disabled = false; delete ui.dialog.dataset.busy;
       return;
     }
     if (!publish) return settle(outcome);
     // The deletion is done; the publication was confirmed with it.
-    ui.progress.text.textContent = 'Starting the build and publication…';
+    ui.progress.text.textContent = mediaT('media.delete.starting_publication');
     try {
       const live = setup?.publication?.production ? { confirm_live_domains: true } : {};
       const { res, data, cancelled } = await postDeploy(siteId, { environment: 'production', ...live });
-      if (cancelled) throw new Error('The publication was not started.');
+      if (cancelled) throw new Error(mediaT('media.delete.publication_not_started'));
       if (!res.ok && data?.code === 'unsaved_content') {
         const targets = (data.unsaved ?? []).map((target: { kind: string; id: string }) => `${target.kind} ${target.id}`).join(', ');
-        throw new Error(`Some edits are not saved (${targets}), so the publication did not start. Save or discard them, then publish from Publish.`);
+        throw new Error(mediaT('media.delete.unsaved_edits', { targets }));
       }
       const jobId = (data?.jobId ?? data?.job_id) as string | undefined;
-      if (!res.ok || !jobId) throw new Error(data?.error ?? 'The publication could not be started.');
+      if (!res.ok || !jobId) throw new Error(data?.error ?? mediaT('media.delete.publication_failed'));
       settle({ ...outcome, publication: { job_id: jobId } });
     } catch (error) {
       // The file is deleted either way: say so, and what is left to do.
-      settle({ ...outcome, warnings: [...outcome.warnings, `${error instanceof Error ? error.message : 'The publication could not be started.'} ${replacing ? 'The replacement is saved' : 'The file is deleted'}; publish the site to apply the forwarding and the new file.`] });
+      settle({ ...outcome, warnings: [...outcome.warnings, `${error instanceof Error ? error.message : mediaT('media.delete.publication_failed')} ${replacing ? mediaT('media.delete.replacement_saved_publish') : mediaT('media.delete.deleted_publish')}`] });
     }
   });
   return result;

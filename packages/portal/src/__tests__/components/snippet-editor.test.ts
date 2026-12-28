@@ -37,18 +37,18 @@ describe('SnippetEditor', () => {
   it('previews the next seven days, today first', () => {
     const html = editor(lunch);
     expect(html).toContain('Show this week');
-    expect(html).toMatch(/Today, <!-- -->Mon 9 Nov/);
+    expect(html).toContain('Today, Mon 9 Nov');
     expect(html).toContain('Meatballs');
-    expect(html).toMatch(/Tomorrow, <!-- -->Tue 10 Nov/);
+    expect(html).toContain('Tomorrow, Tue 10 Nov');
     expect(html).toContain('Closed for training');
     expect(html).toContain('No lunch today');
   });
 
   it('says which time zone the days follow and links to the setting', () => {
     const html = editor(lunch, true, { timeZone: 'Europe/Oslo' });
-    expect(html).toContain('Days follow <!-- -->Europe/Oslo<!-- --> (the site&#x27;s time zone).');
+    expect(html.replace(/<!-- -->/g, '')).toContain('Days follow Europe/Oslo (the site&#x27;s time zone).');
     expect(html).toContain('href="/app/sites/site/settings?section=general">Change it in Settings, next to Language.</a>');
-    expect(html).toContain('in <!-- -->Europe/Oslo');
+    expect(html.replace(/<!-- -->/g, '')).toContain('in Europe/Oslo');
   });
 
   it('edits a text snippet in one text area and shows how to use it', () => {
@@ -129,7 +129,7 @@ describe('live site fields', () => {
   it('marks live fields in the values view', () => {
     const html = renderToString(createElement(SiteFieldsEditor, { siteId: 'site', permission: 'write', initial: fields, timeZone: 'Europe/Helsinki' }));
     expect(html.match(/class="sf-live"/g)).toHaveLength(1);
-    expect(html).toContain('Days follow <!-- -->Europe/Helsinki<!-- --> (the site&#x27;s time zone).');
+    expect(html).toContain('Days follow Europe/Helsinki (the site&#x27;s time zone).');
   });
 
   it('offers a break and a comment per weekday and a comment under the hours', () => {
@@ -151,7 +151,7 @@ describe('live site fields', () => {
     const html = renderToString(createElement(SiteFieldsEditor, { siteId: 'site', permission: 'write', initial: withDates, timeZone: 'Europe/Stockholm', now: new Date('2026-11-07T12:00:00Z') }));
     expect(html.indexOf('value="2026-11-01"')).toBeLessThan(html.indexOf('value="2026-12-24"'));
     expect(html).toMatch(/<li class="is-past">/);
-    expect(html).toContain('Remove past dates (<!-- -->1<!-- -->)');
+    expect(html).toContain('Remove past dates (1)');
     expect(html.match(/Two exceptions on 2026-12-24: keep one/g)).toHaveLength(2);
     expect(html).toContain('Thursday 24 December');
     expect(html).toContain('placeholder="Christmas Eve"');

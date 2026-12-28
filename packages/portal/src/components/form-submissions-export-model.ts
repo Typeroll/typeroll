@@ -1,6 +1,8 @@
 // The Export control of the submissions view: which address a part of the
 // export is fetched from and what its file is called. Dependency-free and
 // separate from the component so it can be tested without a browser.
+import english from '../i18n/catalogs/en/forms.json' with { type: 'json' };
+import { clientTranslator, type ClientTranslator } from '../i18n/client';
 
 export type SubmissionsExportFormat = 'csv' | 'json';
 export type SubmissionsExportView = 'inbox' | 'spam';
@@ -30,9 +32,8 @@ export function submissionsExportPartName(filename: string, part: number): strin
   return dot > 0 ? `${filename.slice(0, dot)}-part-${part}${filename.slice(dot)}` : `${filename}-part-${part}`;
 }
 
-/** What the control says when an export is done. */
-export function submissionsExportSummary(rows: number, files: number): string {
-  if (rows === 0) return 'Nothing to export.';
-  const count = `${rows} ${rows === 1 ? 'submission' : 'submissions'}`;
-  return files > 1 ? `Exported ${count} in ${files} files.` : `Exported ${count}.`;
+/** What the control says when an export is done, in the person's interface language (English without a translator). */
+export function submissionsExportSummary(rows: number, files: number, t: ClientTranslator = clientTranslator(english)): string {
+  if (rows === 0) return t('forms.submissions.export_nothing');
+  return files > 1 ? t('forms.submissions.exported_files', { count: rows, files }) : t('forms.submissions.exported', { count: rows });
 }

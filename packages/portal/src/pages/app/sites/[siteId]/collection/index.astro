@@ -5,6 +5,7 @@ import { loadSiteContext } from '../../../../../lib/access';
 import { getStore } from '../../../../../lib/datastore';
 import { accessDecisions } from '../../../../../lib/access-provider';
 import { isArchivedSite, paths, type Site } from '@typeroll/shared';
+import { contentPage } from '../../../../../lib/content-labels';
 
 // The organization collection, seen from one of its sites: insert entries
 // into this site or one of its pages, save entries from it, import a
@@ -18,6 +19,8 @@ import { isArchivedSite, paths, type Site } from '@typeroll/shared';
 // Site names are limited to the Sites the person may open.
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
+const i18n = contentPage(Astro);
+const t = i18n.t;
 const { site, owner_org_id: orgId } = ctx;
 const canEdit = ctx.permission !== 'read' && !isArchivedSite(site);
 const siteNames: Record<string, string> = ctx.is_owner && ctx.design
@@ -25,17 +28,16 @@ const siteNames: Record<string, string> = ctx.is_owner && ctx.design
     await getStore().listDocs<Site & { id: string }>(paths.sites(orgId)))).map(item => [item.id, item.name]))
   : {};
 ---
-<AppLayout title={`Collection — ${site.name}`} siteId={site.id}>
+<AppLayout title={`${t('content.collection.page.title')} — ${site.name}`} siteId={site.id}>
   <div class="app-header">
     <div>
-      <h1>Collection</h1>
+      <h1>{t('content.collection.page.title')}</h1>
       <p class="muted" style="max-width: 760px;">
-        Templates, sections, page templates, global blocks, block types and packages kept once for the whole Organization.
-        Insert them into any of its sites, and save them from any of them. Typeroll’s built-in starters are here too, read-only.
+        {t('content.collection.page.intro')}
       </p>
     </div>
   </div>
-  <OrganizationCollection client:load siteId={site.id} canEdit={canEdit} available={ctx.is_owner && ctx.design} siteNames={siteNames} />
+  <OrganizationCollection client:load siteId={site.id} canEdit={canEdit} available={ctx.is_owner && ctx.design} siteNames={siteNames} labels={i18n.labels('collection')} />
 
   <style is:global>
     .pk-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

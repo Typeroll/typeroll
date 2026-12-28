@@ -6,11 +6,18 @@ import { loadSiteContext } from '../../../../../lib/access';
 import { listSiteWorkflows, workflowStartRefusal } from '../../../../../lib/workflows/service';
 import { canPublishSite } from '../../../../../lib/site-authority';
 import { isAiEnabledForSite } from '../../../../../lib/ai/organization-ai';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../lib/interface-language';
+import { PORTAL_CATALOGS, translator, type MessageKey } from '../../../../../i18n';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
 const { session, site, owner_org_id: orgId } = ctx;
 const siteId = site.id;
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
+// A workflow's own words in the person's interface language; one an app or a later version adds reads as it is defined.
+const words = (key: string, fallback: string) => Object.hasOwn(PORTAL_CATALOGS.en, key) ? t(key as MessageKey) : fallback;
+const started = (value: string) => new Date(value).toLocaleString(language === 'en' ? undefined : language);
 
 // Through the service, so a run whose process stopped executing it is resumed
 // from its saved progress, or shows as failed (workflow_interrupted) once
@@ -23,43 +30,43 @@ const available = Object.entries(registry)
   .filter(([type]) => type !== 'rebuild_deploy' || !workflowStartRefusal('rebuild_deploy', ctx.permission, canPublishSite(ctx)))
   .filter(([, def]) => aiEnabled || !def.requiresAi);
 ---
-<AppLayout title={`Workflows — ${site.name}`} siteId={siteId}>
+<AppLayout title={t('forms.workflows.page_title', { site: site.name })} siteId={siteId}>
   <div class="app-header">
-    <h1>Workflows</h1>
+    <h1>{t('forms.workflows.heading')}</h1>
   </div>
 
-  <h2 style="font-size: 1rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-text-muted); margin-bottom: 0.75rem;">Available workflows</h2>
+  <h2 style="font-size: 1rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-text-muted); margin-bottom: 0.75rem;">{t('forms.workflows.available')}</h2>
   <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem; margin-bottom: 2.5rem;">
     {available.map(([type, def]) => (
       <a href={`/app/sites/${siteId}/workflows/new?type=${type}`} class="card" style="text-decoration: none;">
-        <h3 style="font-size: 1rem;">{def.label}</h3>
-        <p class="muted text-sm" style="margin-top: 0.5rem;">{def.description}</p>
+        <h3 style="font-size: 1rem;">{words(`forms.workflows.type.${type}.label`, def.label)}</h3>
+        <p class="muted text-sm" style="margin-top: 0.5rem;">{words(`forms.workflows.type.${type}.description`, def.description)}</p>
       </a>
     ))}
   </div>
 
-  <h2 style="font-size: 1rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-text-muted); margin-bottom: 0.75rem;">Recent runs</h2>
+  <h2 style="font-size: 1rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-text-muted); margin-bottom: 0.75rem;">{t('forms.workflows.recent')}</h2>
   {recent.length === 0 ? (
-    <div class="card" style="text-align: center; padding: 2rem;" class:list={['muted']}>No workflows have run yet.</div>
+    <div class="card" style="text-align: center; padding: 2rem;" class:list={['muted']}>{t('forms.workflows.none')}</div>
   ) : (
     <div class="card" style="padding: 0;">
       <table style="width: 100%; border-collapse: collapse;">
         <thead>
           <tr style="text-align: left; background: var(--color-bg);">
-            <th style="padding: 0.75rem 1rem;">Type</th>
-            <th style="padding: 0.75rem 1rem;">Status</th>
-            <th style="padding: 0.75rem 1rem;">Started</th>
-            <th style="padding: 0.75rem 1rem;">Triggered by</th>
+            <th style="padding: 0.75rem 1rem;">{t('forms.workflows.column.type')}</th>
+            <th style="padding: 0.75rem 1rem;">{t('forms.workflows.column.status')}</th>
+            <th style="padding: 0.75rem 1rem;">{t('forms.workflows.column.started')}</th>
+            <th style="padding: 0.75rem 1rem;">{t('forms.workflows.column.triggered_by')}</th>
           </tr>
         </thead>
         <tbody>
           {recent.map(wf => (
             <tr style="border-top: 1px solid var(--color-border);">
               <td style="padding: 0.75rem 1rem;">
-                <a href={`/app/sites/${siteId}/workflows/${wf.id}`}>{registry[wf.type]?.label ?? wf.type}</a>
+                <a href={`/app/sites/${siteId}/workflows/${wf.id}`}>{words(`forms.workflows.type.${wf.type}.label`, registry[wf.type]?.label ?? wf.type)}</a>
               </td>
-              <td style="padding: 0.75rem 1rem;"><span class={`badge badge--${wf.status}`}>{wf.status}</span></td>
-              <td style="padding: 0.75rem 1rem;" class="muted text-sm">{wf.started_at ? new Date(wf.started_at).toLocaleString() : '—'}</td>
+              <td style="padding: 0.75rem 1rem;"><span class={`badge badge--${wf.status}`}>{words(`forms.workflows.status.${wf.status}`, wf.status)}</span></td>
+              <td style="padding: 0.75rem 1rem;" class="muted text-sm">{wf.started_at ? started(wf.started_at) : '—'}</td>
               <td style="padding: 0.75rem 1rem;" class="muted text-sm">{wf.triggered_by}</td>
             </tr>
           ))}

@@ -5,6 +5,7 @@ import type { BuildAgentSummary } from '../lib/builds/agents';
 import type { LocalBuildSettings } from '../lib/builds/local-builds';
 import './BuildAgents.css';
 import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
+import { useOrgWords, type OrgKey, type OrgTranslator } from './org-i18n';
 
 /** The parts of GET/POST /api/orgs/publishing/builds this card uses. */
 interface SettingsResponse { selection: { revision: string }; local_builds?: LocalBuildSettings }
@@ -15,13 +16,13 @@ interface SiteChoice { id: string; name: string }
 const DEFAULT_LOCAL_BUILDS: LocalBuildSettings = { enabled: false, sites: 'all', fallback_ms: 60_000 };
 const FALLBACK_SECONDS = { min: 15, max: 600 } as const;
 const POLL_MS = 15_000;
-const STATUS_LABEL: Record<BuildAgentSummary['status'], string> = { online: 'Online', busy: 'Busy', offline: 'Offline', deactivated: 'Deactivated', revoked: 'Revoked' };
+const STATUS_LABEL: Record<BuildAgentSummary['status'], OrgKey> = { online: 'org.agents.status_online', busy: 'org.agents.status_busy', offline: 'org.agents.status_offline', deactivated: 'org.agents.status_deactivated', revoked: 'org.common.revoked' };
 const PLATFORM_LABEL: Record<string, string> = { macos: 'macOS', windows: 'Windows', linux: 'Linux' };
-const KIND_LABEL: Record<string, string> = { publication: 'Publication', static_verification: 'Static file check', media_preparation: 'Media preparation' };
-const REVOKED_REASON: Record<string, string> = {
-  revoked: 'Revoked by an Organization administrator',
-  grant_revoked: 'Its sign-in was revoked',
-  role_removed: 'The person who approved it no longer has the required role',
+const KIND_LABEL: Record<string, OrgKey> = { publication: 'org.agents.kind_publication', static_verification: 'org.agents.kind_static_verification', media_preparation: 'org.agents.kind_media_preparation' };
+const REVOKED_REASON: Record<string, OrgKey> = {
+  revoked: 'org.agents.revoked_by_admin',
+  grant_revoked: 'org.agents.revoked_grant',
+  role_removed: 'org.agents.revoked_role',
 };
 
 const toDraft = (settings: LocalBuildSettings): Draft => ({
@@ -32,16 +33,16 @@ const sameDraft = (a: Draft, b: Draft) => a.enabled === b.enabled && a.all === b
   && (a.all || [...a.sites].sort().join('\n') === [...b.sites].sort().join('\n'));
 const sameSettings = (a: LocalBuildSettings, b: LocalBuildSettings) => a.fallback_ms === b.fallback_ms && sameDraft(toDraft(a), toDraft(b));
 
-function lastSeen(iso: string | null, now: number): string {
-  if (!iso) return 'Never';
+function lastSeen(iso: string | null, now: number, t: OrgTranslator, locale?: string): string {
+  if (!iso) return t('org.agents.never');
   const time = Date.parse(iso);
-  if (!Number.isFinite(time)) return 'Unknown';
+  if (!Number.isFinite(time)) return t('org.agents.unknown');
   const diff = Math.max(0, now - time), minute = 60_000, hour = 60 * minute, day = 24 * hour;
-  if (diff < minute) return 'Just now';
-  if (diff < hour) return `${Math.floor(diff / minute)} min ago`;
-  if (diff < day) return `${Math.floor(diff / hour)} h ago`;
-  if (diff < 30 * day) return `${Math.floor(diff / day)} d ago`;
-  return new Date(time).toLocaleDateString();
+  if (diff < minute) return t('org.agents.just_now');
+  if (diff < hour) return t('org.agents.minutes_ago', { count: Math.floor(diff / minute) });
+  if (diff < day) return t('org.agents.hours_ago', { count: Math.floor(diff / hour) });
+  if (diff < 30 * day) return t('org.agents.days_ago', { count: Math.floor(diff / day) });
+  return new Date(time).toLocaleDateString(locale);
 }
 
 async function readJson(response: Response): Promise<Record<string, any>> {
@@ -54,6 +55,9 @@ async function readJson(response: Response): Promise<Record<string, any>> {
  * build engine takes over.
  */
 export default function BuildAgents() {
+  const { t, language } = useOrgWords();
+  // English keeps the browser's own date form, as before.
+  const seen = (iso: string | null, at: number) => lastSeen(iso, at, t, language === 'en' ? undefined : language);
   const tabs = useContext(PublishingTabContext);
   const activeTab = useRef(tabs?.active);
   activeTab.current = tabs?.active;
@@ -80,7 +84,7 @@ export default function BuildAgents() {
   async function readSettings(): Promise<SettingsResponse> {
     const response = await fetch('/api/orgs/publishing/builds');
     const value = await readJson(response);
-    if (!response.ok) throw Error(value.error || 'Could not read local build settings.');
+    if (!response.ok) throw Error(value.error || t('org.agents.settings_read_failed'));
     return value as SettingsResponse;
   }
   async function loadAgents(force = false) {
@@ -89,14 +93,14 @@ export default function BuildAgents() {
     try {
       const response = await fetch('/api/orgs/publishing/build-agents');
       const value = await readJson(response);
-      if (!response.ok) throw Error(value.error || 'Could not read build agents.');
+      if (!response.ok) throw Error(value.error || t('org.agents.read_failed'));
       setAgents(value.agents ?? []);
       // The list carries the selection revision and saved settings, so a save after a change elsewhere is not refused as stale.
       if (typeof value.revision === 'string' && value.local_builds && savedRef.current && value.revision !== savedRef.current.revision)
         adoptSettings({ selection: { revision: value.revision }, local_builds: value.local_builds }, false);
       setNow(Date.now());
       setListError('');
-    } catch (e) { setListError(e instanceof Error ? e.message : 'Could not read build agents.'); }
+    } catch (e) { setListError(e instanceof Error ? e.message : t('org.agents.read_failed')); }
     finally { polling.current = false; }
   }
   async function loadSites() {
@@ -112,7 +116,7 @@ export default function BuildAgents() {
 
   useEffect(() => {
     void loadAgents();
-    void readSettings().then(value => adoptSettings(value, true), e => setError(e instanceof Error ? e.message : 'Could not read local build settings.'));
+    void readSettings().then(value => adoptSettings(value, true), e => setError(e instanceof Error ? e.message : t('org.agents.settings_read_failed')));
     void loadSites();
   }, []);
   // Agents come online and go offline on their own; keep the list current while it can be seen.
@@ -140,9 +144,9 @@ export default function BuildAgents() {
     if (!current || inFlight.current) return;
     const seconds = Number(draft.seconds.trim());
     if (!/^\d+$/.test(draft.seconds.trim()) || seconds < FALLBACK_SECONDS.min || seconds > FALLBACK_SECONDS.max) {
-      setNotice(''); setError(`Enter a whole number of seconds from ${FALLBACK_SECONDS.min} to ${FALLBACK_SECONDS.max}.`); return;
+      setNotice(''); setError(t('org.agents.seconds_invalid', { min: FALLBACK_SECONDS.min, max: FALLBACK_SECONDS.max })); return;
     }
-    if (draft.enabled && !draft.all && !draft.sites.length) { setNotice(''); setError('Choose at least one Site, or choose All Sites.'); return; }
+    if (draft.enabled && !draft.all && !draft.sites.length) { setNotice(''); setError(t('org.agents.choose_site')); return; }
     inFlight.current = true; setBusy(true); setError(''); setNotice('');
     // Keep a saved value that is not a whole number of seconds unless it was changed here.
     const fallback_ms = draft.seconds.trim() === toDraft(current.local_builds).seconds ? current.local_builds.fallback_ms : seconds * 1000;
@@ -157,18 +161,18 @@ export default function BuildAgents() {
         adoptSettings(latest, !unchanged);
         announce(latest);
         setNotice(unchanged
-          ? 'Other build settings changed in the meantime. Your changes are kept; select Save again to apply them.'
-          : 'Local build settings were changed in the meantime. The current settings are shown; review them and save again.');
+          ? t('org.agents.other_changed')
+          : t('org.agents.local_changed'));
         return;
       }
-      if (!response.ok) throw Error(value.error || 'Could not save local build settings.');
+      if (!response.ok) throw Error(value.error || t('org.agents.save_failed'));
       adoptSettings(value as SettingsResponse, true);
       announce(value as SettingsResponse);
       const next = (value as SettingsResponse).local_builds ?? DEFAULT_LOCAL_BUILDS;
       setNotice(next.enabled
-        ? `Saved. Build agents build ${next.sites === 'all' ? 'all Sites' : 'the chosen Sites'}; if none starts a build within ${Math.round(next.fallback_ms / 1000)} seconds, the cloud build engine builds it.`
-        : 'Saved. Local builds are off; the cloud build engine builds every publication.');
-    } catch (e) { setError(e instanceof Error ? e.message : 'Could not save local build settings.'); }
+        ? t(next.sites === 'all' ? 'org.agents.saved_all' : 'org.agents.saved_chosen', { seconds: Math.round(next.fallback_ms / 1000) })
+        : t('org.agents.saved_off'));
+    } catch (e) { setError(e instanceof Error ? e.message : t('org.agents.save_failed')); }
     finally { inFlight.current = false; setBusy(false); }
   }
   function announce(settings: SettingsResponse) {
@@ -176,28 +180,28 @@ export default function BuildAgents() {
   }
   async function setActive(agent: BuildAgentSummary, active: boolean) {
     if (inFlight.current) return;
-    if (!active && !await confirmInPage(dangerConfirmation(`Deactivate the build agent “${agent.name}”?`, 'It stops building at once. Builds it is running start again elsewhere. You can activate it again here, without a new sign-in.', 'Deactivate build agent'))) return;
+    if (!active && !await confirmInPage(dangerConfirmation(t('org.agents.deactivate_title', { name: agent.name }), t('org.agents.deactivate_text'), t('org.agents.deactivate_confirm')))) return;
     inFlight.current = true; setBusy(true); setError(''); setNotice('');
     try {
       const response = await fetch(`/api/orgs/publishing/build-agents/${encodeURIComponent(agent.id)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ active }) });
       const value = await readJson(response);
-      if (!response.ok) throw Error(value.error || 'Could not change the build agent.');
-      setNotice(`Build agent “${agent.name}” ${active ? 'activated' : 'deactivated'}.`);
+      if (!response.ok) throw Error(value.error || t('org.agents.change_failed'));
+      setNotice(t(active ? 'org.agents.activated' : 'org.agents.deactivated', { name: agent.name }));
       await loadAgents(true);
-    } catch (e) { setError(e instanceof Error ? e.message : 'Could not change the build agent.'); }
+    } catch (e) { setError(e instanceof Error ? e.message : t('org.agents.change_failed')); }
     finally { inFlight.current = false; setBusy(false); }
   }
   async function revoke(agent: BuildAgentSummary) {
     if (inFlight.current) return;
-    if (!await confirmInPage(dangerConfirmation(`Revoke the build agent “${agent.name}”?`, 'It stops building for this Organization at once, and its sign-in is revoked. To build on this computer again, sign in from the Typeroll Build Agent app again.', 'Revoke build agent'))) return;
+    if (!await confirmInPage(dangerConfirmation(t('org.agents.revoke_title', { name: agent.name }), t('org.agents.revoke_text'), t('org.agents.revoke_confirm')))) return;
     inFlight.current = true; setBusy(true); setError(''); setNotice('');
     try {
       const response = await fetch(`/api/orgs/publishing/build-agents/${encodeURIComponent(agent.id)}`, { method: 'DELETE' });
       const value = await readJson(response);
-      if (!response.ok) throw Error(value.error || 'Could not revoke the build agent.');
-      setNotice(`Build agent “${agent.name}” revoked.`);
+      if (!response.ok) throw Error(value.error || t('org.agents.revoke_failed'));
+      setNotice(t('org.agents.revoked', { name: agent.name }));
       await loadAgents(true);
-    } catch (e) { setError(e instanceof Error ? e.message : 'Could not revoke the build agent.'); }
+    } catch (e) { setError(e instanceof Error ? e.message : t('org.agents.revoke_failed')); }
     finally { inFlight.current = false; setBusy(false); }
   }
 
@@ -206,8 +210,8 @@ export default function BuildAgents() {
   const online = live.filter(agent => agent.online && agent.status !== 'deactivated').length;
   const settings = saved?.local_builds;
   const state: PublishingState = error || listError ? 'error' : !agents || !saved ? 'waiting' : settings?.enabled && online ? 'ready' : 'neutral';
-  const status = !agents && !listError ? 'Loading…' : !agents ? 'Could not load build agents'
-    : `${live.length ? `${online} of ${live.length} build agent${live.length === 1 ? '' : 's'} online` : 'No build agents'}${settings ? ` · Local builds ${settings.enabled ? 'on' : 'off'}` : ''}`;
+  const status = !agents && !listError ? t('org.common.loading') : !agents ? t('org.agents.load_failed')
+    : `${live.length ? t('org.agents.online_count', { online, count: live.length }) : t('org.agents.none')}${settings ? ` · ${settings.enabled ? t('org.agents.local_on') : t('org.agents.local_off')}` : ''}`;
   const siteName = (id: string) => sites?.find(site => site.id === id)?.name
     ?? agents?.find(agent => agent.scope.site_id === id)?.scope.site_name ?? id;
   // Saved Sites the list no longer has (for example archived ones) stay visible so they can be removed.
@@ -219,71 +223,71 @@ export default function BuildAgents() {
       <div className="build-agents__main">
         <div className="build-agents__title">
           <strong>{agent.name}</strong>
-          <span className="build-agents__badge" data-status={agent.status}>{STATUS_LABEL[agent.status] ?? agent.status}</span>
+          <span className="build-agents__badge" data-status={agent.status}>{STATUS_LABEL[agent.status] ? t(STATUS_LABEL[agent.status]) : agent.status}</span>
         </div>
         <dl className="build-agents__facts">
-          <div><dt>Computer</dt><dd>{PLATFORM_LABEL[agent.platform] ?? agent.platform} · {agent.arch}{agent.app_version ? ` · App ${agent.app_version}` : ''}</dd></div>
-          <div><dt>Builds for</dt><dd>{agent.scope.type === 'site' ? `Site: ${agent.scope.site_name ?? agent.scope.site_id}` : 'Organization'}</dd></div>
-          <div><dt>Parallel builds</dt><dd>{active ? `${agent.slots_free} of ${agent.slots_total} free` : `${agent.concurrency}`}</dd></div>
-          <div><dt>Last seen</dt><dd>{lastSeen(agent.last_heartbeat_at, now)}</dd></div>
-          {agent.created_by_email && <div><dt>Approved by</dt><dd>{agent.created_by_email}</dd></div>}
-          {agent.status === 'revoked' && <div><dt>Revoked</dt><dd>{REVOKED_REASON[agent.revoked_reason ?? 'revoked'] ?? 'Revoked'}{agent.revoked_at ? ` · ${lastSeen(agent.revoked_at, now)}` : ''}</dd></div>}
+          <div><dt>{t('org.agents.computer')}</dt><dd>{PLATFORM_LABEL[agent.platform] ?? agent.platform} · {agent.arch}{agent.app_version ? ` · ${t('org.agents.app_version', { version: agent.app_version })}` : ''}</dd></div>
+          <div><dt>{t('org.agents.builds_for')}</dt><dd>{agent.scope.type === 'site' ? t('org.agents.scope_site', { site: agent.scope.site_name ?? agent.scope.site_id ?? '' }) : t('org.usage.organization')}</dd></div>
+          <div><dt>{t('org.agents.parallel')}</dt><dd>{active ? t('org.agents.slots_free', { free: agent.slots_free, total: agent.slots_total }) : `${agent.concurrency}`}</dd></div>
+          <div><dt>{t('org.agents.last_seen')}</dt><dd>{seen(agent.last_heartbeat_at, now)}</dd></div>
+          {agent.created_by_email && <div><dt>{t('org.agents.approved_by')}</dt><dd>{agent.created_by_email}</dd></div>}
+          {agent.status === 'revoked' && <div><dt>{t('org.common.revoked')}</dt><dd>{t(REVOKED_REASON[agent.revoked_reason ?? 'revoked'] ?? 'org.common.revoked')}{agent.revoked_at ? ` · ${seen(agent.revoked_at, now)}` : ''}</dd></div>}
         </dl>
-        {agent.status === 'deactivated' && <p className="muted">Deactivated{agent.deactivated_at ? ` · ${lastSeen(agent.deactivated_at, now)}` : ''}. It builds nothing until you activate it. It is still signed in.</p>}
-        {active && agent.reported_state === 'paused' && <p className="muted">Paused on this computer. It builds again when it is resumed in the app.</p>}
-        {active && agent.update_required && <p className="muted" role="note">This app version ({agent.app_version}) is too old to build. It updates itself automatically; until then the cloud engine builds.</p>}
-        {active && agent.container && !agent.container.ok && <p className="muted">The container engine ({agent.container.engine}) cannot run builds on this computer right now. Open the app there to see why; until then the cloud engine builds.</p>}
-        {!!agent.current_work.length && <ul className="build-agents__work" aria-label={`Current work of ${agent.name}`}>
+        {agent.status === 'deactivated' && <p className="muted">{t('org.agents.status_deactivated')}{agent.deactivated_at ? ` · ${seen(agent.deactivated_at, now)}` : ''}. {t('org.agents.deactivated_note')}</p>}
+        {active && agent.reported_state === 'paused' && <p className="muted">{t('org.agents.paused')}</p>}
+        {active && agent.update_required && <p className="muted" role="note">{t('org.agents.too_old', { version: agent.app_version ?? '' })}</p>}
+        {active && agent.container && !agent.container.ok && <p className="muted">{t('org.agents.container_failed', { engine: agent.container.engine })}</p>}
+        {!!agent.current_work.length && <ul className="build-agents__work" aria-label={t('org.agents.current_work', { name: agent.name })}>
           {agent.current_work.map(work => <li key={work.task}>
-            Building <strong>{work.site_name}</strong> · {KIND_LABEL[work.kind] ?? work.kind} · {work.stage}
+            {t('org.builds.job_running')} <strong>{work.site_name}</strong> · {KIND_LABEL[work.kind] ? t(KIND_LABEL[work.kind]!) : work.kind} · {work.stage}
             {typeof work.progress === 'number' && <> · {Math.round(work.progress * 100)}%</>}
           </li>)}
         </ul>}
       </div>
       {agent.status !== 'revoked' && <div className="build-agents__actions">
         {agent.status === 'deactivated'
-          ? <button type="button" className="btn btn--secondary" disabled={busy} aria-label={`Activate ${agent.name}`} onClick={() => void setActive(agent, true)}>Activate</button>
-          : <button type="button" className="btn btn--secondary" disabled={busy} aria-label={`Deactivate ${agent.name}`} onClick={() => void setActive(agent, false)}>Deactivate</button>}
-        <button type="button" className="btn btn--secondary" disabled={busy} aria-label={`Revoke ${agent.name}`} onClick={() => void revoke(agent)}>Revoke</button>
+          ? <button type="button" className="btn btn--secondary" disabled={busy} aria-label={t('org.agents.activate_name', { name: agent.name })} onClick={() => void setActive(agent, true)}>{t('org.agents.activate')}</button>
+          : <button type="button" className="btn btn--secondary" disabled={busy} aria-label={t('org.agents.deactivate_name', { name: agent.name })} onClick={() => void setActive(agent, false)}>{t('org.agents.deactivate')}</button>}
+        <button type="button" className="btn btn--secondary" disabled={busy} aria-label={t('org.agents.revoke_name', { name: agent.name })} onClick={() => void revoke(agent)}>{t('org.common.revoke')}</button>
       </div>}
     </li>;
   };
 
-  return <PublishingCard id="build-agents" title="Build agents" state={state} status={status}>
-    <p>Build agents build this Organization’s publications on members’ own computers, inside a container. The Organization’s cloud build engine stays the fallback, so publishing keeps working when no computer is available.</p>
-    <p>To add a computer, install the Typeroll Build Agent app on it and sign in. An Organization owner or admin can approve it for the whole Organization; a Site administrator can approve it for one Site. It stays signed in until you deactivate or revoke it here. The guide “Build on your own computer” in the Typeroll documentation explains the setup.</p>
-    {agents && !live.length && <p className="muted">No computers build for this Organization yet.</p>}
-    {settings && !settings.enabled && live.length > 0 && <p className="muted">Local builds are off. These build agents wait until you turn them on below.</p>}
-    {live.length > 0 && <ul className="build-agents__list" aria-label="Build agents">{live.map(agentItem)}</ul>}
+  return <PublishingCard id="build-agents" title={t('org.agents.title')} state={state} status={status}>
+    <p>{t('org.agents.intro')}</p>
+    <p>{t('org.agents.add_computer')}</p>
+    {agents && !live.length && <p className="muted">{t('org.agents.no_computers')}</p>}
+    {settings && !settings.enabled && live.length > 0 && <p className="muted">{t('org.agents.local_off_note')}</p>}
+    {live.length > 0 && <ul className="build-agents__list" aria-label={t('org.agents.title')}>{live.map(agentItem)}</ul>}
     {revoked.length > 0 && <details className="build-agents__revoked">
-      <summary>Revoked build agents ({revoked.length})</summary>
-      <ul className="build-agents__list" aria-label="Revoked build agents">{revoked.map(agentItem)}</ul>
+      <summary>{t('org.agents.revoked_count', { count: revoked.length })}</summary>
+      <ul className="build-agents__list" aria-label={t('org.agents.revoked_agents')}>{revoked.map(agentItem)}</ul>
     </details>}
     {saved && <form className="build-agents__settings stack" noValidate onSubmit={event => void save(event)}>
-      <h3>Local builds</h3>
+      <h3>{t('org.agents.local_builds')}</h3>
       <label className="build-agents__check"><input type="checkbox" checked={draft.enabled} disabled={busy}
-        onChange={event => { const enabled = event.currentTarget.checked; setDraft(current => ({ ...current, enabled })); }} /> Build on members’ computers</label>
+        onChange={event => { const enabled = event.currentTarget.checked; setDraft(current => ({ ...current, enabled })); }} /> {t('org.agents.build_on_computers')}</label>
       <fieldset disabled={busy || !draft.enabled} className="build-agents__fieldset">
-        <legend>Sites</legend>
+        <legend>{t('org.usage.sites')}</legend>
         <label className="build-agents__check"><input type="radio" name="local-builds-sites" checked={draft.all}
-          onChange={() => setDraft(current => ({ ...current, all: true }))} /> All Sites</label>
+          onChange={() => setDraft(current => ({ ...current, all: true }))} /> {t('org.agents.all_sites')}</label>
         <label className="build-agents__check"><input type="radio" name="local-builds-sites" checked={!draft.all}
-          onChange={() => setDraft(current => ({ ...current, all: false }))} /> Only these Sites</label>
-        {!draft.all && <ul className="build-agents__sites" aria-label="Sites built on members’ computers">
+          onChange={() => setDraft(current => ({ ...current, all: false }))} /> {t('org.agents.only_these_sites')}</label>
+        {!draft.all && <ul className="build-agents__sites" aria-label={t('org.agents.sites_built_label')}>
           {choices.map(site => <li key={site.id}><label className="build-agents__check"><input type="checkbox" checked={draft.sites.includes(site.id)}
             onChange={event => { const checked = event.currentTarget.checked; setDraft(current => ({ ...current, sites: checked ? [...current.sites.filter(id => id !== site.id), site.id] : current.sites.filter(id => id !== site.id) })); }} /> {site.name}</label></li>)}
-          {sites && !choices.length && <li className="muted">This Organization has no Sites yet.</li>}
+          {sites && !choices.length && <li className="muted">{t('org.analytics.no_sites')}</li>}
         </ul>}
-        {!draft.all && sitesFailed && <p className="muted">Could not load the Organization’s Sites. Reload the page to choose Sites.</p>}
+        {!draft.all && sitesFailed && <p className="muted">{t('org.agents.sites_failed')}</p>}
       </fieldset>
       <div className="field">
-        <label htmlFor="local-builds-fallback">Wait for a build agent (seconds)</label>
+        <label htmlFor="local-builds-fallback">{t('org.agents.wait_seconds')}</label>
         <input id="local-builds-fallback" type="number" inputMode="numeric" min={FALLBACK_SECONDS.min} max={FALLBACK_SECONDS.max} step={1} value={draft.seconds}
           disabled={busy || !draft.enabled} aria-describedby="local-builds-fallback-help"
           onChange={event => { const seconds = event.currentTarget.value; setDraft(current => ({ ...current, seconds })); }} />
-        <p id="local-builds-fallback-help" className="muted">If no build agent starts a build within this time, the Organization’s cloud build engine builds it. From {FALLBACK_SECONDS.min} to {FALLBACK_SECONDS.max} seconds; the default is 60.</p>
+        <p id="local-builds-fallback-help" className="muted">{t('org.agents.wait_help', { min: FALLBACK_SECONDS.min, max: FALLBACK_SECONDS.max })}</p>
       </div>
-      <div><button type="submit" className="btn" disabled={busy || !dirty}>{busy ? 'Saving…' : 'Save local build settings'}</button></div>
+      <div><button type="submit" className="btn" disabled={busy || !dirty}>{busy ? t('org.common.saving') : t('org.agents.save')}</button></div>
     </form>}
     {(error || listError) && <p role="alert">{error || listError}</p>}
     {notice && <p role="status" className="build-agents__notice">{notice}</p>}

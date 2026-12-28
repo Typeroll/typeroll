@@ -6,11 +6,13 @@
 import { useId, useRef, useState } from 'react';
 import { packageLinkUrl, type PackageDesignMode } from '@typeroll/shared';
 import {
-  ACCEPTED_PACKAGE_FILES, DESIGN_MODES, KIND_LABELS, WHOLE_LOOK_ADMIN_NOTE,
+  ACCEPTED_PACKAGE_FILES, DESIGN_MODES,
   choosableEntries, countLines, designLines, fontLine, formatBytes, importBlockers, importOptions, onlyFromSelection, scriptLines,
   packageApiError, packageFileProblem, packageFormData, planGroups, publisherLine, reportCounts, reportSections, signatureNotice,
   type ChoosableEntry, type ImportReport, type InspectResult, type PackageApiError,
 } from './package-import-model';
+import { clientTranslator, type Labels } from '../i18n/client';
+import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
 
 interface Props {
   siteId: string;
@@ -20,11 +22,19 @@ interface Props {
   isAdmin: boolean;
   /** Tests start from an inspected package. */
   initial?: { file: File; result: InspectResult };
+  /** The component's words in the person's interface language; English when left out. */
+  labels?: Labels;
 }
 
 type Phase = 'idle' | 'inspecting' | 'ready' | 'importing' | 'done';
 
-export default function PackageImport({ siteId, canEdit, isAdmin, initial }: Props) {
+/** The package kinds with a name of their own (site.packages.kind.*). */
+const PACKAGE_KINDS: readonly string[] = ['collection', 'site', 'clipboard'];
+
+export default function PackageImport({ siteId, canEdit, isAdmin, initial, labels }: Props) {
+  const t = clientTranslator(english, labels);
+  // The file ending is set as code inside the sentence.
+  const [introBefore = '', introAfter = ''] = t('site.packages.import.intro').split('{file}');
   const api = `/api/sites/${encodeURIComponent(siteId)}/packages`;
   const domId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -46,8 +56,8 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial }: Pro
 
   if (!canEdit) {
     return <section className="card stack pk-card" aria-labelledby={`${domId}-title`}>
-      <h2 id={`${domId}-title`}>Import a package</h2>
-      <p className="muted" style={{ margin: 0 }}>Importing a package needs write access to this site.</p>
+      <h2 id={`${domId}-title`}>{t('site.packages.import.title')}</h2>
+      <p className="muted" style={{ margin: 0 }}>{t('site.packages.import.needs_write')}</p>
     </section>;
   }
 
@@ -79,7 +89,7 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial }: Pro
       setPhase('ready');
     } catch (caught) {
       if (id !== request.current) return;
-      setError({ message: caught instanceof Error ? caught.message : 'Reading the package failed.', details: [] });
+      setError({ message: caught instanceof Error ? caught.message : t('site.packages.import.read_failed'), details: [] });
       setPhase(next.fresh ? 'idle' : 'ready');
     }
   }
@@ -91,7 +101,7 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial }: Pro
     setAllowScripts(false);
     setShowEntries(false);
     const problem = packageFileProblem(next);
-    if (problem || !next) { setFile(null); setResult(null); setPhase('idle'); setError({ message: problem ?? 'Choose a .typeroll file.', details: [] }); return; }
+    if (problem || !next) { setFile(null); setResult(null); setPhase('idle'); setError({ message: problem ?? t('site.packages.import.choose_file_error'), details: [] }); return; }
     setFile(next);
     setResult(null);
     setDesign('content');
@@ -134,7 +144,7 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial }: Pro
       setReport(body.report);
       setPhase('done');
     } catch (caught) {
-      setError({ message: caught instanceof Error ? caught.message : 'The import failed.', details: [] });
+      setError({ message: caught instanceof Error ? caught.message : t('site.packages.import.failed'), details: [] });
       setPhase('ready');
     }
   }
@@ -150,11 +160,9 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial }: Pro
 
   return (
     <section className="card stack pk-card" aria-labelledby={`${domId}-title`}>
-      <h2 id={`${domId}-title`}>Import a package</h2>
+      <h2 id={`${domId}-title`}>{t('site.packages.import.title')}</h2>
       <p className="muted pk-intro">
-        Add block templates, sections, page templates, global blocks and styles from a <code>.typeroll</code> file, for example a
-        template pack you bought. Styles are never swapped for similar ones: the styles the content uses come with it, so it looks
-        the way it was made.
+        {introBefore}<code>.typeroll</code>{introAfter}
       </p>
 
       {phase !== 'done' && (
@@ -164,23 +172,23 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial }: Pro
           onDragLeave={() => setDragOver(false)}
           onDrop={event => { event.preventDefault(); setDragOver(false); const dropped = event.dataTransfer.files?.[0]; if (dropped && !busy) choose(dropped); }}
         >
-          <label htmlFor={`${domId}-file`} className="btn btn--secondary">{file ? 'Choose another file' : 'Choose a .typeroll file'}</label>
+          <label htmlFor={`${domId}-file`} className="btn btn--secondary">{file ? t('site.packages.import.choose_another') : t('site.packages.import.choose_file')}</label>
           <input ref={inputRef} id={`${domId}-file`} type="file" accept={ACCEPTED_PACKAGE_FILES} className="pk-sr" disabled={busy}
             onChange={event => choose(event.target.files?.[0] ?? null)} />
-          <span className="muted text-sm">{file ? `${file.name} · ${formatBytes(file.size)}` : 'or drop it here.'}</span>
+          <span className="muted text-sm">{file ? `${file.name} · ${formatBytes(file.size)}` : t('site.packages.import.drop')}</span>
         </div>
       )}
 
       {phase === 'inspecting' && (
         <div className="pk-progress" role="status">
-          <progress aria-label="Reading the package" />
-          <span className="text-sm">{result ? 'Updating the plan…' : `Uploading and checking ${file?.name ?? 'the package'}${file ? ` (${formatBytes(file.size)})` : ''}…`}</span>
+          <progress aria-label={t('site.packages.import.reading')} />
+          <span className="text-sm">{result ? t('site.packages.import.updating_plan') : file ? t('site.packages.import.uploading', { name: `${file.name} (${formatBytes(file.size)})` }) : t('site.packages.import.uploading_generic')}</span>
         </div>
       )}
       {phase === 'importing' && (
         <div className="pk-progress" role="status">
-          <progress aria-label="Importing" />
-          <span className="text-sm">Importing {result?.package.name}. Large packages with many images take a while; keep this page open.</span>
+          <progress aria-label={t('site.packages.import.importing_label')} />
+          <span className="text-sm">{t('site.packages.import.importing', { name: result?.package.name ?? '' })}</span>
         </div>
       )}
 
@@ -188,31 +196,31 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial }: Pro
         <div className="pk-error" role="alert">
           <p style={{ margin: 0 }}><strong>{error.message}</strong></p>
           {error.details.length > 0 && <ul>{error.details.slice(0, 50).map((detail, index) => <li key={index}>{detail}</li>)}</ul>}
-          {error.details.length > 50 && <p className="text-sm" style={{ margin: 0 }}>…and {error.details.length - 50} more.</p>}
+          {error.details.length > 50 && <p className="text-sm" style={{ margin: 0 }}>{t('site.packages.import.more_details', { count: error.details.length - 50 })}</p>}
         </div>
       )}
 
       {result && phase !== 'done' && (
         <div className={`stack pk-inspected${phase === 'inspecting' ? ' pk-stale' : ''}`}>
-          <PackageSummary result={result} />
+          <PackageSummary result={result} labels={labels} />
 
           {result.warnings.length > 0 && (
-            <div className="pk-warnings" role="note" aria-label="Warnings">
-              <strong>Before you import</strong>
+            <div className="pk-warnings" role="note" aria-label={t('site.packages.warnings')}>
+              <strong>{t('site.packages.import.before')}</strong>
               <ul>{result.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>
             </div>
           )}
 
           <fieldset className="pk-fieldset">
-            <legend>How much of its look to take</legend>
+            <legend>{t('site.packages.import.look_title')}</legend>
             {DESIGN_MODES.map(mode => {
               const disabled = busy || (mode.adminOnly && !isAdmin);
               return (
                 <label key={mode.value} className={`pk-radio${disabled ? ' pk-radio--disabled' : ''}`}>
                   <input type="radio" name={`${domId}-design`} value={mode.value} checked={design === mode.value} disabled={disabled}
                     onChange={() => changeMode(mode.value)} />
-                  <span><strong>{mode.label}</strong><span className="muted text-sm"> {mode.help}</span>
-                    {mode.adminOnly && !isAdmin && <span className="muted text-sm pk-block">{WHOLE_LOOK_ADMIN_NOTE}</span>}
+                  <span><strong>{t(`site.packages.import.mode.${mode.value}`)}</strong><span className="muted text-sm"> {t(`site.packages.import.mode_help.${mode.value}`)}</span>
+                    {mode.adminOnly && !isAdmin && <span className="muted text-sm pk-block">{t('site.packages.import.whole_look_note')}</span>}
                   </span>
                 </label>
               );
@@ -220,23 +228,23 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial }: Pro
             {design === 'full' && (
               <label className="pk-check">
                 <input type="checkbox" checked={includeFonts} disabled={busy} onChange={event => changeFonts(event.target.checked)} />
-                <span>Include fonts <span className="muted text-sm">— the font roles and the font files the package carries.</span></span>
+                <span>{t('site.packages.import.include_fonts')} <span className="muted text-sm">{t('site.packages.import.include_fonts_help')}</span></span>
               </label>
             )}
           </fieldset>
 
-          <PlanView result={result} />
+          <PlanView result={result} labels={labels} />
 
           {entries.length > 1 && (
             <div className="stack pk-entries">
               <button type="button" className="btn btn--ghost btn--sm pk-toggle" aria-expanded={showEntries} onClick={() => setShowEntries(open => !open)}>
-                {showEntries ? 'Hide the entry list' : 'Choose entries'} <span className="muted">({only ? `${only.length} of ${entries.length}` : `all ${entries.length}`})</span>
+                {showEntries ? t('site.packages.import.hide_entries') : t('site.packages.import.choose_entries')} <span className="muted">({only ? t('site.packages.chosen_of', { chosen: only.length, total: entries.length }) : t('site.packages.import.entries_all', { total: entries.length })})</span>
               </button>
               {showEntries && <>
-                <p className="muted text-sm" style={{ margin: 0 }}>Leave out what you don’t need. The styles and block types the chosen entries use come with them.</p>
+                <p className="muted text-sm" style={{ margin: 0 }}>{t('site.packages.import.entries_help')}</p>
                 <div className="pk-row">
-                  <button type="button" className="btn btn--ghost btn--sm" onClick={() => setChosen(new Set(entries.map(entry => entry.key)))}>Choose all</button>
-                  <button type="button" className="btn btn--ghost btn--sm" onClick={() => setChosen(new Set())}>Choose none</button>
+                  <button type="button" className="btn btn--ghost btn--sm" onClick={() => setChosen(new Set(entries.map(entry => entry.key)))}>{t('site.packages.import.choose_all')}</button>
+                  <button type="button" className="btn btn--ghost btn--sm" onClick={() => setChosen(new Set())}>{t('site.packages.import.choose_none')}</button>
                 </div>
                 <ul className="pk-list">
                   {entries.map(entry => (
@@ -250,7 +258,7 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial }: Pro
                 </ul>
                 {selectionChanged && file && (
                   <div><button type="button" className="btn btn--secondary btn--sm" disabled={busy || (only?.length === 0)}
-                    onClick={() => void inspect({ file, design, includeFonts, only })}>Update the plan for this choice</button></div>
+                    onClick={() => void inspect({ file, design, includeFonts, only })}>{t('site.packages.import.update_plan')}</button></div>
                 )}
               </>}
             </div>
@@ -259,17 +267,17 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial }: Pro
           {result.needs.font_licence && (
             <label className="pk-check pk-licence">
               <input type="checkbox" checked={fontLicence} onChange={event => setFontLicence(event.target.checked)} />
-              <span>The package’s licence lets me use its font files on this site. <span className="muted text-sm">The author confirmed they may be passed on; check the terms you got them under.</span></span>
+              <span>{t('site.packages.import.font_licence')} <span className="muted text-sm">{t('site.packages.import.font_licence_help')}</span></span>
             </label>
           )}
 
           {result.needs.scripts && (
             <div className="stack pk-scripts">
-              <p className="text-sm" style={{ margin: 0 }}><strong>This package adds JavaScript</strong> that runs in your visitors’ browsers:</p>
+              <p className="text-sm" style={{ margin: 0 }}><strong>{t('site.packages.import.scripts_title')}</strong> {t('site.packages.import.scripts_title_rest')}</p>
               <ul className="pk-list">{scriptLines(result.plan).map(line => <li key={line} className="text-sm">{line}</li>)}</ul>
               <label className="pk-check pk-licence">
                 <input type="checkbox" checked={allowScripts} onChange={event => setAllowScripts(event.target.checked)} />
-                <span>I trust where this package came from and allow its JavaScript on this site. <span className="muted text-sm">Code in a package can do anything a script on your site can, such as read what visitors type.</span></span>
+                <span>{t('site.packages.import.scripts_allow')} <span className="muted text-sm">{t('site.packages.import.scripts_allow_help')}</span></span>
               </label>
             </div>
           )}
@@ -277,20 +285,21 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial }: Pro
           {blockers.length > 0 && <ul className="pk-blockers">{blockers.map(reason => <li key={reason}>{reason}</li>)}</ul>}
           <div className="pk-row">
             <button type="button" className="btn" disabled={busy || blockers.length > 0 || selectionChanged} onClick={() => void runImport()}>
-              {phase === 'importing' ? 'Importing…' : `Import ${result.package.name}`}
+              {phase === 'importing' ? t('site.packages.import.importing_busy') : t('site.packages.import.button', { name: result.package.name })}
             </button>
-            <button type="button" className="btn btn--ghost" disabled={phase === 'importing'} onClick={reset}>Cancel</button>
-            {selectionChanged && <span className="muted text-sm">Update the plan to import this choice.</span>}
+            <button type="button" className="btn btn--ghost" disabled={phase === 'importing'} onClick={reset}>{t('site.common.cancel')}</button>
+            {selectionChanged && <span className="muted text-sm">{t('site.packages.import.update_first')}</span>}
           </div>
         </div>
       )}
 
-      {phase === 'done' && report && result && <ImportReportView siteId={siteId} report={report} result={result} onAnother={reset} />}
+      {phase === 'done' && report && result && <ImportReportView siteId={siteId} report={report} result={result} onAnother={reset} labels={labels} />}
     </section>
   );
 }
 
-export function PackageSummary({ result }: { result: InspectResult }) {
+export function PackageSummary({ result, labels }: { result: InspectResult; labels?: Labels }) {
+  const t = clientTranslator(english, labels);
   const pkg = result.package;
   const signature = signatureNotice(result.signature, pkg.author);
   const counts = countLines(pkg.counts);
@@ -298,34 +307,37 @@ export function PackageSummary({ result }: { result: InspectResult }) {
     <div className="stack pk-summary">
       <div className="pk-summary__head">
         <h3>{pkg.name} <span className="muted pk-version">{pkg.version}</span></h3>
-        <span className="pk-badge">{KIND_LABELS[pkg.kind] ?? pkg.kind}</span>
+        <span className="pk-badge">{PACKAGE_KINDS.includes(pkg.kind) ? t(`site.packages.kind.${pkg.kind}`) : pkg.kind}</span>
       </div>
       {pkg.description && <p style={{ margin: 0 }}>{pkg.description}</p>}
-      <div className={`pk-signature pk-signature--${signature.tone}`} role={signature.blocks ? 'alert' : 'note'} aria-label="Signature">
+      <div className={`pk-signature pk-signature--${signature.tone}`} role={signature.blocks ? 'alert' : 'note'} aria-label={t('site.packages.import.signature')}>
         <strong>{signature.label}</strong> <span>{signature.text}</span>
       </div>
       <dl className="pk-facts">
-        <dt>Publisher</dt>
+        <dt>{t('site.packages.import.publisher')}</dt>
         <dd>{publisherLine(result)}{packageLinkUrl(pkg.author?.url) && <> · <a href={pkg.author.url} target="_blank" rel="noopener noreferrer nofollow">{pkg.author.url}</a></>}</dd>
-        <dt>Licence</dt>
-        <dd>{pkg.licence ? (packageLinkUrl(pkg.licence.url) ? <a href={pkg.licence.url} target="_blank" rel="noopener noreferrer nofollow">{pkg.licence.name}</a> : pkg.licence.name) : <span className="muted">Not stated: ask the publisher what you may do with it.</span>}</dd>
-        {pkg.languages && pkg.languages.length > 0 && <><dt>Sample text</dt><dd>{pkg.languages.join(', ')}</dd></>}
-        <dt>Contains</dt>
-        <dd>{counts.length ? counts.join(', ') : 'Nothing'}</dd>
+        <dt>{t('site.packages.licence')}</dt>
+        <dd>{pkg.licence ? (packageLinkUrl(pkg.licence.url) ? <a href={pkg.licence.url} target="_blank" rel="noopener noreferrer nofollow">{pkg.licence.name}</a> : pkg.licence.name) : <span className="muted">{t('site.packages.import.licence_missing')}</span>}</dd>
+        {pkg.languages && pkg.languages.length > 0 && <><dt>{t('site.packages.import.sample_text')}</dt><dd>{pkg.languages.join(', ')}</dd></>}
+        <dt>{t('site.packages.import.contains')}</dt>
+        <dd>{counts.length ? counts.join(', ') : t('site.packages.import.nothing')}</dd>
       </dl>
     </div>
   );
 }
 
-export function PlanView({ result }: { result: InspectResult }) {
+export function PlanView({ result, labels }: { result: InspectResult; labels?: Labels }) {
+  const t = clientTranslator(english, labels);
+  // The Demo mark is set as a badge inside the sentence.
+  const [mediaBefore = '', mediaAfter = ''] = t('site.packages.import.media_note').split('{demo}');
   const groups = planGroups(result.plan);
   const design = designLines(result.plan.design);
   const fonts = result.plan.fonts ?? [];
   const media = result.plan.media ?? [];
   return (
     <div className="stack pk-plan">
-      <h3>What the import does</h3>
-      {groups.length === 0 && <p className="muted" style={{ margin: 0 }}>Nothing to import with this choice.</p>}
+      <h3>{t('site.packages.import.plan_title')}</h3>
+      {groups.length === 0 && <p className="muted" style={{ margin: 0 }}>{t('site.packages.import.plan_empty')}</p>}
       {groups.map(group => (
         <div key={group.section} className="pk-plan__group">
           <h4>{group.label} <span className="muted">({group.rows.length})</span></h4>
@@ -342,32 +354,35 @@ export function PlanView({ result }: { result: InspectResult }) {
       ))}
       {design.length > 0 && (
         <div className="pk-plan__group">
-          <h4>Design settings</h4>
-          <p className="text-sm" style={{ margin: 0 }}>Replaces the site’s {design.join(', ').toLowerCase()}.</p>
+          <h4>{t('site.packages.import.design_settings')}</h4>
+          <p className="text-sm" style={{ margin: 0 }}>{t('site.packages.import.design_replaces', { parts: design.join(', ').toLowerCase() })}</p>
         </div>
       )}
       {fonts.length > 0 && (
         <div className="pk-plan__group">
-          <h4>Font files <span className="muted">({fonts.length})</span></h4>
+          <h4>{t('site.packages.import.font_files')} <span className="muted">({fonts.length})</span></h4>
           <p className="text-sm" style={{ margin: 0 }}>{fonts.map(fontLine).join(', ')}</p>
         </div>
       )}
       {media.length > 0 && (
         <div className="pk-plan__group">
-          <h4>Media <span className="muted">({media.length})</span></h4>
-          <p className="text-sm" style={{ margin: 0 }}>Added to the media library. Demo images are marked <span className="pk-badge pk-badge--demo">Demo</span> and listed for replacement before the site is published.</p>
+          <h4>{t('site.packages.import.media')} <span className="muted">({media.length})</span></h4>
+          <p className="text-sm" style={{ margin: 0 }}>{mediaBefore}<span className="pk-badge pk-badge--demo">{t('site.packages.demo')}</span>{mediaAfter}</p>
         </div>
       )}
     </div>
   );
 }
 
-export function ImportReportView({ siteId, report, result, onAnother }: { siteId: string; report: ImportReport; result: InspectResult; onAnother?: () => void }) {
+export function ImportReportView({ siteId, report, result, onAnother, labels }: { siteId: string; report: ImportReport; result: InspectResult; onAnother?: () => void; labels?: Labels }) {
+  const t = clientTranslator(english, labels);
+  // The Demo mark and the link to the media library are set inside the sentence, in the order the language puts them.
+  const replaceDemo = t('site.packages.import.replace_demo').split(/(\{demo\}|\{library\})/);
   const sections = reportSections(report, siteId);
   return (
     <div className="stack pk-report" role="status">
-      <p className="pk-done" style={{ margin: 0 }}><strong>Imported {result.package.name} {result.package.version}.</strong></p>
-      {sections.length === 0 && <p className="muted" style={{ margin: 0 }}>Nothing new was needed: the site already had everything.</p>}
+      <p className="pk-done" style={{ margin: 0 }}><strong>{t('site.packages.import.done', { name: result.package.name, version: result.package.version })}</strong></p>
+      {sections.length === 0 && <p className="muted" style={{ margin: 0 }}>{t('site.packages.import.nothing_new')}</p>}
       <ul className="pk-report__list">
         {sections.map(section => (
           <li key={section.section}>
@@ -384,14 +399,16 @@ export function ImportReportView({ siteId, report, result, onAnother }: { siteId
         ))}
       </ul>
       {(report.warnings ?? []).length > 0 && (
-        <div className="pk-warnings" role="note" aria-label="Warnings"><ul>{report.warnings!.map((warning, index) => <li key={index}>{warning}</li>)}</ul></div>
+        <div className="pk-warnings" role="note" aria-label={t('site.packages.warnings')}><ul>{report.warnings!.map((warning, index) => <li key={index}>{warning}</li>)}</ul></div>
       )}
       {(result.plan.media ?? []).length > 0 && (
         <p className="text-sm" style={{ margin: 0 }}>
-          Replace the demo images before you publish: they are marked <span className="pk-badge pk-badge--demo">Demo</span> in the <a href={`/app/sites/${encodeURIComponent(siteId)}/media`}>media library</a>.
+          {replaceDemo.map((part, index) => part === '{demo}' ? <span key={index} className="pk-badge pk-badge--demo">{t('site.packages.demo')}</span>
+            : part === '{library}' ? <a key={index} href={`/app/sites/${encodeURIComponent(siteId)}/media`}>{t('site.packages.import.media_library')}</a>
+            : part)}
         </p>
       )}
-      {onAnother && <div><button type="button" className="btn btn--secondary" onClick={onAnother}>Import another package</button></div>}
+      {onAnother && <div><button type="button" className="btn btn--secondary" onClick={onAnother}>{t('site.packages.import.another')}</button></div>}
     </div>
   );
 }

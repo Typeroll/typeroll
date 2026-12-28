@@ -283,7 +283,7 @@ describe('MediaLibrary demo content', () => {
   it('marks demo files and asks for them to be replaced before publishing', () => {
     const html = renderToString(createElement(MediaLibrary, { siteId: 'site-1', initialItems: [media('hero', true), media('logo')] }));
     expect(html.match(/class="media__demo"/g)).toHaveLength(2); // the notice and one badge
-    expect(html).toContain('1 file came<!-- --> with a package as demo content');
+    expect(html).toContain('1 file came with a package as demo content');
   });
 
   it('shows no notice without demo files', () => {

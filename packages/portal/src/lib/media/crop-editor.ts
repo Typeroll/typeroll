@@ -1,4 +1,5 @@
 import { button, el } from './dialog-kit';
+import { mediaT, type MediaKey } from './media-words';
 
 /** A crop in the picture's own pixels. */
 export interface CropRect { x: number; y: number; w: number; h: number }
@@ -7,9 +8,11 @@ export interface Size { width: number; height: number }
 /** Most browsers, iOS Safari above all, refuse canvases larger than this. */
 export const MAX_CANVAS_PIXELS = 16_000_000;
 const PREVIEW_WIDTH = 1600;
-const SHAPES: Array<[string, number | 'original' | 'exact']> = [
-  ['Original', 'original'], ['Square', 1], ['4:5', 4 / 5], ['3:2', 3 / 2], ['16:9', 16 / 9], ['9:16', 9 / 16], ['Exact size', 'exact'],
+/** A shape's name: a key of the media words, or the ratio itself. */
+const SHAPES: Array<[MediaKey | `${number}:${number}`, number | 'original' | 'exact']> = [
+  ['media.crop.original', 'original'], ['media.crop.square', 1], ['4:5', 4 / 5], ['3:2', 3 / 2], ['16:9', 16 / 9], ['9:16', 9 / 16], ['media.crop.exact_size', 'exact'],
 ];
+const shapeName = (name: (typeof SHAPES)[number][0]) => name.startsWith('media.') ? mediaT(name as MediaKey) : name;
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
@@ -64,11 +67,11 @@ export async function exportCrop(source: CanvasImageSource, rect: CropRect, type
   const size = outputSize(rect, exact);
   const canvas = el('canvas'); canvas.width = size.width; canvas.height = size.height;
   const context = canvas.getContext('2d');
-  if (!context) throw new Error('This browser cannot crop pictures.');
+  if (!context) throw new Error(mediaT('media.crop.unsupported'));
   context.imageSmoothingQuality = 'high';
   context.drawImage(source, rect.x, rect.y, rect.w, rect.h, 0, 0, size.width, size.height);
   const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, type, quality));
-  if (!blob) throw new Error('The cropped picture could not be made. Try a smaller size.');
+  if (!blob) throw new Error(mediaT('media.crop.failed'));
   return blob;
 }
 
@@ -97,7 +100,7 @@ export function cropEditor(image: CanvasImageSource & { width: number; height: n
   const minWidth = () => Math.max(16, Math.min(picture.width, picture.height * aspect) / 20);
 
   const root = el('div', 'tr-crop');
-  const shapes = el('div', 'tr-mp__kinds'); shapes.setAttribute('role', 'group'); shapes.setAttribute('aria-label', 'Shape of the crop');
+  const shapes = el('div', 'tr-mp__kinds'); shapes.setAttribute('role', 'group'); shapes.setAttribute('aria-label', mediaT('media.crop.shape'));
   const exactRow = el('div', 'tr-crop__exact'); exactRow.hidden = true;
   const number = (text: string) => {
     const wrap = el('label', 'tr-crop__number');
@@ -105,7 +108,7 @@ export function cropEditor(image: CanvasImageSource & { width: number; height: n
     wrap.append(el('span', '', `${text} (px)`), input);
     return { wrap, input };
   };
-  const exactWidth = number('Width'), exactHeight = number('Height');
+  const exactWidth = number(mediaT('media.crop.width')), exactHeight = number(mediaT('media.crop.height'));
   exactRow.append(exactWidth.wrap, el('span', 'tr-crop__times', '×'), exactHeight.wrap);
 
   const stage = el('div', 'tr-crop__stage');
@@ -118,8 +121,8 @@ export function cropEditor(image: CanvasImageSource & { width: number; height: n
   const frame = el('div', 'tr-crop__frame'); frame.setAttribute('aria-hidden', 'true');
   stage.append(canvas, frame);
   const zoom = el('input', 'tr-crop__zoom'); zoom.type = 'range'; zoom.min = '0'; zoom.max = '1000'; zoom.step = '1';
-  zoom.setAttribute('aria-label', 'Scale the picture');
-  const help = el('p', 'tr-crop__help', 'Drag the picture to move it under the frame; pinch, scroll or use the slider to scale it. Arrow keys move it, + and − scale it.');
+  zoom.setAttribute('aria-label', mediaT('media.crop.scale'));
+  const help = el('p', 'tr-crop__help', mediaT('media.crop.help'));
   help.id = `tr-crop-help-${id}`;
   const size = el('p', 'tr-crop__size'); size.setAttribute('aria-live', 'polite');
   root.append(shapes, exactRow, stage, zoom, size, help);
@@ -143,8 +146,8 @@ export function cropEditor(image: CanvasImageSource & { width: number; height: n
     const max = Math.min(picture.width, picture.height * aspect);
     zoom.value = String(Math.round((Math.log(max / rect.w) / Math.log(max / minWidth() || 2)) * 1000) || 0);
     const out = outputSize(roundCrop(rect, picture), exact);
-    size.textContent = `${out.width} × ${out.height} px${out.enlarged ? ' — the crop is smaller than this, so the picture is enlarged and may look soft' : ''}${out.scaled ? ' (made smaller to fit the browser)' : ''}`;
-    stage.setAttribute('aria-label', `Crop of ${out.width} by ${out.height} pixels`);
+    size.textContent = `${out.width} × ${out.height} px${out.enlarged ? ` — ${mediaT('media.crop.enlarged')}` : ''}${out.scaled ? ` (${mediaT('media.crop.scaled')})` : ''}`;
+    stage.setAttribute('aria-label', mediaT('media.crop.size_label', { width: out.width, height: out.height }));
   };
   const setShape = (value: number | 'original' | 'exact') => {
     exactRow.hidden = value !== 'exact';
@@ -171,7 +174,7 @@ export function cropEditor(image: CanvasImageSource & { width: number; height: n
   };
   exactWidth.input.addEventListener('input', applyExact); exactHeight.input.addEventListener('input', applyExact);
   const shapeButtons = SHAPES.map(([label, value]) => {
-    const node = button(label);
+    const node = button(shapeName(label));
     node.setAttribute('aria-pressed', String(value === 'original'));
     node.addEventListener('click', () => {
       for (const other of shapeButtons) other.setAttribute('aria-pressed', String(other === node));

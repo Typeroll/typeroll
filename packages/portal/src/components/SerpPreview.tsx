@@ -8,6 +8,7 @@
  * and varies by viewport. 50-60 / 150-160 is the widely-cited safe band.
  */
 import { useMemo } from 'react';
+import { useContentT } from './content-i18n';
 
 interface Props {
   title: string;
@@ -30,6 +31,7 @@ function widthClass(len: number, range: readonly [number, number]): string {
 }
 
 export default function SerpPreview({ title, description, siteName, titleSuffix, url }: Props) {
+  const t = useContentT();
   const fullTitle = useMemo(() => {
     if (!title) return siteName ?? '';
     if (!titleSuffix) return title;
@@ -51,18 +53,18 @@ export default function SerpPreview({ title, description, siteName, titleSuffix,
 
   return (
     <div className="serp">
-      <div className="serp__label">Google SERP preview</div>
+      <div className="serp__label">{t('content.fields.serp.label')}</div>
       <div className="serp__card">
         <div className="serp__url">{displayUrl}</div>
-        <div className="serp__title">{truncatedTitle || 'Untitled page'}</div>
-        <div className="serp__desc">{truncatedDesc || 'No meta description.'}</div>
+        <div className="serp__title">{truncatedTitle || t('content.fields.shared.untitled_page')}</div>
+        <div className="serp__desc">{truncatedDesc || t('content.fields.serp.no_description')}</div>
       </div>
       <div className="serp__counters">
         <span className={`serp__counter ${widthClass(fullTitle.length, TITLE_TARGET)}`}>
-          Title {fullTitle.length} chars {fullTitle.length > 0 && `(target ${TITLE_TARGET[0]}–${TITLE_TARGET[1]})`}
+          {t('content.fields.serp.title_chars', { length: fullTitle.length })} {fullTitle.length > 0 && t('content.fields.serp.target', { min: TITLE_TARGET[0], max: TITLE_TARGET[1] })}
         </span>
         <span className={`serp__counter ${widthClass(description.length, DESC_TARGET)}`}>
-          Description {description.length} chars {description.length > 0 && `(target ${DESC_TARGET[0]}–${DESC_TARGET[1]})`}
+          {t('content.fields.serp.description_chars', { length: description.length })} {description.length > 0 && t('content.fields.serp.target', { min: DESC_TARGET[0], max: DESC_TARGET[1] })}
         </span>
       </div>
       <style>{`

@@ -5,6 +5,8 @@ import { getStore } from '../../../../lib/datastore';
 import { analyzeCoverage } from '../../../../lib/wp/url-inventory';
 import { runMigrationPreflight } from '../../../../lib/migration-preflight';
 import { loadSiteContext } from '../../../../lib/access';
+import { labelsFor, translator } from '../../../../i18n';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../lib/interface-language';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -12,6 +14,8 @@ const { session, site, owner_org_id: orgId } = ctx;
 const siteId = site.id;
 
 const store = getStore();
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
 
 // Server-render the first snapshot so the page is useful even with JS off.
 const initial = await analyzeCoverage(store, orgId, siteId, ctx.versionId);
@@ -23,11 +27,11 @@ const initial = await analyzeCoverage(store, orgId, siteId, ctx.versionId);
 const preflight = await runMigrationPreflight(orgId, siteId, ctx.versionId);
 const problems = [...preflight.blockers, ...preflight.warnings];
 ---
-<AppLayout title={`Migration coverage — ${site.name}`} siteId={siteId}>
+<AppLayout title={`${t('site.migration.title')} — ${site.name}`} siteId={siteId}>
   <div class="app-header">
     <div>
-      <h1>Migration coverage</h1>
-      <p class="muted">Every URL discovered on the old site, with its current status on the new one.</p>
+      <h1>{t('site.migration.title')}</h1>
+      <p class="muted">{t('site.migration.intro')}</p>
     </div>
   </div>
 
@@ -35,13 +39,13 @@ const problems = [...preflight.blockers, ...preflight.warnings];
     <div class={`card preflight ${preflight.ready ? 'preflight--warn' : 'preflight--block'}`}>
       <h2>
         {preflight.ready
-          ? `Ready to migrate — ${preflight.warnings.length} thing(s) worth knowing`
-          : `Not ready to migrate — ${preflight.blockers.length} blocker(s)`}
+          ? t('site.migration.ready', { count: preflight.warnings.length })
+          : t('site.migration.not_ready', { count: preflight.blockers.length })}
       </h2>
       <ul>
         {problems.map((c) => (
           <li>
-            <strong>{c.severity === 'blocker' ? 'Blocker' : 'Warning'}: {c.label}</strong>
+            <strong>{c.severity === 'blocker' ? t('site.migration.blocker') : t('site.migration.warning')}: {c.label}</strong>
             <p>{c.detail}</p>
             {c.fix && <p class="muted">{c.fix}</p>}
           </li>
@@ -49,15 +53,13 @@ const problems = [...preflight.blockers, ...preflight.warnings];
       </ul>
       {!preflight.ready && (
         <p class="muted">
-          The migration workflow refuses to start while a blocker stands. Coverage numbers below can
-          still reach 100% with a blocker present — they measure URLs, not whether the site is
-          actually self-hosted yet.
+          {t('site.migration.blocker_note')}
         </p>
       )}
     </div>
   )}
 
-  <MigrationUrls client:load siteId={siteId} initial={initial} />
+  <MigrationUrls client:load siteId={siteId} initial={initial} labels={labelsFor(language, 'site.migration.', 'site.common.')} />
 
 </AppLayout>
 

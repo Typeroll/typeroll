@@ -35,7 +35,9 @@ import type { Breakpoint } from '@typeroll/shared';
 import { blockUsageCount, describeBlockUsage, type BlockUsage } from '../lib/block-usage-summary';
 import { defaultPlacementKey, placementOptions, type InsertTarget, type SlotTarget } from '../lib/editor-insert-placement';
 import { addBlockTo as addBlock, duplicateBlockIn, findBlockIn, moveBlockIn as moveBlockTo, removeBlockFrom as removeBlock, setBlockNameIn as setBlockName, setStyleOverridesIn as setStyleOverrides, updateBlockDataIn as updateBlockData } from '../lib/block-tree-ops';
-import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
+import { confirmInPage } from '../lib/confirm-dialog';
+import { useContentT, withContentLabels, type ContentKey } from './content-i18n';
+import { dangerQuestion, rich } from './template-rich-text';
 
 interface Props {
   responsiveBreakpoints?: import('@typeroll/shared').ResponsiveBreakpoints | null;
@@ -75,12 +77,16 @@ const findIn = findBlockIn;
 
 type UsageResponse = Partial<BlockUsage> & { auto_injected?: boolean };
 
-export default function TemplateEditor({ siteId, template, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, kind = 'page_template', partialKind = 'free', globalBlocks = [], pendingDraft = false, preview = null, previewOrigin = null }: Props) {
+function TemplateEditor({ siteId, template, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, kind = 'page_template', partialKind = 'free', globalBlocks = [], pendingDraft = false, preview = null, previewOrigin = null }: Props) {
+  const t = useContentT();
   const [draftPending, setDraftPending] = useState(pendingDraft);
   const isGlobal = kind === 'global_block';
   const isLayout = isGlobal && partialKind !== 'free';
-  const noun = !isGlobal ? 'template' : partialKind === 'header' ? 'header' : partialKind === 'footer' ? 'footer' : 'global block';
+  // What is edited: each text that names it has one wording per kind, so every language can agree with it.
+  const noun = !isGlobal ? 'template' : partialKind === 'header' ? 'header' : partialKind === 'footer' ? 'footer' : 'global_block';
+  const tn = (key: string, values?: Readonly<Record<string, string | number>>) => t(`content.templates.editor.${key}.${noun}` as ContentKey, values);
   const [usage, setUsage] = useState<(BlockUsage & { auto_injected: boolean }) | null>(null);
+  const pageCount = usage === null ? null : usage.pages.length;
   useEffect(() => {
     if (!isGlobal) return;
     const empty = { pages: [], templates: [], global_blocks: [], auto_injected: false };
@@ -163,7 +169,7 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
 
   async function resolveDraft(action: 'save' | 'discard'): Promise<void> {
     const res = await fetch(`/api/sites/${siteId}/working-copy/partial/${encodeURIComponent(template.id)}`, { method: action === 'save' ? 'POST' : 'DELETE' });
-    if (!res.ok) { setError(`Could not ${action} the draft (${res.status})`); setStatus('error'); return; }
+    if (!res.ok) { setError(t(action === 'save' ? 'content.templates.editor.draft_save_failed' : 'content.templates.editor.draft_discard_failed', { status: res.status })); setStatus('error'); return; }
     setDraftPending(false);
     window.location.reload();
   }
@@ -184,7 +190,7 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
 
   async function write(nextBlocks: Block[], seq: number): Promise<boolean> {
     if (isGlobal && draftPending) {
-      setError('Save or discard the pending draft before editing.');
+      setError(t('content.templates.editor.pending_draft_blocks'));
       setStatus('error');
       changeSeq.current += 1;
       setDraft(template);
@@ -206,7 +212,7 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
         });
       if (!res.ok) {
         const j = await res.json().catch(() => ({})) as { error?: string };
-        throw new Error(j.error ?? `Save failed (${res.status})`);
+        throw new Error(j.error ?? t('content.templates.editor.save_failed', { status: res.status }));
       }
       if (!isGlobal) {
         const saved = await res.json() as PageTemplate;
@@ -235,8 +241,8 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
   useEffect(() => { setPlacementChoice(null); setSlotTarget(null); }, [selectedId]);
   const placements = useMemo(
     () => placementOptions(draft.blocks ?? [], selectedId, registry, (block) => blockLabel(block, registry.get(block.type)), slotTarget,
-      { frame: true, endLabel: `At the end of the ${noun}` }),
-    [draft.blocks, selectedId, registry, slotTarget, noun],
+      { frame: true, endLabel: tn('end_of'), t }),
+    [draft.blocks, selectedId, registry, slotTarget, noun, t],
   );
   const placementKey = placementChoice && placements.some(option => option.key === placementChoice)
     ? placementChoice : defaultPlacementKey(placements, draft.blocks ?? [], selectedId);
@@ -281,13 +287,11 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
     const deletion = changeSeq.current;
     if (!await saved) return;
     showNotice(deletedBlockLine(blockLabel(removed, registry.get(removed.type))), false, {
-      label: 'Undo',
+      label: t('content.common.undo'),
       run: () => void (async () => {
         await fieldFlush.current?.().catch(() => {});
         if (changeSeq.current !== deletion) {
-          showNotice(isGlobal
-            ? `The ${noun} changed after the deletion, so Undo no longer applies. Use History to restore an earlier version.`
-            : 'The template changed after the deletion, so Undo no longer applies. Add the block again from the Add tab.', true);
+          showNotice(tn('undo_gone'), true);
           return;
         }
         clearNotice();
@@ -384,10 +388,11 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
     return walk(draft.blocks ?? []);
   }, [draft.blocks]);
 
-  const panelLabel = (pane: MobilePane): string => pane === 'blocks' ? 'Blocks' : pane === 'preview' ? 'Preview' : selectedId ? 'Edit block' : showHistory ? 'History' : 'Details';
-  const previewTitle = `${capitalize(noun)} preview`;
+  const panelLabel = (pane: MobilePane): string => pane === 'blocks' ? t('content.templates.editor.panel_blocks') : pane === 'preview' ? t('content.common.preview')
+    : selectedId ? t('content.templates.editor.panel_edit_block') : showHistory ? t('content.templates.editor.history') : t('content.templates.editor.panel_details');
+  const previewTitle = tn('preview_title');
+  const shownOnEveryPage = pageCount === null ? t('content.templates.editor.shown_every_page') : t('content.templates.editor.shown_every_page_count', { count: pageCount });
   const isDraftLayout = isLayout && draft.status !== 'published';
-  const pageCount = usage === null ? null : usage.pages.length;
 
   return (
     <SiteStylesContext.Provider value={siteStyles ?? []}>
@@ -399,13 +404,13 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
       <header className="block-editor__topbar">
         <div className="block-editor__identity">
           <a href={isGlobal ? `/app/sites/${siteId}/partials` : `/app/sites/${siteId}/templates`} style={backLink} className="block-editor__exit">
-            <ArrowLeft size={14} /> {isGlobal ? 'Global blocks' : 'Templates'}
+            <ArrowLeft size={14} /> {isGlobal ? t('content.templates.editor.back_global_blocks') : t('content.templates.editor.back_templates')}
           </a>
           <strong className="block-editor__title" title={draft.label}>{draft.label}</strong>
           <span className="block-editor__slug">{draft.name}</span>
           <div className="block-editor__status" role="status">
-            {status === 'saving' && <span style={muted}>Saving…</span>}
-            {status === 'saved' && <span style={{ color: '#22c55e', fontSize: '.85rem' }}>Saved</span>}
+            {status === 'saving' && <span style={muted}>{t('content.common.saving')}</span>}
+            {status === 'saved' && <span style={{ color: '#22c55e', fontSize: '.85rem' }}>{t('content.common.saved')}</span>}
             {status === 'error' && <span style={{ color: '#ef4444', fontSize: '.85rem' }}>{error}</span>}
           </div>
           {notice && <p className="block-editor__clip-notice" role={notice.error ? 'alert' : 'status'} data-error={notice.error ? 'true' : undefined}>
@@ -413,42 +418,40 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
             {notice.action && <> <button type="button" className="block-editor__notice-action" onClick={notice.action.run}>{notice.action.label}</button></>}
           </p>}
           <p className="template-editor__save-model">
-            <strong>Saves as you edit</strong> — there is no Publish step.{' '}
-            {isGlobal
-              ? <>Saved changes show on {isLayout ? 'every page' : 'the pages that use it'} in previews at once and on the live site at the next deploy. History restores an earlier version.</>
-              : <>Pages that use it show saved changes in previews at once and on the live site at the next deploy.</>}
+            {rich(t('content.templates.editor.save_model'))}{' '}
+            {t(isLayout ? 'content.templates.editor.save_model_every_page' : isGlobal ? 'content.templates.editor.save_model_global' : 'content.templates.editor.save_model_template')}
           </p>
         </div>
         <div className="block-editor__actions">
           {!isGlobal && !hasContentSlot && (draft.blocks ?? []).length > 0 && (
-            <span className="template-editor__warn" title="This template has no Page content block, so the page's own blocks render at the end">
-              ⚠ No content slot
+            <span className="template-editor__warn" title={t('content.templates.editor.no_slot_title')}>
+              {t('content.templates.editor.no_slot')}
             </span>
           )}
           <select
-            aria-label="Status"
-            title={isLayout ? `Only a Published ${noun} shows on pages` : isGlobal ? 'Only a Published global block shows on pages' : 'Template status'}
+            aria-label={t('content.common.status')}
+            title={tn('status_title')}
             className="template-editor__status-select"
             value={draft.status}
             onChange={(e) => void setStatus_(e.target.value as 'draft' | 'published')}
           >
-            <option value="draft">Draft</option>
-            <option value="published">Published</option>
+            <option value="draft">{t('content.common.draft')}</option>
+            <option value="published">{t('content.common.published')}</option>
           </select>
-          {isGlobal && <button type="button" className="template-editor__history-btn" aria-pressed={showHistory} onClick={openHistory} title={`Earlier versions of this ${noun}`}>
-            <History size={14} /> History
+          {isGlobal && <button type="button" className="template-editor__history-btn" aria-pressed={showHistory} onClick={openHistory} title={tn('history_title')}>
+            <History size={14} /> {t('content.templates.editor.history')}
           </button>}
           <div className="block-editor__desktop-devices"><DeviceToggle responsiveBreakpoints={effectiveWidths} activeBp={activeBp} onChange={setActiveBp} /></div>
         </div>
       </header>
 
       {isGlobal && draftPending && <div role="alert" style={{ flexShrink: 0, padding: '10px 16px', background: '#422006', color: '#fef3c7', borderBottom: '1px solid #92400e', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-        <span>This {noun} has a draft that isn't saved yet, for example from an agent. It is shown below. Save or discard it before editing here.</span>
-        <button type="button" onClick={() => void resolveDraft('save')} style={{ padding: '4px 10px', background: '#fef3c7', color: '#422006', border: 0, borderRadius: 4, cursor: 'pointer', minHeight: 36 }}>Save draft</button>
-        <button type="button" onClick={async () => { if (await confirmInPage(dangerConfirmation('Discard the draft?', `The saved ${noun} stays as it is.`, 'Discard draft'))) void resolveDraft('discard'); }} style={{ padding: '4px 10px', background: 'transparent', color: '#fef3c7', border: '1px solid #fcd34d', borderRadius: 4, cursor: 'pointer', minHeight: 36 }}>Discard draft</button>
+        <span>{tn('draft_pending')}</span>
+        <button type="button" onClick={() => void resolveDraft('save')} style={{ padding: '4px 10px', background: '#fef3c7', color: '#422006', border: 0, borderRadius: 4, cursor: 'pointer', minHeight: 36 }}>{t('content.templates.editor.save_draft')}</button>
+        <button type="button" onClick={async () => { if (await confirmInPage(dangerQuestion(t, t('content.templates.editor.discard_title'), tn('discard_body'), t('content.templates.editor.discard_draft')))) void resolveDraft('discard'); }} style={{ padding: '4px 10px', background: 'transparent', color: '#fef3c7', border: '1px solid #fcd34d', borderRadius: 4, cursor: 'pointer', minHeight: 36 }}>{t('content.templates.editor.discard_draft')}</button>
       </div>}
 
-      <nav className="block-editor__mobile-nav" aria-label="Editor panels">
+      <nav className="block-editor__mobile-nav" aria-label={t('content.templates.editor.panels')}>
         {MOBILE_PANES.map((pane) => (
           <button type="button" key={pane} aria-pressed={mobilePane === pane}
             aria-controls={`block-editor-${pane}`} onClick={() => setMobilePane(pane)}>
@@ -461,27 +464,27 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
         <aside id="block-editor-blocks" className="block-editor__blocks">
           <div style={tabBar}>
             <button type="button" style={tabBtn(leftTab === 'add')} onClick={() => setLeftTab('add')}>
-              <Plus size={14} /> Add
+              <Plus size={14} /> {t('content.common.add')}
             </button>
             <button type="button" style={tabBtn(leftTab === 'structure')} onClick={() => setLeftTab('structure')}>
-              <GripVertical size={14} /> Structure
+              <GripVertical size={14} /> {t('content.templates.editor.structure')}
             </button>
           </div>
           <div className="block-editor__block-list">
             {leftTab === 'add' && (
               <>
                 <div className="block-editor__placement">
-                  <label htmlFor="template-editor-placement">Insert</label>
+                  <label htmlFor="template-editor-placement">{t('content.templates.editor.insert')}</label>
                   <select id="template-editor-placement" value={placementKey} onChange={(event) => setPlacementChoice(event.target.value)}
-                    title="Where blocks you add from the library go">
+                    title={t('content.templates.editor.insert_title')}>
                     {placements.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
                   </select>
                 </div>
                 {!isGlobal && <button type="button" onClick={handleAddSlot} className="template-editor__slot-button">
                   <Plus size={14} />
                   <span>
-                    <strong style={{ fontSize: '.85rem' }}>Content slot</strong>
-                    <small>Marks where the page's own blocks render</small>
+                    <strong style={{ fontSize: '.85rem' }}>{t('content.templates.editor.content_slot')}</strong>
+                    <small>{t('content.templates.editor.content_slot_help')}</small>
                   </span>
                 </button>}
                 <BlockLibrary
@@ -512,14 +515,12 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
           {preview ? <>
             {isDraftLayout
               ? <p className="template-editor__preview-note" data-tone="warning" role="note">
-                This {noun} is a <strong>Draft</strong>, so pages don't show it and neither does this preview. Set it to Published to show it on every page.
+                {rich(tn('draft_layout'))}
               </p>
               : <p className="template-editor__preview-note">
                 {isLayout
-                  ? <>Showing the {noun} on <strong>{preview.title}</strong> ({preview.path}). Shown on every page{pageCount === null ? '' : ` (${pageCount} ${pageCount === 1 ? 'page' : 'pages'})`}.{partialKind === 'footer' ? ' Scroll to the end of the page to see it.' : ''}</>
-                  : isGlobal
-                    ? <>Showing <strong>{preview.title}</strong> ({preview.path}), a page that uses this global block.</>
-                    : <>Showing <strong>{preview.title}</strong> ({preview.path}), a page that uses this template. Its own blocks fill the content slot.</>}
+                  ? <>{rich(tn('showing_layout', { title: preview.title, path: preview.path }))} {shownOnEveryPage}{partialKind === 'footer' ? ` ${t('content.templates.editor.scroll_to_end')}` : ''}</>
+                  : rich(t(isGlobal ? 'content.templates.editor.showing_global_block' : 'content.templates.editor.showing_template', { title: preview.title, path: preview.path }))}
               </p>}
             <div className="block-editor__canvas">
               <EditorPreviewFrame previewUrl={preview.url} previewOrigin={previewOrigin} title={previewTitle}
@@ -529,13 +530,13 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
             <div className="template-editor__info-card">
               <h3>{previewTitle}</h3>
               {isLayout ? <>
-                <p>Every page shows the {noun} while it is <strong>Published</strong>. The site has no page to show it on yet, so there is nothing to preview. Add a page and the {noun} appears on it here.</p>
-                <p>{pageCount === null ? 'Counting pages…' : `Shown on every page (${pageCount} ${pageCount === 1 ? 'page' : 'pages'}).`}</p>
+                <p>{rich(tn('no_page_layout'))}</p>
+                <p>{pageCount === null ? t('content.templates.editor.counting_pages') : shownOnEveryPage}</p>
               </> : isGlobal ? <>
-                <p>A global block shows on the pages that use it, so the preview needs one of them. No page uses this block yet: add it from a page's block library under Global blocks, and it appears here.</p>
+                <p>{t('content.templates.editor.no_page_global_block')}</p>
               </> : <>
-                <p>A template only renders around a page, and no page uses this one yet. Choose it for a page (or as a content type's default) and that page appears here.</p>
-                <p>The Page content block is replaced by the page's own blocks.</p>
+                <p>{t('content.templates.editor.no_page_template')}</p>
+                <p>{t('content.templates.editor.no_page_template_slot')}</p>
               </>}
             </div>
           </div>}
@@ -546,13 +547,13 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
             selected.block.type === TEMPLATE_CONTENT_SLOT_TYPE_ID ? (
               <div>
                 <div className="block-editor__inspector-head">
-                  <h3 style={{ margin: 0, fontSize: '.95rem' }}>Content slot</h3>
-                  <button type="button" className="block-editor__inspector-delete" onClick={() => void handleRemove(selected.block.id)} title="Delete this block (Delete key)">
-                    <Trash2 size={14} aria-hidden="true" /> Delete
+                  <h3 style={{ margin: 0, fontSize: '.95rem' }}>{t('content.templates.editor.content_slot')}</h3>
+                  <button type="button" className="block-editor__inspector-delete" onClick={() => void handleRemove(selected.block.id)} title={t('content.templates.editor.delete_block_title')}>
+                    <Trash2 size={14} aria-hidden="true" /> {t('content.common.delete')}
                   </button>
                 </div>
                 <p style={muted}>
-                  Marks where the blocks of a page using this template render. It has no fields of its own.
+                  {t('content.templates.editor.content_slot_inspector')}
                 </p>
               </div>
             ) : (
@@ -571,16 +572,16 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
               />
             )
           ) : showHistory && isGlobal ? (
-            <section className="template-editor__history" aria-label="History">
-              <h3>History</h3>
-              <p>Each save keeps the version before it. Restoring one replaces the {noun} everywhere it shows; the current version is kept here first, so a restore can be undone too.</p>
+            <section className="template-editor__history" aria-label={t('content.templates.editor.history')}>
+              <h3>{t('content.templates.editor.history')}</h3>
+              <p>{tn('history_help')}</p>
               <HistoryPanel endpoint={`/api/sites/${siteId}/partials/${encodeURIComponent(template.id)}/revisions`} />
             </section>
           ) : (
             <div className="template-editor__empty">
-              <p style={{ color: '#e4e4e7' }}>No block selected.</p>
+              <p style={{ color: '#e4e4e7' }}>{t('content.templates.editor.no_block_selected')}</p>
               <p>
-                {isGlobal || hasContentSlot ? 'Select a block under Structure to edit it, or add one.' : 'Add a Page content block first, then build blocks around it.'}
+                {isGlobal || hasContentSlot ? t('content.templates.editor.select_block') : t('content.templates.editor.add_slot_first')}
               </p>
               {isGlobal && !isLayout && <GlobalBlockUsage siteId={siteId} usage={usage} />}
             </div>
@@ -598,25 +599,29 @@ export default function TemplateEditor({ siteId, template, responsiveBreakpoints
   );
 }
 
+export default withContentLabels(TemplateEditor);
+
 function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function GlobalBlockUsage({ siteId, usage }: { siteId: string; usage: BlockUsage | null }) {
+  const t = useContentT();
+  const statusText = (status: string) => ['draft', 'published', 'scheduled'].includes(status) ? t(`content.partials.status.${status}` as ContentKey) : status;
   return (
     <div className="template-editor__info-card" style={{ marginTop: '1rem' }}>
-      <h4 style={{ marginTop: 0 }}>Used on</h4>
-      {usage === null ? <p>Loading…</p> : blockUsageCount(usage) === 0 ? <p>No pages use it yet. Add it from a page's block library under Global blocks.</p> : (
+      <h4 style={{ marginTop: 0 }}>{t('content.templates.editor.used_on')}</h4>
+      {usage === null ? <p>{t('content.common.loading')}</p> : blockUsageCount(usage) === 0 ? <p>{t('content.templates.editor.usage_none')}</p> : (
         <div data-testid="global-block-usage">
-          <p>{capitalize(describeBlockUsage(usage))}.</p>
-          {usage.pages.length > 0 && <UsageGroup title="Pages">
-            {usage.pages.map(page => <li key={page.page_id}><a href={`/app/sites/${siteId}/pages/${encodeURIComponent(page.page_id)}`}>{page.title || page.page_id}</a>{page.status !== 'published' && <span className="template-editor__usage-note"> · {page.status}</span>}</li>)}
+          <p>{capitalize(describeBlockUsage(usage, t))}.</p>
+          {usage.pages.length > 0 && <UsageGroup title={t('content.templates.editor.usage_pages')}>
+            {usage.pages.map(page => <li key={page.page_id}><a href={`/app/sites/${siteId}/pages/${encodeURIComponent(page.page_id)}`}>{page.title || page.page_id}</a>{page.status !== 'published' && <span className="template-editor__usage-note"> · {statusText(page.status)}</span>}</li>)}
           </UsageGroup>}
-          {usage.templates.length > 0 && <UsageGroup title="Page templates">
-            {usage.templates.map(t => <li key={t.template_id}><a href={`/app/sites/${siteId}/templates/${encodeURIComponent(t.template_id)}`}>{t.label || t.template_id}</a><span className="template-editor__usage-note"> · pages using this template show it</span></li>)}
+          {usage.templates.length > 0 && <UsageGroup title={t('content.templates.editor.usage_templates')}>
+            {usage.templates.map(item => <li key={item.template_id}><a href={`/app/sites/${siteId}/templates/${encodeURIComponent(item.template_id)}`}>{item.label || item.template_id}</a><span className="template-editor__usage-note"> · {t('content.templates.editor.usage_template_note')}</span></li>)}
           </UsageGroup>}
-          {usage.global_blocks.length > 0 && <UsageGroup title="Global blocks">
-            {usage.global_blocks.map(b => <li key={b.partial_id}><a href={`/app/sites/${siteId}/partials/${encodeURIComponent(b.partial_id)}`}>{b.name || b.partial_id}</a><span className="template-editor__usage-note"> · {b.kind === 'free' ? 'wherever that global block is used' : `${b.kind}, every page`}</span></li>)}
+          {usage.global_blocks.length > 0 && <UsageGroup title={t('content.templates.editor.back_global_blocks')}>
+            {usage.global_blocks.map(b => <li key={b.partial_id}><a href={`/app/sites/${siteId}/partials/${encodeURIComponent(b.partial_id)}`}>{b.name || b.partial_id}</a><span className="template-editor__usage-note"> · {t(`content.templates.editor.usage_kind.${b.kind}` as ContentKey)}</span></li>)}
           </UsageGroup>}
         </div>
       )}

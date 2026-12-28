@@ -1,5 +1,7 @@
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { MigrationUrl } from '@typeroll/shared';
+import { clientTranslator, type ClientTranslator, type Labels } from '../i18n/client';
+import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
 
 type UrlStatus = 'migrated' | 'redirected' | 'excluded' | 'unhandled' | 'matched_draft';
 
@@ -20,11 +22,14 @@ interface Summary {
 interface Props {
   siteId: string;
   initial: { urls: AnalyzedUrl[]; summary: Summary };
+  /** The component's words in the person's interface language; English when left out. */
+  labels?: Labels;
 }
 
 type StatusFilter = 'all' | UrlStatus;
 
-export default function MigrationUrls({ siteId, initial }: Props) {
+export default function MigrationUrls({ siteId, initial, labels }: Props) {
+  const t = clientTranslator(english, labels);
   const [data, setData] = useState(initial);
   const [filter, setFilter] = useState<StatusFilter>('unhandled');
   const [search, setSearch] = useState('');
@@ -90,29 +95,29 @@ export default function MigrationUrls({ siteId, initial }: Props) {
       fd.set('to_path', to);
       fd.set('status_code', '301');
       const res = await fetch(`/api/sites/${siteId}/redirects`, { method: 'POST', body: fd });
-      if (!res.ok) return await refusal(res);
+      if (!res.ok) return await refusal(res, t);
       setRedirecting(null);
-      setSaved(`${url.path} now redirects to ${to}.`);
+      setSaved(t('site.migration.redirect_saved', { from: url.path, to }));
       // The row may have left the list: the message says what happened to it.
       requestAnimationFrame(() => notice.current?.focus());
       await refresh();
       return null;
     } catch {
-      return 'Could not save the redirect. Check your connection and try again.';
+      return t('site.migration.redirect_connection');
     } finally {
       setBusy(null);
     }
   }
 
   async function discoverSource() {
-    setBusy('discovery'); setDiscoveryMessage('Reading public WordPress URLs…');
+    setBusy('discovery'); setDiscoveryMessage(t('site.migration.discovery.reading'));
     try {
       const response = await fetch(`/api/sites/${siteId}/migration-urls/discover`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source_origin:sourceOrigin})});
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error ?? 'Discovery failed.');
+      if (!response.ok) throw new Error(result.error ?? t('site.migration.discovery.failed'));
       setData(result.coverage);
-      setDiscoveryMessage(`Added ${result.added} URLs. ${result.discovery.coverage} ${result.discovery.truncated ? 'The discovery limit was reached. ' : ''}${result.discovery.warnings.join(' ')}`);
-    } catch (error) { setDiscoveryMessage(error instanceof Error ? error.message : 'Discovery failed.'); }
+      setDiscoveryMessage(`${t('site.migration.discovery.added', { count: result.added })} ${result.discovery.coverage} ${result.discovery.truncated ? `${t('site.migration.discovery.limit')} ` : ''}${result.discovery.warnings.join(' ')}`);
+    } catch (error) { setDiscoveryMessage(error instanceof Error ? error.message : t('site.migration.discovery.failed')); }
     finally { setBusy(null); }
   }
 
@@ -121,51 +126,51 @@ export default function MigrationUrls({ siteId, initial }: Props) {
   return (
     <div className="stack">
       <details className="card discovery">
-        <summary>Discover public WordPress URLs</summary>
-        <p>Add public pages, posts, custom types and links from up to ten source pages. Keep your sitemap, historical redirects and export inventory too.</p>
-        <label>Source website <input type="url" value={sourceOrigin} placeholder="https://example.com" onChange={event => setSourceOrigin(event.target.value)} /></label>
-        <button type="button" className="btn" disabled={busy !== null || !sourceOrigin} onClick={() => void discoverSource()}>Discover URLs</button>
+        <summary>{t('site.migration.discovery.title')}</summary>
+        <p>{t('site.migration.discovery.help')}</p>
+        <label>{t('site.migration.discovery.source')} <input type="url" value={sourceOrigin} placeholder="https://example.com" onChange={event => setSourceOrigin(event.target.value)} /></label>
+        <button type="button" className="btn" disabled={busy !== null || !sourceOrigin} onClick={() => void discoverSource()}>{t('site.migration.discovery.button')}</button>
         {discoveryMessage && <p role="status">{discoveryMessage}</p>}
       </details>
       <div className="cards-row">
-        <SummaryCard label="Total" value={s.total} muted />
-        <SummaryCard label="Migrated" value={s.migrated} tone="success" onClick={() => setFilter('migrated')} active={filter === 'migrated'} />
-        <SummaryCard label="Redirected" value={s.redirected} tone="info" onClick={() => setFilter('redirected')} active={filter === 'redirected'} />
-        <SummaryCard label="Excluded" value={s.excluded} tone="muted" onClick={() => setFilter('excluded')} active={filter === 'excluded'} />
-        <SummaryCard label="Matched draft" value={s.matched_draft ?? 0} tone="danger" onClick={() => setFilter('matched_draft')} active={filter === 'matched_draft'} />
-        <SummaryCard label="Unhandled" value={s.unhandled} tone="danger" onClick={() => setFilter('unhandled')} active={filter === 'unhandled'} />
+        <SummaryCard label={t('site.migration.total')} value={s.total} muted />
+        <SummaryCard label={t('site.migration.migrated')} value={s.migrated} tone="success" onClick={() => setFilter('migrated')} active={filter === 'migrated'} />
+        <SummaryCard label={t('site.migration.redirected')} value={s.redirected} tone="info" onClick={() => setFilter('redirected')} active={filter === 'redirected'} />
+        <SummaryCard label={t('site.migration.excluded')} value={s.excluded} tone="muted" onClick={() => setFilter('excluded')} active={filter === 'excluded'} />
+        <SummaryCard label={t('site.migration.matched_draft')} value={s.matched_draft ?? 0} tone="danger" onClick={() => setFilter('matched_draft')} active={filter === 'matched_draft'} />
+        <SummaryCard label={t('site.migration.unhandled')} value={s.unhandled} tone="danger" onClick={() => setFilter('unhandled')} active={filter === 'unhandled'} />
       </div>
 
       <div className="migration-filters">
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          <FilterChip active={filter === 'all'} onClick={() => setFilter('all')}>All</FilterChip>
-          <FilterChip active={filter === 'unhandled'} onClick={() => setFilter('unhandled')}>Unhandled</FilterChip>
-          <FilterChip active={filter === 'migrated'} onClick={() => setFilter('migrated')}>Migrated</FilterChip>
-          <FilterChip active={filter === 'redirected'} onClick={() => setFilter('redirected')}>Redirected</FilterChip>
-          <FilterChip active={filter === 'excluded'} onClick={() => setFilter('excluded')}>Excluded</FilterChip>
+          <FilterChip active={filter === 'all'} onClick={() => setFilter('all')}>{t('site.common.all')}</FilterChip>
+          <FilterChip active={filter === 'unhandled'} onClick={() => setFilter('unhandled')}>{t('site.migration.unhandled')}</FilterChip>
+          <FilterChip active={filter === 'migrated'} onClick={() => setFilter('migrated')}>{t('site.migration.migrated')}</FilterChip>
+          <FilterChip active={filter === 'redirected'} onClick={() => setFilter('redirected')}>{t('site.migration.redirected')}</FilterChip>
+          <FilterChip active={filter === 'excluded'} onClick={() => setFilter('excluded')}>{t('site.migration.excluded')}</FilterChip>
         </div>
         <div className="migration-search">
           <input
             type="search"
-            placeholder="Filter by path"
+            placeholder={t('site.migration.filter_placeholder')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             style={{ padding: '0.4rem 0.75rem', border: '1px solid var(--color-border)', borderRadius: 6 }}
           />
-          <button className="btn btn--secondary btn--sm" onClick={refresh}>Recompute</button>
+          <button className="btn btn--secondary btn--sm" onClick={refresh}>{t('site.migration.recompute')}</button>
         </div>
       </div>
 
       {saved && <p ref={notice} role="status" tabIndex={-1} className="migration-saved">{saved}</p>}
-      <div className="card migration-table" role="region" aria-label="Migration URL inventory" tabIndex={0}>
+      <div className="card migration-table" role="region" aria-label={t('site.migration.inventory_label')} tabIndex={0}>
         <table className="urls-table">
           <thead>
             <tr>
-              <th>Path</th>
-              <th>Status</th>
-              <th>Target</th>
-              <th>Sources</th>
-              <th style={{ textAlign: 'right' }}>Clicks</th>
+              <th>{t('site.migration.col_path')}</th>
+              <th>{t('site.common.status')}</th>
+              <th>{t('site.migration.col_target')}</th>
+              <th>{t('site.migration.col_sources')}</th>
+              <th style={{ textAlign: 'right' }}>{t('site.migration.col_clicks')}</th>
               <th></th>
             </tr>
           </thead>
@@ -173,7 +178,7 @@ export default function MigrationUrls({ siteId, initial }: Props) {
             {filtered.length === 0 ? (
               <tr>
                 <td colSpan={6} style={{ padding: '2rem', textAlign: 'center' }} className="muted">
-                  {data.urls.length === 0 ? 'No URLs inventoried yet.' : 'Nothing matches this filter.'}
+                  {data.urls.length === 0 ? t('site.migration.empty') : t('site.migration.no_match')}
                 </td>
               </tr>
             ) : (
@@ -181,7 +186,7 @@ export default function MigrationUrls({ siteId, initial }: Props) {
                 <Fragment key={u.id}>
                 <tr>
                   <td className="urls-table__path">{u.path}</td>
-                  <td><StatusBadge status={u.status} /></td>
+                  <td><StatusBadge status={u.status} t={t} /></td>
                   <td className="urls-table__target">{u.target ?? '—'}</td>
                   <td className="urls-table__sources">
                     {u.sources.map((s) => (
@@ -196,23 +201,23 @@ export default function MigrationUrls({ siteId, initial }: Props) {
                       <>
                         <button id={redirectButtonId(u)} type="button" className="btn btn--sm" disabled={busy === u.id} aria-expanded={redirecting === u.id}
                           onClick={() => { setSaved(''); setRedirecting(u.id); }}>
-                          Add redirect
+                          {t('site.migration.add_redirect')}
                         </button>{' '}
                         <button className="btn btn--ghost btn--sm" disabled={busy === u.id} onClick={() => toggleExcluded(u)}>
-                          Mark excluded
+                          {t('site.migration.mark_excluded')}
                         </button>
                       </>
                     )}
                     {u.status === 'excluded' && (
                       <button className="btn btn--ghost btn--sm" disabled={busy === u.id} onClick={() => toggleExcluded(u)}>
-                        Restore
+                        {t('site.migration.restore')}
                       </button>
                     )}
                   </td>
                 </tr>
                 {redirecting === u.id && u.status === 'unhandled' && (
                   <tr className="redirect-row">
-                    <td colSpan={6}><RedirectForm url={u} onSave={(to) => addRedirect(u, to)} onCancel={() => closeRedirect(u)} /></td>
+                    <td colSpan={6}><RedirectForm url={u} t={t} onSave={(to) => addRedirect(u, to)} onCancel={() => closeRedirect(u)} /></td>
                   </tr>
                 )}
                 </Fragment>
@@ -230,23 +235,28 @@ export default function MigrationUrls({ siteId, initial }: Props) {
 const redirectButtonId = (url: AnalyzedUrl) => `redirect-${url.id}`;
 
 /** The redirects endpoint answers a refusal as text, the access check as JSON. */
-async function refusal(res: Response): Promise<string> {
+async function refusal(res: Response, t: ClientTranslator): Promise<string> {
   const text = await res.text().catch(() => '');
-  try { return (JSON.parse(text) as { error?: string }).error ?? 'Could not save the redirect.'; } catch { /* Plain text. */ }
-  return text && text.length < 500 && !text.trimStart().startsWith('<') ? text : `Could not save the redirect (${res.status}).`;
+  try { return (JSON.parse(text) as { error?: string }).error ?? t('site.migration.redirect_failed'); } catch { /* Plain text. */ }
+  return text && text.length < 500 && !text.trimStart().startsWith('<') ? text : t('site.migration.redirect_failed_status', { status: res.status });
 }
 
+/** English, for a caller that names no language. */
+const inEnglish: ClientTranslator = clientTranslator(english);
+
 /** What is wrong with a redirect target before it is sent, or null. */
-export function redirectTargetError(from: string, to: string): string | null {
+export function redirectTargetError(from: string, to: string, t: ClientTranslator = inEnglish): string | null {
   const target = to.trim();
-  if (!target) return 'Enter the path to redirect to, such as /services.';
-  if (/^https?:\/\//i.test(target)) { try { new URL(target); return null; } catch { return 'Enter a complete address, such as https://example.com/services.'; } }
-  if (!target.startsWith('/') || target.startsWith('//') || /\s/.test(target)) return 'Enter a path that starts with /, or a full address that starts with https://.';
-  return target === from ? 'Choose another address than the one you redirect from.' : null;
+  if (!target) return t('site.migration.target.enter_path');
+  if (/^https?:\/\//i.test(target)) { try { new URL(target); return null; } catch { return t('site.migration.target.complete_address'); } }
+  if (!target.startsWith('/') || target.startsWith('//') || /\s/.test(target)) return t('site.migration.target.path_or_address');
+  return target === from ? t('site.migration.target.same') : null;
 }
 
 /** The redirect of one row, opened under it. */
-function RedirectForm({ url, onSave, onCancel }: { url: AnalyzedUrl; onSave: (to: string) => Promise<string | null>; onCancel: () => void }) {
+function RedirectForm({ url, t, onSave, onCancel }: { url: AnalyzedUrl; t: ClientTranslator; onSave: (to: string) => Promise<string | null>; onCancel: () => void }) {
+  // The address is set as code inside the label.
+  const [before = '', after = ''] = t('site.migration.redirect_to').split('{path}');
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const [to, setTo] = useState('');
@@ -254,7 +264,7 @@ function RedirectForm({ url, onSave, onCancel }: { url: AnalyzedUrl; onSave: (to
   const [saving, setSaving] = useState(false);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    let problem = redirectTargetError(url.path, to);
+    let problem = redirectTargetError(url.path, to, t);
     if (!problem) {
       setSaving(true);
       problem = await onSave(to.trim());
@@ -267,15 +277,15 @@ function RedirectForm({ url, onSave, onCancel }: { url: AnalyzedUrl; onSave: (to
   return (
     <form className="redirect-form" onSubmit={(event) => void submit(event)} noValidate
       onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onCancel(); } }}>
-      <label htmlFor={id}>Redirect <code>{url.path}</code> to</label>
+      <label htmlFor={id}>{before}<code>{url.path}</code>{after}</label>
       <input ref={input} id={id} name="to_path" value={to} placeholder="/services" autoFocus readOnly={saving}
         autoComplete="off" autoCapitalize="none" spellCheck={false} inputMode="url"
         aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-error` : undefined}
         onChange={(event) => { setTo(event.target.value); setError(''); }} />
       {error && <p id={`${id}-error`} role="alert" className="redirect-form__error">{error}</p>}
       <div className="redirect-form__actions">
-        <button type="submit" className="btn" disabled={saving}>{saving ? 'Saving…' : 'Save redirect'}</button>
-        <button type="button" className="btn btn--secondary" disabled={saving} onClick={onCancel}>Cancel</button>
+        <button type="submit" className="btn" disabled={saving}>{saving ? t('site.common.saving') : t('site.migration.save_redirect')}</button>
+        <button type="button" className="btn btn--secondary" disabled={saving} onClick={onCancel}>{t('site.common.cancel')}</button>
       </div>
     </form>
   );
@@ -317,8 +327,8 @@ function FilterChip({ active, onClick, children }: { active: boolean; onClick: (
   );
 }
 
-function StatusBadge({ status }: { status: UrlStatus }) {
-  return <span className={`status status--${status}`}>{status}</span>;
+function StatusBadge({ status, t }: { status: UrlStatus; t: ClientTranslator }) {
+  return <span className={`status status--${status}`}>{t(`site.migration.status.${status}`)}</span>;
 }
 
 const styles = `

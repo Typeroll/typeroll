@@ -15,14 +15,15 @@ import {
   addItem, canAddTo, canIndent, canMove, canOutdent, countItems, errorsByItem, findItem, flattenItems, hrefProblem,
   indentItem, moveItem, moveToIndex, nextItemId, normalizeLocation, outdentItem, removeItem, updateItem,
 } from './menu-tree';
-import { MENU_LOCATION_LABELS as LOCATION_LABELS, menuCounts, menuLocationLabel, menuTaxonomyLookup, type MenuTaxonomy } from './menu-list-model';
+import { menuCounts, menuLocationLabel, menuTaxonomyLookup, type MenuTaxonomy } from './menu-list-model';
+import { englishContent, useContentT, withContentLabels, type ContentKey, type ContentT } from './content-i18n';
+import { richLabel } from './rich-label';
 
 /** What "Add new top-level pages automatically" does at the site's render version. */
-export function autoAddHelp(renderVersion: unknown): string {
-  const base = 'Published pages without a parent that the menu does not link yet are added at the end, in page order. The home page is left out';
+export function autoAddHelp(renderVersion: unknown, t: ContentT = englishContent): string {
   return resolveRenderVersion(renderVersion) >= MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION
-    ? `${base}, and so are records of content types such as news posts.`
-    : `${base}. Records of content types such as news posts are added too until the site uses render version ${MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION} (Site settings › Advanced).`;
+    ? t('content.menus.editor.auto_add.help_pages_only')
+    : t('content.menus.editor.auto_add.help_with_records', { version: MENU_AUTO_ADD_PAGES_ONLY_RENDER_VERSION });
 }
 
 /** A routed page of the site, as the menu editor needs it. */
@@ -39,14 +40,24 @@ interface Props {
   renderVersion?: number;
   /** The site's taxonomies, for items that list their terms (render version 37). */
   taxonomies?: MenuTaxonomy[];
+  /** What the Navigation links block and its fields are called in the block editor, so the instructions name them the same way. */
+  blockWords?: MenuBlockWords;
 }
+
+export interface MenuBlockWords { block: string; linksFrom: string; siteMenu: string; menu: string }
 
 interface Draft { name: string; locations: string[]; auto_add_pages: boolean; items: MenuItem[] }
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 interface Problem { kind: 'stale' | 'location' | 'error'; message: string }
 interface UsageResponse extends BlockUsage { menu_id: string; locations: string[] }
 
-const TYPE_LABELS: Record<MenuItemType, string> = { page: 'Page', url: 'Link', children: "Page's children", heading: 'Heading', terms: 'Categories' };
+const TYPE_KEYS: Record<MenuItemType, ContentKey> = {
+  page: 'content.menus.editor.type.page', url: 'content.menus.editor.type.url', children: 'content.menus.editor.type.children',
+  heading: 'content.menus.editor.type.heading', terms: 'content.menus.editor.type.terms',
+};
+const STATUS_KEYS: Record<string, ContentKey> = { draft: 'content.menus.status.draft', review: 'content.menus.status.review', unlisted: 'content.menus.status.unlisted' };
+/** A page's status as a word in the person's language; a status this list lacks shows as stored. */
+const statusWord = (status: string, t: ContentT): string => (STATUS_KEYS[status] ? t(STATUS_KEYS[status]) : status);
 
 const toDraft = (menu: Menu): Draft => ({
   name: menu.name, locations: menu.locations ?? [], auto_add_pages: menu.auto_add_pages === true, items: menu.items ?? [],
@@ -69,8 +80,8 @@ export function menuSaveBody(draft: Draft, expectedUpdatedAt: string, takenLocat
 }
 
 /** The label of a location another menu fills, as the location pickers show it. */
-export function takenLocationNote(menuName: string, chosen: boolean): string {
-  return chosen ? ` Used by “${menuName}”; will move to this menu when you save` : ` Used by “${menuName}”; choosing it moves it here`;
+export function takenLocationNote(menuName: string, chosen: boolean, t: ContentT = englishContent): string {
+  return ` ${t(chosen ? 'content.menus.editor.taken.chosen' : 'content.menus.editor.taken.free', { menu: menuName })}`;
 }
 
 /** A 409 from the menu routes: someone else saved, or a location is taken. */
@@ -78,7 +89,9 @@ export function conflictKind(message: string): 'stale' | 'location' {
   return /\blocation\b/i.test(message) && !/saved by someone else/i.test(message) ? 'location' : 'stale';
 }
 
-export default function MenuEditor({ siteId, menu, pages, takenLocations: initialTaken, canEdit, renderVersion, taxonomies = [] }: Props) {
+function MenuEditor({ siteId, menu, pages, takenLocations: initialTaken, canEdit, renderVersion, taxonomies = [], blockWords }: Props) {
+  const t = useContentT();
+  const words = blockWords ?? { block: t('content.menus.block.navigation_links'), linksFrom: t('content.menus.block.links_from'), siteMenu: t('content.menus.block.site_menu'), menu: t('content.menus.block.menu') };
   const taxonomyLookup = useMemo(() => menuTaxonomyLookup(taxonomies), [taxonomies]);
   const taxonomyOf = (item: MenuItem) => taxonomies.find((entry) => entry.id === item.taxonomy);
   // Locations other menus fill; a save that moves one here drops it.
@@ -126,21 +139,21 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
       .then(async (response) => {
         const body = await response.json().catch(() => ({}));
         if (cancelled) return;
-        if (!response.ok) setUsageError(body.error ?? `Lookup failed (${response.status})`);
+        if (!response.ok) setUsageError(body.error ?? t('content.menus.editor.error.lookup_failed_status', { status: response.status }));
         else setUsage({ ...body, pages: body.pages ?? [], templates: body.templates ?? [], global_blocks: body.global_blocks ?? [] });
       })
-      .catch((error) => { if (!cancelled) setUsageError(error instanceof Error ? error.message : 'Lookup failed'); });
+      .catch((error) => { if (!cancelled) setUsageError(error instanceof Error ? error.message : t('content.menus.editor.error.lookup_failed')); });
     return () => { cancelled = true; };
   }, [menuUrl, updatedAt]);
 
   const ctrlId = (id: string, control: string) => `${domId}-${id}-${control}`;
   const labelOf = (item: MenuItem): string => {
     if (item.label) return item.label;
-    if (item.type === 'page') return pagesById.get(item.page_id ?? '')?.title ?? 'Missing page';
-    if (item.type === 'children') return `Children of ${pagesById.get(item.page_id ?? '')?.title ?? 'a missing page'}`;
-    if (item.type === 'url') return item.href || 'Link';
-    if (item.type === 'terms') return `All ${taxonomyOf(item)?.label ?? item.taxonomy ?? ''}`;
-    return 'Heading';
+    if (item.type === 'page') return pagesById.get(item.page_id ?? '')?.title ?? t('content.menus.editor.label.missing_page');
+    if (item.type === 'children') return t('content.menus.editor.label.children_of', { page: pagesById.get(item.page_id ?? '')?.title ?? t('content.menus.editor.label.a_missing_page') });
+    if (item.type === 'url') return item.href || t('content.menus.editor.type.url');
+    if (item.type === 'terms') return t('content.menus.editor.label.all_terms', { taxonomy: taxonomyOf(item)?.label ?? item.taxonomy ?? '' });
+    return t('content.menus.editor.type.heading');
   };
 
   function setItems(items: MenuItem[], message?: string) {
@@ -151,7 +164,7 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
   function move(item: MenuItem, delta: -1 | 1) {
     const next = moveItem(draft.items, item.id, delta);
     const at = findItem(next, item.id)!;
-    setItems(next, `${labelOf(item)} moved to position ${at.index + 1} of ${at.siblings.length}.`);
+    setItems(next, t('content.menus.editor.announce.moved', { label: labelOf(item), position: at.index + 1, total: at.siblings.length }));
     const control = delta < 0 ? 'up' : 'down';
     pendingFocus.current = canMove(next, item.id, delta) ? ctrlId(item.id, control) : ctrlId(item.id, 'edit');
   }
@@ -159,26 +172,26 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
   function indent(item: MenuItem) {
     const next = indentItem(draft.items, item.id);
     const at = findItem(next, item.id)!;
-    setItems(next, `${labelOf(item)} is now under ${labelOf(findItem(next, at.parentId!)!.item)}.`);
+    setItems(next, t('content.menus.editor.announce.under', { label: labelOf(item), parent: labelOf(findItem(next, at.parentId!)!.item) }));
     pendingFocus.current = canIndent(next, item.id) ? ctrlId(item.id, 'indent') : ctrlId(item.id, 'outdent');
   }
 
   function outdent(item: MenuItem) {
     const next = outdentItem(draft.items, item.id);
     const at = findItem(next, item.id)!;
-    setItems(next, `${labelOf(item)} moved up to level ${at.depth}.`);
+    setItems(next, t('content.menus.editor.announce.level', { label: labelOf(item), level: at.depth }));
     pendingFocus.current = canOutdent(next, item.id) ? ctrlId(item.id, 'outdent') : ctrlId(item.id, 'indent');
   }
 
   function remove(item: MenuItem) {
     const label = labelOf(item);
     setRemoved({ items: draft.items, label });
-    setItems(removeItem(draft.items, item.id), `${label} removed.`);
+    setItems(removeItem(draft.items, item.id), t('content.menus.editor.announce.removed', { label }));
   }
 
   function undoRemove() {
     if (!removed) return;
-    setItems(removed.items, `${removed.label} restored.`);
+    setItems(removed.items, t('content.menus.editor.announce.restored', { label: removed.label }));
     setRemoved(null);
   }
 
@@ -186,7 +199,7 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
     if (atLimit) return;
     const id = nextItemId(draft.items);
     const full = { ...item, id } as MenuItem;
-    setItems(addItem(draft.items, full, parentId), `${labelOf(full)} added.`);
+    setItems(addItem(draft.items, full, parentId), t('content.menus.editor.announce.added', { label: labelOf(full) }));
     setRemoved(null);
   }
 
@@ -204,7 +217,7 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
     const to = findItem(draft.items, String(event.over.id));
     // Drag reorders among siblings; indent and outdent change the level.
     if (!from || !to || from.parentId !== to.parentId) return;
-    setItems(moveToIndex(draft.items, from.item.id, to.index), `${labelOf(from.item)} moved to position ${to.index + 1} of ${from.siblings.length}.`);
+    setItems(moveToIndex(draft.items, from.item.id, to.index), t('content.menus.editor.announce.moved', { label: labelOf(from.item), position: to.index + 1, total: from.siblings.length }));
   }
 
   async function save() {
@@ -219,7 +232,7 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
       });
       const body = await response.json().catch(() => ({})) as { menu?: Menu; moved_locations?: Array<{ location: string; from_menu_id: string }>; error?: string; errors?: MenuValidationError[] };
       if (!response.ok) {
-        const message = body.error ?? `Save failed (${response.status})`;
+        const message = body.error ?? t('content.menus.editor.error.save_failed_status', { status: response.status });
         setItemErrors(body.errors?.length ? errorsByItem(draft.items, body.errors) : new Map());
         if (body.errors?.length) {
           // Open the items with problems so their messages and fields show.
@@ -229,8 +242,8 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
         const taken = response.status === 409 ? /location "([^"]+)" is already filled by the menu "([^"]*)"/.exec(message) : null;
         // Another menu took the location after this page loaded: the next save moves it.
         if (taken) setTakenLocations((current) => ({ ...current, [taken[1]!]: taken[2]! }));
-        setProblem(taken ? { kind: 'location', message: `The location ${LOCATION_LABELS[taken[1]!] ?? taken[1]} is used by “${taken[2]}”.` }
-          : response.status === 409 ? { kind: conflictKind(message), message } : { kind: 'error', message: body.errors?.length ? 'The menu was not saved. Fix the problems marked below.' : message });
+        setProblem(taken ? { kind: 'location', message: t('content.menus.editor.error.location_used', { location: menuLocationLabel(taken[1]!, t), menu: taken[2]! }) }
+          : response.status === 409 ? { kind: conflictKind(message), message } : { kind: 'error', message: body.errors?.length ? t('content.menus.editor.error.fix_marked') : message });
         setSaveState('error');
         return;
       }
@@ -242,15 +255,15 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
       setItemErrors(new Map());
       const moved = body.moved_locations ?? [];
       if (moved.length) {
-        const names = moved.map(({ location }) => `${LOCATION_LABELS[location] ?? location} (from “${takenLocations[location] ?? location}”)`);
+        const names = moved.map(({ location }) => t('content.menus.editor.announce.moved_from', { location: menuLocationLabel(location, t), menu: takenLocations[location] ?? location }));
         setTakenLocations((current) => Object.fromEntries(Object.entries(current).filter(([location]) => !moved.some((entry) => entry.location === location))));
-        setAnnouncement(`Menu saved. Moved to this menu: ${names.join(', ')}.`);
-      } else setAnnouncement('Menu saved.');
+        setAnnouncement(t('content.menus.editor.announce.saved_moved', { locations: names.join(', ') }));
+      } else setAnnouncement(t('content.menus.editor.announce.saved'));
       setSaveState('saved');
       announceSaved();
       window.setTimeout(() => setSaveState((state) => (state === 'saved' ? 'idle' : state)), 1500);
     } catch (error) {
-      setProblem({ kind: 'error', message: error instanceof Error ? error.message : 'Save failed' });
+      setProblem({ kind: 'error', message: error instanceof Error ? error.message : t('content.common.save_failed') });
       setSaveState('error');
     }
   }
@@ -259,14 +272,14 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
     setProblem(null);
     const response = await fetch(menuUrl);
     const body = await response.json().catch(() => ({})) as { menu?: Menu; error?: string };
-    if (!response.ok || !body.menu) { setProblem({ kind: 'error', message: body.error ?? 'Could not load the menu' }); return; }
+    if (!response.ok || !body.menu) { setProblem({ kind: 'error', message: body.error ?? t('content.menus.editor.error.load') }); return; }
     const next = toDraft(body.menu);
     setDraft(next);
     setBaseline(JSON.stringify(next));
     setUpdatedAt(body.menu.updated_at ?? '');
     setItemErrors(new Map());
     setRemoved(null);
-    setAnnouncement('Loaded the saved menu.');
+    setAnnouncement(t('content.menus.editor.announce.loaded'));
   }
 
   async function deleteMenu() {
@@ -275,12 +288,12 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
     try {
       const response = await fetch(menuUrl, { method: 'DELETE' });
       const body = await response.json().catch(() => ({})) as { error?: string };
-      if (!response.ok) throw new Error(body.error ?? `Delete failed (${response.status})`);
+      if (!response.ok) throw new Error(body.error ?? t('content.menus.editor.error.delete_failed_status', { status: response.status }));
       announceSavedOnNextPage({ action: 'deleted' });
       leaving.current = true; // the menu is gone: nothing left to guard
       window.location.href = `/app/sites/${encodeURIComponent(siteId)}/menus`;
     } catch (error) {
-      setProblem({ kind: 'error', message: error instanceof Error ? error.message : 'Delete failed' });
+      setProblem({ kind: 'error', message: error instanceof Error ? error.message : t('content.menus.editor.error.delete_failed') });
       setDeleting(false);
     }
   }
@@ -306,15 +319,15 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
 
   const renderList = (items: MenuItem[], depth: number) => (
     <SortableContext items={items.map((item) => item.id)} strategy={verticalListSortingStrategy}>
-      <ol className={`menu-editor__list${depth > 1 ? ' menu-editor__list--nested' : ''}`} aria-label={depth === 1 ? 'Menu items' : undefined}>
+      <ol className={`menu-editor__list${depth > 1 ? ' menu-editor__list--nested' : ''}`} aria-label={depth === 1 ? t('content.menus.editor.items.aria') : undefined}>
         {items.map((item, index) => {
           const label = labelOf(item);
           const errors = itemErrors.get(item.id) ?? [];
           const page = item.page_id ? pagesById.get(item.page_id) : undefined;
           const terms = item.type === 'terms' ? taxonomyOf(item)?.taxonomy.terms : undefined;
-          const detail = item.type === 'url' ? item.href : item.type === 'heading' ? 'No link'
-            : item.type === 'terms' ? (terms ? `${terms.length} ${terms.length === 1 ? 'term' : 'terms'}, kept up to date: ${terms.slice(0, 4).map((term) => term.label).join(', ')}${terms.length > 4 ? '…' : ''}` : 'The taxonomy no longer exists')
-            : page ? page.path : 'The page no longer exists';
+          const detail = item.type === 'url' ? item.href : item.type === 'heading' ? t('content.menus.editor.detail.no_link')
+            : item.type === 'terms' ? (terms ? t('content.menus.editor.detail.terms', { count: terms.length, terms: `${terms.slice(0, 4).map((term) => term.label).join(', ')}${terms.length > 4 ? '…' : ''}` }) : t('content.menus.editor.detail.no_taxonomy'))
+            : page ? page.path : t('content.menus.editor.detail.no_page');
           return (
             <MenuRow key={item.id} id={item.id} label={label} disabled={!canEdit}>
               {(handle) => (
@@ -322,25 +335,25 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
                   <div className={`menu-editor__row${errors.length ? ' menu-editor__row--error' : ''}`}>
                     {canEdit && handle}
                     <div className="menu-editor__row-text">
-                      <span className="menu-editor__sr">{`Level ${depth}, ${index + 1} of ${items.length}: `}</span>
+                      <span className="menu-editor__sr">{`${t('content.menus.editor.row.position', { level: depth, position: index + 1, total: items.length })} `}</span>
                       <span className="menu-editor__row-label">{label}</span>
-                      <span className={`menu-editor__badge menu-editor__badge--${item.type}`}>{TYPE_LABELS[item.type]}</span>
-                      {page && page.status && page.status !== 'published' && <span className="menu-editor__badge menu-editor__badge--warn">{`${page.status}: hidden until published`}</span>}
+                      <span className={`menu-editor__badge menu-editor__badge--${item.type}`}>{t(TYPE_KEYS[item.type])}</span>
+                      {page && page.status && page.status !== 'published' && <span className="menu-editor__badge menu-editor__badge--warn">{t('content.menus.editor.row.hidden', { status: statusWord(page.status, t) })}</span>}
                       {detail && <span className="menu-editor__row-detail">{detail}</span>}
                     </div>
                     {canEdit && (
                       <span className="menu-editor__actions">
                         <button id={ctrlId(item.id, 'edit')} type="button" aria-expanded={open.has(item.id)} aria-controls={ctrlId(item.id, 'panel')}
-                          aria-label={`Edit ${label}`} title="Edit" onClick={() => toggle(item.id)}><Pencil size={15} aria-hidden="true" /></button>
-                        <button id={ctrlId(item.id, 'up')} type="button" aria-label={`Move ${label} up`} title="Move up"
+                          aria-label={t('content.menus.editor.action.edit_aria', { label })} title={t('content.common.edit')} onClick={() => toggle(item.id)}><Pencil size={15} aria-hidden="true" /></button>
+                        <button id={ctrlId(item.id, 'up')} type="button" aria-label={t('content.menus.editor.action.up_aria', { label })} title={t('content.common.move_up')}
                           disabled={!canMove(draft.items, item.id, -1)} onClick={() => move(item, -1)}><ArrowUp size={15} aria-hidden="true" /></button>
-                        <button id={ctrlId(item.id, 'down')} type="button" aria-label={`Move ${label} down`} title="Move down"
+                        <button id={ctrlId(item.id, 'down')} type="button" aria-label={t('content.menus.editor.action.down_aria', { label })} title={t('content.common.move_down')}
                           disabled={!canMove(draft.items, item.id, 1)} onClick={() => move(item, 1)}><ArrowDown size={15} aria-hidden="true" /></button>
-                        <button id={ctrlId(item.id, 'outdent')} type="button" aria-label={`Move ${label} out one level`} title="Move out one level"
+                        <button id={ctrlId(item.id, 'outdent')} type="button" aria-label={t('content.menus.editor.action.out_aria', { label })} title={t('content.menus.editor.action.out_title')}
                           disabled={!canOutdent(draft.items, item.id)} onClick={() => outdent(item)}><IndentDecrease size={15} aria-hidden="true" /></button>
-                        <button id={ctrlId(item.id, 'indent')} type="button" aria-label={`Move ${label} under the item above`} title={`Move under the item above (at most ${MAX_MENU_DEPTH} levels)`}
+                        <button id={ctrlId(item.id, 'indent')} type="button" aria-label={t('content.menus.editor.action.under_aria', { label })} title={t('content.menus.editor.action.under_title', { max: MAX_MENU_DEPTH })}
                           disabled={!canIndent(draft.items, item.id)} onClick={() => indent(item)}><IndentIncrease size={15} aria-hidden="true" /></button>
-                        <button type="button" className="menu-editor__remove" aria-label={`Remove ${label}`} title="Remove" onClick={() => remove(item)}><Trash2 size={15} aria-hidden="true" /></button>
+                        <button type="button" className="menu-editor__remove" aria-label={t('content.menus.editor.action.remove_aria', { label })} title={t('content.common.remove')} onClick={() => remove(item)}><Trash2 size={15} aria-hidden="true" /></button>
                       </span>
                     )}
                   </div>
@@ -363,9 +376,9 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
     <div className="menu-editor">
       <div className="menu-editor__bar card">
         <span className="menu-editor__status" role="status">
-          {saveState === 'saving' ? 'Saving…' : saveState === 'saved' ? 'Saved' : dirty ? 'Unsaved changes' : 'All changes saved'}
+          {saveState === 'saving' ? t('content.common.saving') : saveState === 'saved' ? t('content.common.saved') : dirty ? t('content.common.unsaved_changes') : t('content.menus.editor.status.all_saved')}
         </span>
-        {canEdit && <button type="button" className="btn" onClick={save} disabled={saveState === 'saving' || (!dirty && !problem)}>Save menu</button>}
+        {canEdit && <button type="button" className="btn" onClick={save} disabled={saveState === 'saving' || (!dirty && !problem)}>{t('content.menus.editor.save')}</button>}
       </div>
 
       {problem && (
@@ -373,32 +386,32 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
           <p>{problem.message}</p>
           {problem.kind === 'stale' && (
             <p className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <button type="button" className="btn btn--secondary btn--sm" onClick={reloadFromServer}>Load the saved menu (drops your changes)</button>
-              <button type="button" className="btn btn--ghost btn--sm" onClick={() => setProblem(null)}>Keep editing</button>
+              <button type="button" className="btn btn--secondary btn--sm" onClick={reloadFromServer}>{t('content.menus.editor.stale.load')}</button>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => setProblem(null)}>{t('content.menus.editor.stale.keep')}</button>
             </p>
           )}
-          {problem.kind === 'location' && <p className="text-sm">Save again to move that location to this menu (the other menu keeps its items), or untick it here.</p>}
+          {problem.kind === 'location' && <p className="text-sm">{t('content.menus.editor.location_hint')}</p>}
         </div>
       )}
-      {!canEdit && <p className="muted text-sm">You can view this menu. Editing needs write access to the site.</p>}
+      {!canEdit && <p className="muted text-sm">{t('content.menus.editor.read_only')}</p>}
 
-      <div className="tabs" role="tablist" aria-label="Menu editor">
-        <button type="button" role="tab" aria-selected={tab === 'menu'} className={tab === 'menu' ? 'is-active' : ''} onClick={() => setTab('menu')}>Menu</button>
-        <button type="button" role="tab" aria-selected={tab === 'history'} className={tab === 'history' ? 'is-active' : ''} onClick={() => setTab('history')}>History</button>
+      <div className="tabs" role="tablist" aria-label={t('content.menus.editor.tabs_aria')}>
+        <button type="button" role="tab" aria-selected={tab === 'menu'} className={tab === 'menu' ? 'is-active' : ''} onClick={() => setTab('menu')}>{t('content.menus.editor.tab.menu')}</button>
+        <button type="button" role="tab" aria-selected={tab === 'history'} className={tab === 'history' ? 'is-active' : ''} onClick={() => setTab('history')}>{t('content.menus.editor.tab.history')}</button>
       </div>
 
       {tab === 'history' ? (
         <div className="card">
-          {dirty && <p className="muted text-sm" style={{ marginBottom: 8 }}>Restoring reloads the page; save or drop your changes first.</p>}
+          {dirty && <p className="muted text-sm" style={{ marginBottom: 8 }}>{t('content.menus.editor.history_dirty')}</p>}
           <HistoryPanel endpoint={`${menuUrl}/revisions`} />
         </div>
       ) : (
         <div className="menu-editor__grid">
           <div className="menu-editor__main">
             <section className="card stack-sm" aria-labelledby={`${domId}-settings`}>
-              <h2 id={`${domId}-settings`} className="menu-editor__h">Settings</h2>
+              <h2 id={`${domId}-settings`} className="menu-editor__h">{t('content.common.settings')}</h2>
               <div className="field">
-                <label htmlFor={`${domId}-name`}>Name</label>
+                <label htmlFor={`${domId}-name`}>{t('content.common.name')}</label>
                 <input id={`${domId}-name`} value={draft.name} maxLength={120} disabled={!canEdit} aria-invalid={!!nameError || !draft.name.trim()}
                   onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
                 {nameError && <span className="menu-editor__field-error">{nameError.replace(/^name: /, '')}</span>}
@@ -409,8 +422,8 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
                 <input type="checkbox" checked={draft.auto_add_pages} disabled={!canEdit}
                   onChange={(event) => setDraft({ ...draft, auto_add_pages: event.target.checked })} />
                 <span>
-                  <strong>Add new top-level pages automatically</strong>
-                  <span className="muted text-sm"> {autoAddHelp(renderVersion)}</span>
+                  <strong>{t('content.menus.editor.auto_add.title')}</strong>
+                  <span className="muted text-sm"> {autoAddHelp(renderVersion, t)}</span>
                 </span>
               </label>
               {menuErrors.filter((message) => message !== nameError).map((message) => <p key={message} className="menu-editor__field-error">{message}</p>)}
@@ -418,14 +431,14 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
 
             <section className="card" aria-labelledby={`${domId}-items`}>
               <div className="menu-editor__section-head">
-                <h2 id={`${domId}-items`} className="menu-editor__h">Items</h2>
+                <h2 id={`${domId}-items`} className="menu-editor__h">{t('content.menus.items')}</h2>
                 <span className="muted text-sm menu-editor__count">
-                  {total} of at most {MAX_MENU_ITEMS} · up to {MAX_MENU_DEPTH} levels
-                  {automatic > 0 && <> · {`${automatic} more ${automatic === 1 ? 'page is' : 'pages are'} added automatically (see Preview)`}</>}
+                  {t('content.menus.editor.items.count', { total, max: MAX_MENU_ITEMS, depth: MAX_MENU_DEPTH })}
+                  {automatic > 0 && <> · {t('content.menus.editor.items.automatic', { count: automatic })}</>}
                 </span>
               </div>
               {draft.items.length === 0 ? (
-                <p className="muted menu-editor__empty">No items yet. Add pages, links or headings from the panel{canEdit ? '' : ' (needs write access)'}.</p>
+                <p className="muted menu-editor__empty">{t(canEdit ? 'content.menus.editor.items.empty' : 'content.menus.editor.items.empty_read_only')}</p>
               ) : (
                 <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
                   {renderList(draft.items, 1)}
@@ -433,8 +446,8 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
               )}
               {removed && (
                 <div className="menu-editor__undo" role="status">
-                  <span>Removed “{removed.label}”.</span>
-                  <button type="button" className="btn btn--ghost btn--sm" onClick={undoRemove}>Undo</button>
+                  <span>{t('content.menus.editor.removed', { label: removed.label })}</span>
+                  <button type="button" className="btn btn--ghost btn--sm" onClick={undoRemove}>{t('content.common.undo')}</button>
                 </div>
               )}
               <p className="menu-editor__sr" aria-live="polite">{announcement}</p>
@@ -446,9 +459,9 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
               taxonomies={resolveRenderVersion(renderVersion) >= TAXONOMY_RENDER_VERSION ? taxonomies : []} />}
 
             <section className="card stack-sm" aria-labelledby={`${domId}-preview`}>
-              <h2 id={`${domId}-preview`} className="menu-editor__h">Preview</h2>
-              <p className="muted text-sm">What visitors get once published: unpublished pages are left out, page items show the page's current title.</p>
-              {preview.items.length ? <PreviewList items={preview.items} /> : <p className="muted text-sm">The menu shows nothing yet.</p>}
+              <h2 id={`${domId}-preview`} className="menu-editor__h">{t('content.common.preview')}</h2>
+              <p className="muted text-sm">{t('content.menus.editor.preview.help')}</p>
+              {preview.items.length ? <PreviewList items={preview.items} /> : <p className="muted text-sm">{t('content.menus.editor.preview.empty')}</p>}
               {preview.warnings.length > 0 && (
                 <ul className="menu-editor__warnings">
                   {preview.warnings.map((warning) => <li key={warning}>{warning.replace(/^Menu "[^"]*": /, '')}</li>)}
@@ -457,43 +470,45 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
             </section>
 
             <section className="card stack-sm" aria-labelledby={`${domId}-usage`}>
-              <h2 id={`${domId}-usage`} className="menu-editor__h">Where it shows</h2>
-              {usageError ? <p className="menu-editor__field-error">Couldn't load usage: {usageError}</p>
-                : !usage ? <p className="muted text-sm">Looking for blocks that show this menu…</p>
-                : usageCount === 0 ? <p className="muted text-sm">No page, template or global block shows this menu yet.</p>
+              <h2 id={`${domId}-usage`} className="menu-editor__h">{t('content.menus.editor.usage.title')}</h2>
+              {usageError ? <p className="menu-editor__field-error">{t('content.menus.editor.usage.error', { error: usageError })}</p>
+                : !usage ? <p className="muted text-sm">{t('content.menus.editor.usage.loading')}</p>
+                : usageCount === 0 ? <p className="muted text-sm">{t('content.menus.editor.usage.none')}</p>
                 : (
                   <ul className="menu-editor__usage">
-                    {usage.global_blocks.map((block) => <li key={`g-${block.partial_id}`}><a href={`/app/sites/${siteId}/partials/${block.partial_id}`}>{block.name}</a> <span className="muted text-sm">{block.kind === 'free' ? 'global block' : `${block.kind}, on every page`}</span></li>)}
-                    {usage.templates.map((template) => <li key={`t-${template.template_id}`}><a href={`/app/sites/${siteId}/templates/${template.template_id}`}>{template.label}</a> <span className="muted text-sm">page template</span></li>)}
-                    {usage.pages.map((page) => <li key={`p-${page.page_id}`}><a href={`/app/sites/${siteId}/pages/${page.page_id}`}>{page.title || page.slug}</a> <span className="muted text-sm">page</span></li>)}
+                    {usage.global_blocks.map((block) => <li key={`g-${block.partial_id}`}><a href={`/app/sites/${siteId}/partials/${block.partial_id}`}>{block.name}</a> <span className="muted text-sm">{block.kind === 'free' ? t('content.menus.editor.usage.global_block') : block.kind === 'header' ? t('content.menus.editor.usage.header') : block.kind === 'footer' ? t('content.menus.editor.usage.footer') : t('content.menus.editor.usage.every_page', { kind: block.kind })}</span></li>)}
+                    {usage.templates.map((template) => <li key={`t-${template.template_id}`}><a href={`/app/sites/${siteId}/templates/${template.template_id}`}>{template.label}</a> <span className="muted text-sm">{t('content.menus.editor.usage.template')}</span></li>)}
+                    {usage.pages.map((page) => <li key={`p-${page.page_id}`}><a href={`/app/sites/${siteId}/pages/${page.page_id}`}>{page.title || page.slug}</a> <span className="muted text-sm">{t('content.menus.editor.usage.page')}</span></li>)}
                   </ul>
                 )}
               {draft.locations.length > 0 && (
                 <p className="text-sm">
-                  {`${draft.name.trim() || menu.id} fills the ${draft.locations.map(menuLocationLabel).join(', ')} ${draft.locations.length === 1 ? 'location' : 'locations'}.`}
+                  {t('content.menus.editor.usage.fills', { count: draft.locations.length, menu: draft.name.trim() || menu.id, locations: draft.locations.map((location) => menuLocationLabel(location, t)).join(', ') })}
                 </p>
               )}
               <p className="muted text-sm">
-                To show it somewhere, add a <strong>Navigation links</strong> block (for example in the header), set <strong>Links from</strong> to <strong>A site menu</strong> and
-                in <strong>Menu</strong> enter <code className="menu-editor__code">{reference}</code>
-                {draft.locations[0] ? ` (the ${menuLocationLabel(draft.locations[0])} location). A location follows whichever menu fills it.` : ' (this menu\'s id). Give the menu a location to let blocks follow the location instead of this menu.'}
+                {richLabel(draft.locations[0] ? t('content.menus.editor.usage.how_location', { location: menuLocationLabel(draft.locations[0], t) }) : t('content.menus.editor.usage.how_id'), {
+                  block: <strong>{words.block}</strong>, links_from: <strong>{words.linksFrom}</strong>,
+                  site_menu: <strong>{words.siteMenu}</strong>, menu_field: <strong>{words.menu}</strong>,
+                  reference: <code className="menu-editor__code">{reference}</code>,
+                })}
               </p>
             </section>
 
             {canEdit && (
               <section className="card stack-sm menu-editor__danger" aria-labelledby={`${domId}-delete`}>
-                <h2 id={`${domId}-delete`} className="menu-editor__h">Delete menu</h2>
+                <h2 id={`${domId}-delete`} className="menu-editor__h">{t('content.menus.editor.delete.title')}</h2>
                 {!confirmDelete ? (
-                  <button type="button" className="btn btn--secondary btn--sm" onClick={() => { setConfirmDelete(true); pendingFocus.current = `${domId}-delete-confirm`; }}>Delete this menu…</button>
+                  <button type="button" className="btn btn--secondary btn--sm" onClick={() => { setConfirmDelete(true); pendingFocus.current = `${domId}-delete-confirm`; }}>{t('content.menus.editor.delete.open')}</button>
                 ) : (
-                  <div className="stack-sm" role="group" aria-label="Confirm deleting the menu">
+                  <div className="stack-sm" role="group" aria-label={t('content.menus.editor.delete.confirm_aria')}>
                     <p className="text-sm">
-                      Delete “{draft.name || menu.id}”? {usageCount > 0 ? `${usageCount} ${usageCount === 1 ? 'place shows' : 'places show'} it and will show no menu links. ` : ''}
-                      Its history is kept, but the menu can't be restored from this page.
+                      {t('content.menus.editor.delete.question', { menu: draft.name || menu.id })} {usageCount > 0 ? `${t('content.menus.editor.delete.places', { count: usageCount })} ` : ''}
+                      {t('content.menus.editor.delete.note')}
                     </p>
                     <div className="row" style={{ gap: 8 }}>
-                      <button id={`${domId}-delete-confirm`} type="button" className="btn btn--danger btn--sm" disabled={deleting} onClick={deleteMenu}>{deleting ? 'Deleting…' : 'Delete menu'}</button>
-                      <button type="button" className="btn btn--ghost btn--sm" disabled={deleting} onClick={() => setConfirmDelete(false)}>Cancel</button>
+                      <button id={`${domId}-delete-confirm`} type="button" className="btn btn--danger btn--sm" disabled={deleting} onClick={deleteMenu}>{deleting ? t('content.common.deleting') : t('content.menus.editor.delete.title')}</button>
+                      <button type="button" className="btn btn--ghost btn--sm" disabled={deleting} onClick={() => setConfirmDelete(false)}>{t('content.common.cancel')}</button>
                     </div>
                   </div>
                 )}
@@ -508,10 +523,13 @@ export default function MenuEditor({ siteId, menu, pages, takenLocations: initia
   );
 }
 
+export default withContentLabels(MenuEditor);
+
 function MenuRow({ id, label, disabled, children }: {
   id: string; label: string; disabled: boolean;
   children: (handle: React.ReactNode) => React.ReactNode;
 }) {
+  const t = useContentT();
   const sortable = useSortable({ id, disabled });
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(sortable.transform),
@@ -519,7 +537,7 @@ function MenuRow({ id, label, disabled, children }: {
     opacity: sortable.isDragging ? 0.6 : 1,
   };
   const handle = (
-    <button type="button" className="menu-editor__handle" aria-label={`Drag ${label} to reorder`} title="Drag to reorder"
+    <button type="button" className="menu-editor__handle" aria-label={t('content.menus.editor.drag_aria', { label })} title={t('content.menus.editor.drag_title')}
       {...sortable.attributes} {...sortable.listeners}>
       <GripVertical size={15} aria-hidden="true" />
     </button>
@@ -535,104 +553,108 @@ function ItemFields({ id, item, pages, pagesById, label, taxonomies, onChange, o
   id: string; item: MenuItem; pages: MenuEditorPage[]; pagesById: Map<string, MenuEditorPage>; label: string; taxonomies: MenuTaxonomy[];
   onChange: (patch: Partial<MenuItem>) => void; onDone: () => void;
 }) {
+  const t = useContentT();
   const base = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const page = item.page_id ? pagesById.get(item.page_id) : undefined;
   const [choosing, setChoosing] = useState(false);
-  const hrefError = item.type === 'url' ? hrefProblem(item.href ?? '') : null;
+  const hrefError = item.type === 'url' ? hrefProblem(item.href ?? '', t) : null;
   const labelRequired = item.type === 'url' || item.type === 'heading';
   return (
-    <div id={id} className="menu-editor__fields" role="group" aria-label={`Settings for ${label}`}>
+    <div id={id} className="menu-editor__fields" role="group" aria-label={t('content.menus.editor.fields.aria', { label })}>
       {(item.type === 'page' || item.type === 'children') && (
         <div className="field">
-          <span className="menu-editor__label">{item.type === 'page' ? 'Page' : 'List the children of'}</span>
+          <span className="menu-editor__label">{item.type === 'page' ? t('content.menus.editor.type.page') : t('content.menus.editor.fields.children_of')}</span>
           {!choosing ? (
             <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <span>{page ? <><strong>{page.title}</strong> <span className="muted text-sm">{page.path}</span></> : <span className="menu-editor__field-error">The page no longer exists</span>}</span>
-              <button type="button" className="btn btn--secondary btn--sm" onClick={() => setChoosing(true)}>Change page</button>
+              <span>{page ? <><strong>{page.title}</strong> <span className="muted text-sm">{page.path}</span></> : <span className="menu-editor__field-error">{t('content.menus.editor.detail.no_page')}</span>}</span>
+              <button type="button" className="btn btn--secondary btn--sm" onClick={() => setChoosing(true)}>{t('content.menus.editor.fields.change_page')}</button>
             </div>
           ) : (
-            <PageSearch pages={pages} label={`a page for ${label}`} autoFocus
+            <PageSearch pages={pages} label={t('content.menus.editor.search.aria_item', { label })} autoFocus
               onPick={(picked) => { onChange({ page_id: picked.id }); setChoosing(false); }} onCancel={() => setChoosing(false)} />
           )}
         </div>
       )}
       {item.type === 'terms' && (
         <div className="field">
-          <label htmlFor={`${base}-taxonomy`}>Categories of</label>
+          <label htmlFor={`${base}-taxonomy`}>{t('content.menus.editor.fields.categories_of')}</label>
           <select id={`${base}-taxonomy`} value={item.taxonomy ?? ''}
             onChange={(event) => { const entry = taxonomies.find((candidate) => candidate.id === event.target.value); if (entry) onChange({ taxonomy: entry.id }); }}>
-            {!taxonomies.some((entry) => entry.id === item.taxonomy) && <option value={item.taxonomy ?? ''}>A taxonomy that no longer exists</option>}
+            {!taxonomies.some((entry) => entry.id === item.taxonomy) && <option value={item.taxonomy ?? ''}>{t('content.menus.editor.fields.missing_taxonomy')}</option>}
             {taxonomies.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
           </select>
-          <span className="muted text-sm">Every term links to its archive page, in the terms' order. Add, rename or sort terms under Categories and tags; the menu follows.</span>
+          <span className="muted text-sm">{t('content.menus.editor.fields.terms_help')}</span>
         </div>
       )}
       {item.type === 'url' && (
         <div className="field">
-          <label htmlFor={`${base}-href`}>Address</label>
-          <input id={`${base}-href`} value={item.href ?? ''} placeholder="https://example.com, /contact or #section" aria-invalid={!!hrefError}
+          <label htmlFor={`${base}-href`}>{t('content.menus.editor.fields.address')}</label>
+          <input id={`${base}-href`} value={item.href ?? ''} placeholder={t('content.menus.editor.fields.address_placeholder')} aria-invalid={!!hrefError}
             aria-describedby={hrefError ? `${base}-href-error` : undefined} onChange={(event) => onChange({ href: event.target.value })} />
           {hrefError && <span id={`${base}-href-error`} className="menu-editor__field-error">{hrefError}</span>}
         </div>
       )}
       <div className="field">
-        <label htmlFor={`${base}-label`}>{labelRequired ? 'Label' : 'Label (optional)'}</label>
+        <label htmlFor={`${base}-label`}>{labelRequired ? t('content.common.label') : t('content.menus.editor.fields.label_optional')}</label>
         <input id={`${base}-label`} value={item.label ?? ''} maxLength={120}
-          placeholder={item.type === 'page' ? page?.title ?? '' : item.type === 'children' ? 'No label: the pages sit in place' : item.type === 'terms' ? 'No label: the terms sit in place' : ''}
+          placeholder={item.type === 'page' ? page?.title ?? '' : item.type === 'children' ? t('content.menus.editor.fields.placeholder_children') : item.type === 'terms' ? t('content.menus.editor.fields.placeholder_terms') : ''}
           aria-invalid={labelRequired && !(item.label ?? '').trim()} onChange={(event) => onChange({ label: event.target.value })} />
-        {item.type === 'page' && <span className="muted text-sm">Leave empty to use the page's title, so the menu follows a rename.</span>}
-        {item.type === 'children' && <span className="muted text-sm">With a label the pages become a submenu under it; without one they appear in place of this item.</span>}
-        {item.type === 'terms' && <span className="muted text-sm">With a label the terms become a submenu under it; without one they appear in place of this item, for example as the submenu of a News page item.</span>}
+        {item.type === 'page' && <span className="muted text-sm">{t('content.menus.editor.fields.help_page')}</span>}
+        {item.type === 'children' && <span className="muted text-sm">{t('content.menus.editor.fields.help_children')}</span>}
+        {item.type === 'terms' && <span className="muted text-sm">{t('content.menus.editor.fields.help_terms')}</span>}
       </div>
       <div className="field">
-        <label htmlFor={`${base}-description`}>Description (optional)</label>
+        <label htmlFor={`${base}-description`}>{t('content.menus.editor.fields.description_optional')}</label>
         <input id={`${base}-description`} value={item.description ?? ''} maxLength={200} onChange={(event) => onChange({ description: event.target.value })} />
-        <span className="muted text-sm">A short line under the label in wide submenus.</span>
+        <span className="muted text-sm">{t('content.menus.editor.fields.description_help')}</span>
       </div>
       <div className="field">
-        <span className="menu-editor__label">Icon (optional)</span>
+        <span className="menu-editor__label">{t('content.menus.editor.fields.icon_optional')}</span>
         <IconPicker value={item.icon ?? ''} label={label} onChange={(icon) => onChange({ icon: icon ?? '' })} />
       </div>
       {item.type !== 'heading' && (
         <div className="field">
-          <label htmlFor={`${base}-rel`}>Link relationship (optional)</label>
+          <label htmlFor={`${base}-rel`}>{t('content.menus.editor.fields.rel_optional')}</label>
           <input id={`${base}-rel`} value={item.link_rel ?? ''} placeholder="nofollow sponsored" onChange={(event) => onChange({ link_rel: event.target.value })} />
         </div>
       )}
-      <div><button type="button" className="btn btn--secondary btn--sm" onClick={onDone}>Done</button></div>
+      <div><button type="button" className="btn btn--secondary btn--sm" onClick={onDone}>{t('content.common.done')}</button></div>
     </div>
   );
 }
 
-function PageSearch({ pages, label, onPick, onCancel, autoFocus, inMenu, emptyText = 'The site has no pages with an address yet.' }: {
-  pages: MenuEditorPage[]; label: string; onPick: (page: MenuEditorPage) => void; onCancel?: () => void; autoFocus?: boolean;
+function PageSearch({ pages, label, onPick, onCancel, autoFocus, inMenu, emptyText }: {
+  pages: MenuEditorPage[];
+  /** The search field's accessible name, a whole phrase. */
+  label: string; onPick: (page: MenuEditorPage) => void; onCancel?: () => void; autoFocus?: boolean;
   /** Pages the menu links already: marked, and still addable (for example once more in a submenu). */
   inMenu?: Set<string>; emptyText?: string;
 }) {
+  const t = useContentT();
   const [query, setQuery] = useState('');
   const inputId = useId();
   const q = query.trim().toLowerCase();
   const results = (q ? pages.filter((page) => `${page.title} ${page.path}`.toLowerCase().includes(q)) : pages).slice(0, 30);
   return (
     <div className="menu-editor__search">
-      <input id={inputId} type="search" placeholder="Search pages…" value={query} aria-label={`Search ${label}`} autoFocus={autoFocus}
+      <input id={inputId} type="search" placeholder={t('content.menus.editor.search.placeholder')} value={query} aria-label={label} autoFocus={autoFocus}
         onChange={(event) => setQuery(event.target.value)} />
-      {pages.length === 0 ? <p className="muted text-sm">{emptyText}</p> : (
-        <ul className="menu-editor__results" aria-label="Pages">
+      {pages.length === 0 ? <p className="muted text-sm">{emptyText ?? t('content.menus.editor.search.no_pages')}</p> : (
+        <ul className="menu-editor__results" aria-label={t('content.menus.editor.search.results_aria')}>
           {results.map((page) => (
             <li key={page.id}>
               <button type="button" onClick={() => { onPick(page); setQuery(''); }}
-                aria-label={inMenu?.has(page.id) ? `${page.title} ${page.path}, already in the menu` : undefined}>
+                aria-label={inMenu?.has(page.id) ? t('content.menus.editor.search.in_menu_aria', { title: page.title, path: page.path }) : undefined}>
                 <strong>{page.title}</strong> <span className="muted text-sm">{page.path}</span>
-                {page.status && page.status !== 'published' && <span className="menu-editor__badge menu-editor__badge--warn">{page.status}</span>}
-                {inMenu?.has(page.id) && <span className="menu-editor__badge menu-editor__badge--added">In the menu</span>}
+                {page.status && page.status !== 'published' && <span className="menu-editor__badge menu-editor__badge--warn">{statusWord(page.status, t)}</span>}
+                {inMenu?.has(page.id) && <span className="menu-editor__badge menu-editor__badge--added">{t('content.menus.editor.search.in_menu')}</span>}
               </button>
             </li>
           ))}
-          {!results.length && <li className="muted text-sm">No pages match.</li>}
+          {!results.length && <li className="muted text-sm">{t('content.menus.editor.search.no_match')}</li>}
         </ul>
       )}
-      {onCancel && <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>Keep the current page</button>}
+      {onCancel && <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>{t('content.menus.editor.search.keep')}</button>}
     </div>
   );
 }
@@ -641,6 +663,7 @@ function AddPanel({ items, pages, linkedPages, labelOf, atLimit, onAdd, taxonomi
   items: MenuItem[]; pages: MenuEditorPage[]; linkedPages: Set<string>; labelOf: (item: MenuItem) => string; atLimit: boolean; taxonomies: MenuTaxonomy[];
   onAdd: (item: Omit<MenuItem, 'id'>, parentId: string | null) => void;
 }) {
+  const t = useContentT();
   const base = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const [kind, setKind] = useState<MenuItemType>('page');
   const [parent, setParent] = useState('');
@@ -649,7 +672,7 @@ function AddPanel({ items, pages, linkedPages, labelOf, atLimit, onAdd, taxonomi
   const [touched, setTouched] = useState(false);
   const targets = flattenItems(items).filter(({ item, depth }) => item.type !== 'children' && item.type !== 'terms' && depth < MAX_MENU_DEPTH);
   const parentId = parent && canAddTo(items, parent) ? parent : null;
-  const hrefError = hrefProblem(href);
+  const hrefError = hrefProblem(href, t);
 
   function addCustom(type: 'url' | 'heading') {
     setTouched(true);
@@ -660,42 +683,42 @@ function AddPanel({ items, pages, linkedPages, labelOf, atLimit, onAdd, taxonomi
 
   return (
     <section className="card stack-sm" aria-labelledby={`${base}-add`}>
-      <h2 id={`${base}-add`} className="menu-editor__h">Add items</h2>
-      {atLimit && <p className="menu-editor__field-error">A menu holds at most {MAX_MENU_ITEMS} items.</p>}
+      <h2 id={`${base}-add`} className="menu-editor__h">{t('content.menus.editor.add.title')}</h2>
+      {atLimit && <p className="menu-editor__field-error">{t('content.menus.editor.add.limit', { max: MAX_MENU_ITEMS })}</p>}
       <div className="field">
-        <label htmlFor={`${base}-parent`}>Add to</label>
+        <label htmlFor={`${base}-parent`}>{t('content.menus.editor.add.to')}</label>
         <select id={`${base}-parent`} value={parentId ?? ''} onChange={(event) => setParent(event.target.value)}>
-          <option value="">The top level</option>
-          {targets.map(({ item, depth }) => <option key={item.id} value={item.id}>{`${'— '.repeat(depth)}Under ${labelOf(item)}`}</option>)}
+          <option value="">{t('content.menus.editor.add.top_level')}</option>
+          {targets.map(({ item, depth }) => <option key={item.id} value={item.id}>{`${'— '.repeat(depth)}${t('content.menus.editor.add.under', { label: labelOf(item) })}`}</option>)}
         </select>
       </div>
-      <div className="menu-editor__kinds" role="radiogroup" aria-label="Kind of item">
+      <div className="menu-editor__kinds" role="radiogroup" aria-label={t('content.menus.editor.add.kind_aria')}>
         {(['page', 'children', 'url', 'heading', ...(taxonomies.length ? ['terms'] as const : [])] as const).map((type) => (
           <label key={type} className={kind === type ? 'is-active' : ''}>
             <input type="radio" name={`${base}-kind`} value={type} checked={kind === type} onChange={() => { setKind(type); setTouched(false); }} />
-            {type === 'page' ? 'Page' : type === 'children' ? "A page's children" : type === 'url' ? 'Custom link' : type === 'terms' ? 'Categories' : 'Heading'}
+            {type === 'page' ? t('content.menus.editor.type.page') : type === 'children' ? t('content.menus.editor.add.kind_children') : type === 'url' ? t('content.menus.editor.add.kind_url') : type === 'terms' ? t('content.menus.editor.type.terms') : t('content.menus.editor.type.heading')}
           </label>
         ))}
       </div>
       {kind === 'page' && (
-        <PageSearch pages={pages} label="pages to add" inMenu={linkedPages} onPick={(page) => onAdd({ type: 'page', page_id: page.id }, parentId)} />
+        <PageSearch pages={pages} label={t('content.menus.editor.search.aria_add')} inMenu={linkedPages} onPick={(page) => onAdd({ type: 'page', page_id: page.id }, parentId)} />
       )}
       {kind === 'children' && (
         <>
-          <p className="muted text-sm">Lists a page's published child pages, in page order, and keeps the list up to date by itself.</p>
-          <PageSearch pages={pages.filter((page) => pages.some((child) => child.parent === page.id))} label="the parent page"
-            emptyText="No page has child pages yet. Set a page's parent in its page settings."
+          <p className="muted text-sm">{t('content.menus.editor.add.children_help')}</p>
+          <PageSearch pages={pages.filter((page) => pages.some((child) => child.parent === page.id))} label={t('content.menus.editor.search.aria_parent')}
+            emptyText={t('content.menus.editor.add.children_empty')}
             onPick={(page) => onAdd({ type: 'children', page_id: page.id }, parentId)} />
         </>
       )}
       {kind === 'terms' && (
         <div className="stack-sm">
-          <p className="muted text-sm">Lists every category or tag of a taxonomy, linked to its archive page, and keeps the list up to date when terms are added, renamed or sorted.</p>
-          <ul className="menu-editor__results" aria-label="Taxonomies">
+          <p className="muted text-sm">{t('content.menus.editor.add.terms_help')}</p>
+          <ul className="menu-editor__results" aria-label={t('content.menus.editor.add.taxonomies_aria')}>
             {taxonomies.map((entry) => (
               <li key={entry.id}>
                 <button type="button" disabled={atLimit} onClick={() => onAdd({ type: 'terms', taxonomy: entry.id }, parentId)}>
-                  <strong>{entry.label}</strong> <span className="muted text-sm">{`${entry.taxonomy.terms.length} ${entry.taxonomy.terms.length === 1 ? 'term' : 'terms'}`}</span>
+                  <strong>{entry.label}</strong> <span className="muted text-sm">{t('content.menus.editor.add.terms_count', { count: entry.taxonomy.terms.length })}</span>
                 </button>
               </li>
             ))}
@@ -706,20 +729,20 @@ function AddPanel({ items, pages, linkedPages, labelOf, atLimit, onAdd, taxonomi
         <form className="stack-sm" noValidate onSubmit={(event) => { event.preventDefault(); addCustom(kind); }}>
           {kind === 'url' && (
             <div className="field">
-              <label htmlFor={`${base}-href`}>Address</label>
-              <input id={`${base}-href`} value={href} placeholder="https://example.com, /contact or #section" aria-invalid={touched && !!hrefError}
+              <label htmlFor={`${base}-href`}>{t('content.menus.editor.fields.address')}</label>
+              <input id={`${base}-href`} value={href} placeholder={t('content.menus.editor.fields.address_placeholder')} aria-invalid={touched && !!hrefError}
                 aria-describedby={touched && hrefError ? `${base}-href-error` : undefined} onChange={(event) => setHref(event.target.value)} />
               {touched && hrefError && <span id={`${base}-href-error`} className="menu-editor__field-error">{hrefError}</span>}
             </div>
           )}
           <div className="field">
-            <label htmlFor={`${base}-label`}>Label</label>
+            <label htmlFor={`${base}-label`}>{t('content.common.label')}</label>
             <input id={`${base}-label`} value={label} maxLength={120} aria-invalid={touched && !label.trim()}
               aria-describedby={touched && !label.trim() ? `${base}-label-error` : undefined} onChange={(event) => setLabel(event.target.value)} />
-            {touched && !label.trim() && <span id={`${base}-label-error`} className="menu-editor__field-error">Give the {kind === 'url' ? 'link' : 'heading'} a label</span>}
-            {kind === 'heading' && <span className="muted text-sm">A heading has no link; it groups the items under it.</span>}
+            {touched && !label.trim() && <span id={`${base}-label-error`} className="menu-editor__field-error">{t(kind === 'url' ? 'content.menus.editor.add.label_error_link' : 'content.menus.editor.add.label_error_heading')}</span>}
+            {kind === 'heading' && <span className="muted text-sm">{t('content.menus.editor.add.heading_help')}</span>}
           </div>
-          <button type="submit" className="btn btn--secondary btn--sm" disabled={atLimit}>Add {kind === 'url' ? 'link' : 'heading'}</button>
+          <button type="submit" className="btn btn--secondary btn--sm" disabled={atLimit}>{t(kind === 'url' ? 'content.menus.editor.add.link' : 'content.menus.editor.add.heading')}</button>
         </form>
       )}
     </section>
@@ -729,6 +752,7 @@ function AddPanel({ items, pages, linkedPages, labelOf, atLimit, onAdd, taxonomi
 function LocationsField({ locations, takenLocations, disabled, onChange }: {
   locations: string[]; takenLocations: Record<string, string>; disabled: boolean; onChange: (locations: string[]) => void;
 }) {
+  const t = useContentT();
   const base = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const [custom, setCustom] = useState('');
   const options = [...new Set([...MENU_LOCATIONS, ...locations, ...Object.keys(takenLocations)])];
@@ -741,28 +765,28 @@ function LocationsField({ locations, takenLocations, disabled, onChange }: {
   }
   return (
     <fieldset className="menu-editor__locations" disabled={disabled}>
-      <legend>Locations</legend>
-      <p className="muted text-sm">A location names a place on the site. Each location shows one menu; blocks that show a location follow whichever menu fills it.</p>
+      <legend>{t('content.menus.locations')}</legend>
+      <p className="muted text-sm">{t('content.menus.editor.locations.help')}</p>
       <div className="menu-editor__location-options">
         {options.map((location) => (
           <label key={location} className="menu-editor__check">
             <input type="checkbox" checked={locations.includes(location)} onChange={(event) => set(location, event.target.checked)} />
             <span>
-              {LOCATION_LABELS[location] ?? location} <code className="menu-editor__code">{location}</code>
-              {takenLocations[location] && <span className="menu-editor__taken">{takenLocationNote(takenLocations[location], locations.includes(location))}</span>}
+              {menuLocationLabel(location, t)} <code className="menu-editor__code">{location}</code>
+              {takenLocations[location] && <span className="menu-editor__taken">{takenLocationNote(takenLocations[location], locations.includes(location), t)}</span>}
             </span>
           </label>
         ))}
       </div>
       <div className="menu-editor__custom-location">
-        <label htmlFor={`${base}-custom`} className="menu-editor__label">Custom location</label>
+        <label htmlFor={`${base}-custom`} className="menu-editor__label">{t('content.menus.editor.locations.custom')}</label>
         <div className="row" style={{ gap: 8 }}>
           <input id={`${base}-custom`} value={custom} placeholder="sidebar" maxLength={40}
             onChange={(event) => setCustom(event.target.value)}
             onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addCustom(); } }} />
-          <button type="button" className="btn btn--secondary btn--sm" disabled={!normalized || locations.includes(normalized)} onClick={addCustom}>Add</button>
+          <button type="button" className="btn btn--secondary btn--sm" disabled={!normalized || locations.includes(normalized)} onClick={addCustom}>{t('content.common.add')}</button>
         </div>
-        {custom.trim() && normalized && normalized !== custom.trim() && <span className="muted text-sm">Saved as <code className="menu-editor__code">{normalized}</code></span>}
+        {custom.trim() && normalized && normalized !== custom.trim() && <span className="muted text-sm">{richLabel(t('content.menus.editor.locations.saved_as'), { location: <code className="menu-editor__code">{normalized}</code> })}</span>}
       </div>
     </fieldset>
   );

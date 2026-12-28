@@ -32,6 +32,7 @@ export * from './quote-format.js';
 export * from './composition-review.js';
 export * from './icons.js';
 export * from './core-blocks.js';
+export * from './block-labels.js';
 export * from './form-blocks.js';
 export * from './form-fields.js';
 export * from './form-spam.js';

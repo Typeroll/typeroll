@@ -36,6 +36,8 @@ import { createRemoteJWKSet, decodeJwt } from 'jose';
 import { ADDRESS_BELONGS_TO_ANOTHER_ACCOUNT, isExpectedSignInError, signInErrorReference } from '../auth-errors';
 import { getStore, type ReadWriteStore } from '../datastore';
 import { sendAccountMail, verificationMail, passwordResetMail, existingAccountSignUpMail } from './account-mail';
+// Account messages are written in the person's own language, else in that of the request that asks for them.
+import { mailLanguage } from '../mail-language';
 import { forgetProviderAccess, forgetProviderPerson, handOverProviderSignIn } from '../access-provider/sign-in';
 import { boundAccessProvider } from '../access-provider';
 import { closedAuthRoute, signInModeFor, type SignInMode } from './provider-only';
@@ -279,12 +281,12 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       requireEmailVerification: false,
       onExistingUserSignUp: async ({ user }) => {
         if (!await mayNotifyExistingSignUp(store, user.email)) return;
-        await sendAccountMail(existingAccountSignUpMail(user.email, `${origin}/login`));
+        await sendAccountMail(existingAccountSignUpMail(user.email, `${origin}/login`, await mailLanguage({ recipientUserId: user.id })));
       },
       revokeSessionsOnPasswordReset: true,
       resetPasswordTokenExpiresIn: 60 * 60,
       password: { hash: hashPassword, verify: verifyAccountPassword },
-      sendResetPassword: async ({ user, url }) => { await sendAccountMail(passwordResetMail(user.email, url)); },
+      sendResetPassword: async ({ user, url }) => { await sendAccountMail(passwordResetMail(user.email, url, await mailLanguage({ recipientUserId: user.id }))); },
       onPasswordReset: async ({ user }) => { await revokeDelegatedCredentials(store, user.id); },
     },
     emailVerification: {
@@ -292,7 +294,7 @@ export function portalAuthOptions(config: PortalAuthConfig) {
       sendOnSignIn: false,
       autoSignInAfterVerification: true,
       expiresIn: 60 * 60,
-      sendVerificationEmail: async ({ user, url }) => { await sendAccountMail(verificationMail(user.email, url)); },
+      sendVerificationEmail: async ({ user, url }) => { await sendAccountMail(verificationMail(user.email, url, await mailLanguage({ recipientUserId: user.id }))); },
     },
     verification: {
       // Better Auth would otherwise list every verification row and delete the expired ones one by one

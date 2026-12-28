@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import english from '../i18n/catalogs/en/core.json' with { type: 'json' };
+import { clientTranslator, type Labels } from '../i18n/client';
+import { around } from '../i18n/around';
 
 interface Props {
   email: string;
@@ -6,6 +9,8 @@ interface Props {
   next?: string | null;
   /** True when sign-up has just sent the first confirmation email. */
   sent?: boolean;
+  /** The component's words in the person's interface language; English when left out. */
+  labels?: Labels | null;
 }
 
 /** How often the page asks the server while it is visible, and for how long. */
@@ -16,7 +21,7 @@ export const CONFIRMATION_POLL_WINDOW_MS = 15 * 60_000;
  * Confirming the address ends the sessions from before it. A password stays only when the link was
  * opened in the browser that signed up (lib/identity/portal-auth.ts).
  */
-const SIGNED_OUT = 'Your sign-in has expired. Sign out and sign in again. If you opened the confirmation link in another browser and your password is not accepted, choose “Forgot password?” to set one.';
+const SIGNED_OUT = 'core.verify_email.signed_out';
 
 async function post(path: string, body: unknown = {}) {
   const response = await fetch(path, {
@@ -34,7 +39,8 @@ async function post(path: string, body: unknown = {}) {
  * whenever the tab becomes visible again, and every few seconds while it is
  * visible. Once confirmed it continues without any action from the person.
  */
-export default function VerifyEmailPanel({ email, next = null, sent = false }: Props) {
+export default function VerifyEmailPanel({ email, next = null, sent = false, labels }: Props) {
+  const t = useMemo(() => clientTranslator<keyof typeof english>(english, labels), [labels]);
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -54,13 +60,13 @@ export default function VerifyEmailPanel({ email, next = null, sent = false }: P
       if (response.ok && data.verified) { continueOn(); return; }
       if (response.status === 401) {
         stopped.current = true;
-        setError(SIGNED_OUT);
+        setError(t(SIGNED_OUT));
       }
       // Not confirmed yet, rate limited or a transient failure: stay quiet and
       // ask again on the next tick or when the tab is shown.
     } catch { /* offline: the next tick tries again */ }
     finally { checking.current = false; }
-  }, [continueOn]);
+  }, [continueOn, t]);
 
   useEffect(() => {
     setHydrated(true);
@@ -89,39 +95,33 @@ export default function VerifyEmailPanel({ email, next = null, sent = false }: P
       if (response.ok) {
         setEmailSent(true);
         startedAt.current = Date.now();
-        setNotice(`We sent a confirmation link to ${email}. It can take a few minutes to arrive.`);
+        setNotice(t('core.verify_email.sent_notice', { address: email }));
         return;
       }
       setError(response.status === 429
-        ? 'Too many attempts. Please wait a few minutes and try again.'
-        : response.status === 401 ? SIGNED_OUT
-        : 'Could not send a confirmation email. Please try again later.');
+        ? t('core.auth_error.too_many')
+        : response.status === 401 ? t(SIGNED_OUT)
+        : t('core.verify_email.send_failed'));
     } catch {
-      setError('Could not connect. Check your connection and try again.');
+      setError(t('core.auth_error.network'));
     } finally { setSending(false); }
   }
 
+  const [beforeEmail, afterEmail] = around(t(emailSent ? 'core.verify_email.body_sent' : 'core.verify_email.body_unsent'), 'address');
   return (
     <div className="stack" data-verify-ready={hydrated ? 'true' : 'false'}>
       <p>
-        {emailSent ? 'We sent a confirmation link to ' : 'Confirm your email address to continue: '}
-        <strong style={{ overflowWrap: 'anywhere' }}>{email || 'your account'}</strong>.
-        {emailSent
-          ? ' Open the link in that email. This page continues by itself once the address is confirmed.'
-          : ' Send yourself a confirmation link and open it from your inbox. This page continues by itself once the address is confirmed.'}
+        {beforeEmail}<strong style={{ overflowWrap: 'anywhere' }}>{email || t('core.verify_email.your_account')}</strong>{afterEmail}
       </p>
-      <p className="muted text-sm">
-        Until your email is confirmed, you cannot create or join an organization, accept invitations,
-        use API keys or connect AI tools. Organizations you already belong to are kept.
-      </p>
+      <p className="muted text-sm">{t('core.verify_email.limits')}</p>
       {notice && <p role="status">{notice}</p>}
       {error && <div role="alert" style={{ color: 'var(--color-danger)', fontSize: '0.875rem' }}>{error}</div>}
       <button type="button" className={emailSent ? 'btn btn--secondary' : 'btn'} style={{ width: '100%', justifyContent: 'center' }} disabled={!hydrated || sending} onClick={send}>
-        {sending ? 'Sending…' : emailSent ? 'Resend confirmation email' : 'Send confirmation email'}
+        {sending ? t('core.verify_email.sending') : emailSent ? t('core.verify_email.resend') : t('core.verify_email.send')}
       </button>
-      <p className="muted text-sm">Can't find it? Check your spam folder, or sign out and use a different account.</p>
+      <p className="muted text-sm">{t('core.verify_email.cant_find')}</p>
       <form method="POST" action="/api/auth/logout">
-        <button type="submit" className="btn btn--ghost" style={{ width: '100%', justifyContent: 'center' }}>Sign out</button>
+        <button type="submit" className="btn btn--ghost" style={{ width: '100%', justifyContent: 'center' }}>{t('core.common.sign_out')}</button>
       </form>
     </div>
   );

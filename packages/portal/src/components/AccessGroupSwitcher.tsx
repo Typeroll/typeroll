@@ -14,10 +14,12 @@ export function accessGroupHref(orgId: string, groupId: string): string {
  * in the Organization. Shown with one group too, so the level is always visible; then there is nothing to open.
  * Each choice is a plain link, so it works before the page's scripts have loaded.
  */
-export default function AccessGroupSwitcher({ orgId, groups, currentId, words, translated }: {
+export default function AccessGroupSwitcher({ orgId, groups, currentId, words, translated, translatedPlural }: {
   orgId: string; groups: AccessGroupChoice[]; currentId: string; words: AccessGroupWords;
   /** The level's name in the person's interface language, when the portal has a word for it; else the provider's word. */
   translated?: string;
+  /** The same for the menu's heading (the plural). */
+  translatedPlural?: string;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -78,7 +80,7 @@ export default function AccessGroupSwitcher({ orgId, groups, currentId, words, t
       </span>
     </button>
     {open && <div className="organization-switcher__menu" onKeyDown={moveFocus}>
-      <div className="organization-switcher__menu-label" id="access-group-switcher-menu-label">{titled(words.plural)}</div>
+      <div className="organization-switcher__menu-label" id="access-group-switcher-menu-label">{translatedPlural ?? titled(words.plural)}</div>
       <nav aria-labelledby="access-group-switcher-menu-label">
         {groups.map(group => <a
           key={group.id}

@@ -9,6 +9,7 @@ import BlockTypeEditor from './BlockTypeEditor';
 import { GlobalBlocksContext, RenderVersionContext, SiteStylesContext } from './editor-context';
 import type { GlobalBlockSummary } from './editor-context';
 import { blankComposedDefinition, blankTemplateDefinition, blockTypeMode, suggestTypeName } from '../lib/block-type-builder';
+import { useContentT, withContentLabels } from './content-i18n';
 import './BlockPageEditor.css';
 import './BlockTypeBuilder.css';
 
@@ -32,12 +33,13 @@ function writeUrl(view: View): void {
   window.history.replaceState(null, '', url);
 }
 
-export default function BlockTypeManager({ siteId, siteStyles = [], renderVersion, globalBlocks = [] }: {
+function BlockTypeManager({ siteId, siteStyles = [], renderVersion, globalBlocks = [] }: {
   siteId: string;
   siteStyles?: SiteStyle[];
   renderVersion?: number;
   globalBlocks?: GlobalBlockSummary[];
 }) {
+  const t = useContentT();
   const [types, setTypes] = useState<BlockType[] | null>(null);
   const [view, setViewState] = useState<View>({ kind: 'empty' });
   const setView = (next: View) => { setViewState(next); writeUrl(next); };
@@ -72,10 +74,10 @@ export default function BlockTypeManager({ siteId, siteStyles = [], renderVersio
     <RenderVersionContext.Provider value={renderVersion ?? null}>
     <GlobalBlocksContext.Provider value={{ siteId, blocks: globalBlocks }}>
     <div className="block-builder">
-      <aside className="bb-sidebar" aria-label="Block types">
-        <button type="button" className="bb-new" onClick={() => setView({ kind: 'choose' })}><Plus size={14} aria-hidden="true" /> New block type</button>
-        <h2 className="bb-list-heading">This Site's block types</h2>
-        {types && types.length === 0 && <p className="bb-empty-note">None yet. Start from a starter, or turn a section on a page into one.</p>}
+      <aside className="bb-sidebar" aria-label={t('content.block_types.manager.title')}>
+        <button type="button" className="bb-new" onClick={() => setView({ kind: 'choose' })}><Plus size={14} aria-hidden="true" /> {t('content.block_types.manager.new')}</button>
+        <h2 className="bb-list-heading">{t('content.block_types.manager.site_types')}</h2>
+        {types && types.length === 0 && <p className="bb-empty-note">{t('content.block_types.manager.none_yet')}</p>}
         <ul className="bb-list">
           {(types ?? []).map(type => (
             <li key={type.id}>
@@ -83,7 +85,7 @@ export default function BlockTypeManager({ siteId, siteStyles = [], renderVersio
                 onClick={event => { event.preventDefault(); setView({ kind: 'edit', id: type.id }); }}>
                 <Box size={14} aria-hidden="true" />
                 <span className="bb-list__label">{type.label}</span>
-                <span className="bb-pill">{type.origin === 'third_party' ? 'Extension' : blockTypeMode(type) === 'composed' ? 'Blocks' : 'Markup'}</span>
+                <span className="bb-pill">{type.origin === 'third_party' ? t('content.block_types.manager.pill_extension') : blockTypeMode(type) === 'composed' ? t('content.block_types.tab.blocks') : t('content.block_types.tab.markup')}</span>
               </a>
             </li>
           ))}
@@ -93,22 +95,22 @@ export default function BlockTypeManager({ siteId, siteStyles = [], renderVersio
         {view.kind === 'choose' && <StarterChooser siteId={siteId} types={types ?? []} onChoose={start} />}
         {view.kind === 'new' && (
           <BlockTypeEditor key={`new-${view.seq}`} siteId={siteId} saved={null} initial={view.initial} registry={registry} renderVersion={renderVersion}
-            onSaved={async saved => { await refresh(); setView({ kind: 'edit', id: saved.id, notice: 'Created. Add it to pages from the block library.' }); }}
+            onSaved={async saved => { await refresh(); setView({ kind: 'edit', id: saved.id, notice: t('content.block_types.editor.created') }); }}
             onDeleted={() => setView({ kind: 'empty' })} />
         )}
         {view.kind === 'edit' && (editing
           ? <BlockTypeEditor key={`edit-${editing.id}`} siteId={siteId} saved={editing} initial={editing} registry={registry} renderVersion={renderVersion} notice={view.notice}
             onSaved={async () => { await refresh(); }}
             onDeleted={id => { setTypes(list => (list ?? []).filter(type => type.id !== id)); setView({ kind: 'empty' }); }} />
-          : <div className="bb-shell"><p className="bb-help">{types ? 'This block type does not exist on this Site.' : 'Loading…'}</p></div>)}
+          : <div className="bb-shell"><p className="bb-help">{types ? t('content.block_types.manager.missing') : t('content.common.loading')}</p></div>)}
         {view.kind === 'empty' && (
           <div className="bb-shell" style={{ textAlign: 'center', paddingTop: '4rem' }}>
             <Box size={32} aria-hidden="true" style={{ margin: '0 auto' }} />
-            <h2 style={{ margin: '1rem 0 .5rem', color: '#fafafa' }}>Block types</h2>
+            <h2 style={{ margin: '1rem 0 .5rem', color: '#fafafa' }}>{t('content.block_types.manager.title')}</h2>
             <p className="bb-help" style={{ maxWidth: '36rem', margin: '0 auto 1rem' }}>
-              Block types are this Site's own blocks: built from existing blocks or with your own markup, with fields that editors fill in on any page.
+              {t('content.block_types.manager.intro')}
             </p>
-            <button type="button" className="bb-btn bb-btn--primary" onClick={() => setView({ kind: 'choose' })}><Plus size={14} aria-hidden="true" /> New block type</button>
+            <button type="button" className="bb-btn bb-btn--primary" onClick={() => setView({ kind: 'choose' })}><Plus size={14} aria-hidden="true" /> {t('content.block_types.manager.new')}</button>
           </div>
         )}
       </main>
@@ -119,7 +121,10 @@ export default function BlockTypeManager({ siteId, siteStyles = [], renderVersio
   );
 }
 
+export default withContentLabels(BlockTypeManager);
+
 function StarterChooser({ siteId, types, onChoose }: { siteId: string; types: BlockType[]; onChoose: (definition: Partial<BlockType>) => void }) {
+  const t = useContentT();
   const [starters, setStarters] = useState<BlockTypeStarter[] | null>(null);
   const [copyFrom, setCopyFrom] = useState('');
   useEffect(() => {
@@ -130,21 +135,21 @@ function StarterChooser({ siteId, types, onChoose }: { siteId: string; types: Bl
   }, [siteId]);
   return (
     <div className="bb-shell">
-      <header className="bb-header"><div><h2>New block type</h2><p>Choose a starting point. You can change everything afterwards.</p></div></header>
+      <header className="bb-header"><div><h2>{t('content.block_types.manager.new')}</h2><p>{t('content.block_types.starter.intro')}</p></div></header>
       <section className="bb-card" aria-labelledby="bb-start-blank">
-        <h3 id="bb-start-blank">Start empty</h3>
+        <h3 id="bb-start-blank">{t('content.block_types.starter.empty')}</h3>
         <div className="bb-starters">
           <button type="button" className="bb-starter" onClick={() => onChoose(blankComposedDefinition())}>
-            <strong>Built from blocks</strong><span>Arrange headings, text, images, buttons and lists, then choose which of their fields editors fill in.</span><em>Recommended</em>
+            <strong>{t('content.block_types.mode.composed')}</strong><span>{t('content.block_types.starter.composed_help')}</span><em>{t('content.block_types.starter.recommended')}</em>
           </button>
           <button type="button" className="bb-starter" onClick={() => onChoose(blankTemplateDefinition())}>
-            <strong>Own markup</strong><span>Write the HTML template and CSS yourself, for markup the existing blocks cannot express.</span><em>Advanced</em>
+            <strong>{t('content.block_types.mode.template')}</strong><span>{t('content.block_types.starter.template_help')}</span><em>{t('content.block_types.starter.advanced')}</em>
           </button>
         </div>
       </section>
       <section className="bb-card" aria-labelledby="bb-start-starter">
-        <h3 id="bb-start-starter">Start from a starter</h3>
-        {!starters ? <p>Loading…</p> : (
+        <h3 id="bb-start-starter">{t('content.block_types.starter.from_starter')}</h3>
+        {!starters ? <p>{t('content.common.loading')}</p> : (
           <div className="bb-starters">
             {starters.map(starter => (
               <button key={starter.id} type="button" className="bb-starter" onClick={() => onChoose(starter.definition)}>
@@ -156,18 +161,18 @@ function StarterChooser({ siteId, types, onChoose }: { siteId: string; types: Bl
       </section>
       {types.length > 0 && (
         <section className="bb-card" aria-labelledby="bb-start-copy">
-          <h3 id="bb-start-copy">Copy one of this Site's block types</h3>
+          <h3 id="bb-start-copy">{t('content.block_types.starter.copy_heading')}</h3>
           <div className="bb-actions">
-            <select aria-label="Block type to copy" value={copyFrom} onChange={e => setCopyFrom(e.target.value)}>
-              <option value="">Choose a block type…</option>
+            <select aria-label={t('content.block_types.starter.copy_label')} value={copyFrom} onChange={e => setCopyFrom(e.target.value)}>
+              <option value="">{t('content.block_types.starter.copy_choose')}</option>
               {types.map(type => <option key={type.id} value={type.id}>{type.label}</option>)}
             </select>
             <button type="button" className="bb-btn" disabled={!copyFrom} onClick={() => {
               const source = types.find(type => type.id === copyFrom);
               if (!source) return;
               const { id: _id, origin: _origin, created_at: _created, css_scope: _scope, ...rest } = structuredClone(source) as BlockType & { updated_at?: string };
-              onChoose({ ...rest, name: `${source.name}_copy`, label: `${source.label} (copy)` });
-            }}>Copy</button>
+              onChoose({ ...rest, name: `${source.name}_copy`, label: t('content.block_types.starter.copy_of', { label: source.label }) });
+            }}>{t('content.common.copy')}</button>
           </div>
         </section>
       )}

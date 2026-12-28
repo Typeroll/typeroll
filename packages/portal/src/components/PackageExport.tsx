@@ -11,6 +11,8 @@ import {
   type ExportDraft, type ExportField, type ExportSection, type Exportable,
 } from './package-export-model';
 import { packageApiError, type PackageApiError } from './package-import-model';
+import { clientTranslator, type Labels } from '../i18n/client';
+import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
 
 interface Props {
   siteId: string;
@@ -22,6 +24,8 @@ interface Props {
   language?: string;
   /** Server-loaded list; without it the component loads it. */
   initial?: Exportable | null;
+  /** The component's words in the person's interface language; English when left out. */
+  labels?: Labels;
 }
 
 /** Save a blob under a file name through a temporary link. */
@@ -37,7 +41,10 @@ export function saveBlob(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
-export default function PackageExport({ siteId, canEdit, isAdmin, language, initial }: Props) {
+export default function PackageExport({ siteId, canEdit, isAdmin, language, initial, labels }: Props) {
+  const t = clientTranslator(english, labels);
+  // The file ending is set as code inside the sentence.
+  const [introBefore = '', introAfter = ''] = t('site.packages.export.intro').split('{file}');
   const api = `/api/sites/${encodeURIComponent(siteId)}/packages`;
   const domId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const [exportable, setExportable] = useState<Exportable | null>(initial ?? null);
@@ -59,14 +66,14 @@ export default function PackageExport({ siteId, canEdit, isAdmin, language, init
         setExportable(body);
         setDraft(current => ({ ...current, demoMedia: body.media.filter(media => media.demo).map(media => media.id) }));
       })
-      .catch(caught => { if (!cancelled) setLoadError(caught instanceof Error ? caught.message : 'Loading failed'); });
+      .catch(caught => { if (!cancelled) setLoadError(caught instanceof Error ? caught.message : t('site.packages.export.loading_failed')); });
     return () => { cancelled = true; };
   }, [api, initial, canEdit]);
 
   if (!canEdit) {
     return <section className="card stack pk-card" aria-labelledby={`${domId}-title`}>
-      <h2 id={`${domId}-title`}>Export a package</h2>
-      <p className="muted" style={{ margin: 0 }}>Exporting a package needs write access to this site.</p>
+      <h2 id={`${domId}-title`}>{t('site.packages.export.title')}</h2>
+      <p className="muted" style={{ margin: 0 }}>{t('site.packages.export.needs_write')}</p>
     </section>;
   }
 
@@ -98,7 +105,7 @@ export default function PackageExport({ siteId, canEdit, isAdmin, language, init
       saveBlob(await response.blob(), filename);
       setSaved(filename);
     } catch (caught) {
-      setError({ message: caught instanceof Error ? caught.message : 'The export failed.', details: [] });
+      setError({ message: caught instanceof Error ? caught.message : t('site.packages.export.failed'), details: [] });
     } finally {
       setBusy(false);
     }
@@ -106,42 +113,41 @@ export default function PackageExport({ siteId, canEdit, isAdmin, language, init
 
   return (
     <section className="card stack pk-card" aria-labelledby={`${domId}-title`}>
-      <h2 id={`${domId}-title`}>Export a package</h2>
+      <h2 id={`${domId}-title`}>{t('site.packages.export.title')}</h2>
       <p className="muted pk-intro">
-        Save parts of this site as a <code>.typeroll</code> file that anyone can import into their own site. The package carries no
-        link to this Organization or Site: its images and fonts travel inside it.
+        {introBefore}<code>.typeroll</code>{introAfter}
       </p>
-      {loadError ? <p className="pk-error" role="alert">Couldn’t load what this site can export: {loadError}</p>
-        : !exportable ? <p className="muted" role="status">Loading what this site can export…</p>
+      {loadError ? <p className="pk-error" role="alert">{t('site.packages.export.load_error', { error: loadError })}</p>
+        : !exportable ? <p className="muted" role="status">{t('site.packages.export.loading')}</p>
         : (
           <form className="stack" onSubmit={submit} noValidate>
             <fieldset className="pk-fieldset">
-              <legend>What to export</legend>
+              <legend>{t('site.packages.export.what')}</legend>
               <label className="pk-radio">
                 <input type="radio" name={`${domId}-kind`} checked={draft.kind === 'collection'} onChange={() => set({ kind: 'collection' })} />
-                <span><strong>Templates and parts</strong><span className="muted text-sm"> Block templates, sections, page templates, global blocks and block types, with the styles they use.</span></span>
+                <span><strong>{t('site.packages.kind.collection')}</strong><span className="muted text-sm"> {t('site.packages.export.kind_collection_help')}</span></span>
               </label>
               <label className={`pk-radio${isAdmin ? '' : ' pk-radio--disabled'}`}>
                 <input type="radio" name={`${domId}-kind`} checked={draft.kind === 'site'} disabled={!isAdmin} onChange={() => set({ kind: 'site' })} />
-                <span><strong>Whole site</strong><span className="muted text-sm"> Every page, global block, menu, style, site field and the design, to start a new site from.</span>
-                  {!isAdmin && <span className="muted text-sm pk-block">Only a site admin can export the whole site.</span>}
+                <span><strong>{t('site.packages.kind.site')}</strong><span className="muted text-sm"> {t('site.packages.export.kind_site_help')}</span>
+                  {!isAdmin && <span className="muted text-sm pk-block">{t('site.packages.export.site_admin_only')}</span>}
                 </span>
               </label>
               {show('kind') && <p className="pk-error">{problems.kind}</p>}
             </fieldset>
 
             {draft.kind === 'collection' && <>
-              {EXPORT_SECTIONS.map(({ section, label, empty }) => {
+              {EXPORT_SECTIONS.map(({ section }) => {
                 const items = exportable[section] as Array<{ id: string; name?: string; label?: string; kind?: string; category?: string }>;
                 const chosen = draft.chosen[section];
                 return (
                   <fieldset key={section} className="pk-fieldset">
-                    <legend>{label}</legend>
-                    {items.length === 0 ? <p className="muted text-sm" style={{ margin: 0 }}>{empty}</p> : <>
+                    <legend>{t(`site.packages.export.section.${section}`)}</legend>
+                    {items.length === 0 ? <p className="muted text-sm" style={{ margin: 0 }}>{t(`site.packages.export.section_empty.${section}`)}</p> : <>
                       <div className="pk-row">
-                        <button type="button" className="btn btn--ghost btn--sm" onClick={() => set({ chosen: { ...draft.chosen, [section]: items.map(item => item.id) } })}>All</button>
-                        <button type="button" className="btn btn--ghost btn--sm" onClick={() => set({ chosen: { ...draft.chosen, [section]: [] } })}>None</button>
-                        <span className="muted text-sm">{chosen.length} of {items.length}</span>
+                        <button type="button" className="btn btn--ghost btn--sm" onClick={() => set({ chosen: { ...draft.chosen, [section]: items.map(item => item.id) } })}>{t('site.common.all')}</button>
+                        <button type="button" className="btn btn--ghost btn--sm" onClick={() => set({ chosen: { ...draft.chosen, [section]: [] } })}>{t('site.common.none')}</button>
+                        <span className="muted text-sm">{t('site.packages.chosen_of', { chosen: chosen.length, total: items.length })}</span>
                       </div>
                       {section === 'block_templates'
                         ? groupBlockTemplates(exportable.block_templates).map(group => (
@@ -150,7 +156,7 @@ export default function PackageExport({ siteId, canEdit, isAdmin, language, init
                             <ul className="pk-list">{group.templates.map(item => (
                               <li key={item.id}><label className="pk-check">
                                 <input type="checkbox" checked={chosen.includes(item.id)} onChange={event => toggle(section, item.id, event.target.checked)} />
-                                <span>{item.name}{item.kind && <span className="pk-badge">{item.kind === 'section' ? 'Section' : 'Block'}</span>}</span>
+                                <span>{item.name}{item.kind && <span className="pk-badge">{item.kind === 'section' ? t('site.packages.export.badge_section') : t('site.packages.export.badge_block')}</span>}</span>
                               </label></li>
                             ))}</ul>
                           </div>
@@ -166,26 +172,26 @@ export default function PackageExport({ siteId, canEdit, isAdmin, language, init
                 );
               })}
               <fieldset className="pk-fieldset">
-                <legend>Styles and design</legend>
+                <legend>{t('site.packages.export.styles_title')}</legend>
                 <label className="pk-radio">
                   <input type="radio" name={`${domId}-styles`} checked={draft.styles === 'used'} onChange={() => set({ styles: 'used' })} />
-                  <span><strong>The styles the chosen entries use</strong></span>
+                  <span><strong>{t('site.packages.export.styles_used')}</strong></span>
                 </label>
                 <label className="pk-radio">
                   <input type="radio" name={`${domId}-styles`} checked={draft.styles === 'all'} onChange={() => set({ styles: 'all' })} />
-                  <span><strong>All the site’s styles</strong> <span className="muted text-sm">({exportable.styles.length})</span></span>
+                  <span><strong>{t('site.packages.export.styles_all')}</strong> <span className="muted text-sm">({exportable.styles.length})</span></span>
                 </label>
                 <label className="pk-check">
                   <input type="checkbox" checked={draft.design} onChange={event => set({ design: event.target.checked })} />
-                  <span>Include the design tokens <span className="muted text-sm">— colours, typography, element styles and font roles, for an import of the whole look.</span></span>
+                  <span>{t('site.packages.export.design_tokens')} <span className="muted text-sm">{t('site.packages.export.design_tokens_help')}</span></span>
                 </label>
                 <label className="pk-check">
                   <input type="checkbox" checked={draft.menus} onChange={event => set({ menus: event.target.checked })} />
-                  <span>Include the menus <span className="muted text-sm">— links to this site’s pages are left out.</span></span>
+                  <span>{t('site.packages.export.menus')} <span className="muted text-sm">{t('site.packages.export.menus_help')}</span></span>
                 </label>
                 <label className="pk-check">
                   <input type="checkbox" checked={draft.siteFields} onChange={event => set({ siteFields: event.target.checked })} />
-                  <span>Include the site field definitions <span className="muted text-sm">— the settings pages, without their values.</span></span>
+                  <span>{t('site.packages.export.site_fields')} <span className="muted text-sm">{t('site.packages.export.site_fields_help')}</span></span>
                 </label>
               </fieldset>
               {show('entries') && <p className="pk-error" role="alert">{problems.entries}</p>}
@@ -193,9 +199,9 @@ export default function PackageExport({ siteId, canEdit, isAdmin, language, init
 
             {fontsApply(draft) && (fonts.upload.length > 0 || fonts.catalog.length > 0 || fonts.service.length > 0) && (
               <fieldset className="pk-fieldset">
-                <legend>Fonts</legend>
+                <legend>{t('site.packages.export.fonts')}</legend>
                 {fonts.upload.length > 0 && <>
-                  <p className="text-sm" style={{ margin: 0 }}>Uploaded fonts: include a file only when its licence lets you pass it on.</p>
+                  <p className="text-sm" style={{ margin: 0 }}>{t('site.packages.export.fonts_uploaded')}</p>
                   <ul className="pk-list">{fonts.upload.map(family => (
                     <li key={family}><label className="pk-check">
                       <input type="checkbox" checked={draft.fonts.includes(family)}
@@ -206,20 +212,20 @@ export default function PackageExport({ siteId, canEdit, isAdmin, language, init
                   {draft.fonts.length > 0 && (
                     <label className="pk-check pk-licence">
                       <input type="checkbox" checked={draft.fontsConfirmed} onChange={event => set({ fontsConfirmed: event.target.checked })} aria-describedby={show('fonts') ? `${domId}-fonts-error` : undefined} />
-                      <span>The licence allows passing these font files on.</span>
+                      <span>{t('site.packages.export.fonts_licence')}</span>
                     </label>
                   )}
                   {show('fonts') && <p id={`${domId}-fonts-error`} className="pk-error">{problems.fonts}</p>}
                 </>}
-                {fonts.catalog.length > 0 && <p className="text-sm" style={{ margin: 0 }}>Included by name: {fonts.catalog.join(', ')}. The importing site loads them from the font catalog.</p>}
-                {fonts.service.length > 0 && <p className="text-sm pk-note" style={{ margin: 0 }}>Not transferable: {fonts.service.join(', ')} come from a font service such as Adobe Fonts. The package names them, and whoever imports it adds their own kit or chooses other fonts.</p>}
+                {fonts.catalog.length > 0 && <p className="text-sm" style={{ margin: 0 }}>{t('site.packages.export.fonts_catalog', { fonts: fonts.catalog.join(', ') })}</p>}
+                {fonts.service.length > 0 && <p className="text-sm pk-note" style={{ margin: 0 }}>{t('site.packages.export.fonts_service', { fonts: fonts.service.join(', ') })}</p>}
               </fieldset>
             )}
 
             {exportable.media.length > 0 && (
               <fieldset className="pk-fieldset">
-                <legend>Demo images</legend>
-                <p className="muted text-sm" style={{ margin: 0 }}>Mark the images that are only placeholders. Whoever imports the package sees them listed for replacement before publishing.</p>
+                <legend>{t('site.packages.export.demo_images')}</legend>
+                <p className="muted text-sm" style={{ margin: 0 }}>{t('site.packages.export.demo_images_help')}</p>
                 <ul className="pk-media">{exportable.media.map(media => (
                   <li key={media.id}><label className="pk-check">
                     <input type="checkbox" checked={draft.demoMedia.includes(media.id)}
@@ -232,49 +238,49 @@ export default function PackageExport({ siteId, canEdit, isAdmin, language, init
             )}
 
             <fieldset className="pk-fieldset">
-              <legend>About the package</legend>
+              <legend>{t('site.packages.export.about')}</legend>
               <div className="pk-grid">
                 <div className="field">
-                  <label htmlFor={`${domId}-name`}>Name</label>
+                  <label htmlFor={`${domId}-name`}>{t('site.common.name')}</label>
                   <input id={`${domId}-name`} value={draft.meta.name} maxLength={120} required onChange={event => set({ meta: withName(draft.meta, event.target.value) })} />
                   {show('name') && <p className="pk-error">{problems.name}</p>}
                 </div>
                 <div className="field">
-                  <label htmlFor={`${domId}-id`}>Id</label>
+                  <label htmlFor={`${domId}-id`}>{t('site.packages.export.id')}</label>
                   <input id={`${domId}-id`} value={draft.meta.id} maxLength={64} spellCheck={false} onChange={event => setMeta({ id: event.target.value, idEdited: true })} />
-                  {show('id') ? <p className="pk-error">{problems.id}</p> : <p className="muted text-sm" style={{ margin: 0 }}>Stays the same in every version.</p>}
+                  {show('id') ? <p className="pk-error">{problems.id}</p> : <p className="muted text-sm" style={{ margin: 0 }}>{t('site.packages.export.id_help')}</p>}
                 </div>
                 <div className="field">
-                  <label htmlFor={`${domId}-version`}>Version</label>
+                  <label htmlFor={`${domId}-version`}>{t('site.common.version')}</label>
                   <input id={`${domId}-version`} value={draft.meta.version} maxLength={32} onChange={event => setMeta({ version: event.target.value })} />
                   {show('version') && <p className="pk-error">{problems.version}</p>}
                 </div>
                 <div className="field">
-                  <label htmlFor={`${domId}-languages`}>Language of the sample text</label>
+                  <label htmlFor={`${domId}-languages`}>{t('site.packages.export.sample_language')}</label>
                   <input id={`${domId}-languages`} value={draft.meta.languages} placeholder="en, sv" onChange={event => setMeta({ languages: event.target.value })} />
                   {show('languages') && <p className="pk-error">{problems.languages}</p>}
                 </div>
               </div>
               <div className="field">
-                <label htmlFor={`${domId}-description`}>Description <span className="muted">(optional)</span></label>
+                <label htmlFor={`${domId}-description`}>{t('site.packages.export.description')} <span className="muted">{t('site.packages.export.optional')}</span></label>
                 <textarea id={`${domId}-description`} rows={2} maxLength={2000} value={draft.meta.description} onChange={event => setMeta({ description: event.target.value })} />
               </div>
               <div className="pk-grid">
                 <div className="field">
-                  <label htmlFor={`${domId}-author`}>Author <span className="muted">(optional)</span></label>
+                  <label htmlFor={`${domId}-author`}>{t('site.packages.export.author')} <span className="muted">{t('site.packages.export.optional')}</span></label>
                   <input id={`${domId}-author`} value={draft.meta.authorName} maxLength={120} onChange={event => setMeta({ authorName: event.target.value })} />
                 </div>
                 <div className="field">
-                  <label htmlFor={`${domId}-author-url`}>Author’s web address <span className="muted">(optional)</span></label>
+                  <label htmlFor={`${domId}-author-url`}>{t('site.packages.export.author_url')} <span className="muted">{t('site.packages.export.optional')}</span></label>
                   <input id={`${domId}-author-url`} type="url" value={draft.meta.authorUrl} placeholder="https://" onChange={event => setMeta({ authorUrl: event.target.value })} />
                   {show('authorUrl') && <p className="pk-error">{problems.authorUrl}</p>}
                 </div>
                 <div className="field">
-                  <label htmlFor={`${domId}-licence`}>Licence <span className="muted">(optional)</span></label>
-                  <input id={`${domId}-licence`} value={draft.meta.licenceName} maxLength={120} placeholder="For example CC BY 4.0" onChange={event => setMeta({ licenceName: event.target.value })} />
+                  <label htmlFor={`${domId}-licence`}>{t('site.packages.licence')} <span className="muted">{t('site.packages.export.optional')}</span></label>
+                  <input id={`${domId}-licence`} value={draft.meta.licenceName} maxLength={120} placeholder={t('site.packages.export.licence_placeholder')} onChange={event => setMeta({ licenceName: event.target.value })} />
                 </div>
                 <div className="field">
-                  <label htmlFor={`${domId}-licence-url`}>Licence web address <span className="muted">(optional)</span></label>
+                  <label htmlFor={`${domId}-licence-url`}>{t('site.packages.export.licence_url')} <span className="muted">{t('site.packages.export.optional')}</span></label>
                   <input id={`${domId}-licence-url`} type="url" value={draft.meta.licenceUrl} placeholder="https://" onChange={event => setMeta({ licenceUrl: event.target.value })} />
                   {show('licenceUrl') && <p className="pk-error">{problems.licenceUrl}</p>}
                 </div>
@@ -287,10 +293,10 @@ export default function PackageExport({ siteId, canEdit, isAdmin, language, init
                 {error.details.length > 0 && <ul>{error.details.slice(0, 50).map((detail, index) => <li key={index}>{detail}</li>)}</ul>}
               </div>
             )}
-            {saved && <p className="pk-notice" role="status">Saved {saved}.</p>}
+            {saved && <p className="pk-notice" role="status">{t('site.packages.export.saved', { filename: saved })}</p>}
             <div className="pk-row">
-              <button type="submit" className="btn" disabled={busy}>{busy ? 'Building the package…' : 'Export package'}</button>
-              {busy && <span className="muted text-sm" role="status">Packing images and fonts can take a while.</span>}
+              <button type="submit" className="btn" disabled={busy}>{busy ? t('site.packages.export.building') : t('site.packages.export.button')}</button>
+              {busy && <span className="muted text-sm" role="status">{t('site.packages.export.busy_note')}</span>}
             </div>
           </form>
         )}

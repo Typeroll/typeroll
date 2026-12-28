@@ -5,7 +5,8 @@ import {
   FAMILY_PATTERN, FONT_UPLOAD_FORMATS, MAX_FONT_UPLOAD_BYTES, SITE_FONT_ROLES, fontFileWeightRange,
   type SiteFontFile, type SiteFontRole,
 } from '@typeroll/shared';
-import { ROLE_LABEL } from './font-picker-model';
+import { roleLabel } from './font-picker-model';
+import { englishMediaWords, type MediaTranslator } from '../lib/media/media-words';
 
 export interface FontFamilyGroup {
   family: string;
@@ -30,14 +31,15 @@ export function groupFontFamilies(files: readonly SiteFontFile[], usedBy: Record
   }).sort((a, b) => a.family.localeCompare(b.family));
 }
 
-const WEIGHT_NAMES: Record<number, string> = { 100: 'Thin', 200: 'Extra light', 300: 'Light', 400: 'Regular', 500: 'Medium', 600: 'Semibold', 700: 'Bold', 800: 'Extra bold', 900: 'Black' };
+const NAMED_WEIGHTS = [100, 200, 300, 400, 500, 600, 700, 800, 900] as const;
 
 /** "400 Regular", "700 Bold italic", "100–900 variable". */
-export function formatFontWeight(file: Pick<SiteFontFile, 'weight' | 'style'>): string {
+export function formatFontWeight(file: Pick<SiteFontFile, 'weight' | 'style'>, t: MediaTranslator = englishMediaWords): string {
   const italic = file.style === 'italic';
-  if (Array.isArray(file.weight)) return `${file.weight[0]}–${file.weight[1]} variable${italic ? ' italic' : ''}`;
-  const name = WEIGHT_NAMES[file.weight];
-  return `${file.weight}${name ? ` ${name}` : ''}${italic ? (name ? ' italic' : ' Italic') : ''}`;
+  if (Array.isArray(file.weight)) return t(italic ? 'media.fonts.weight.variable_italic' : 'media.fonts.weight.variable', { min: file.weight[0], max: file.weight[1] });
+  const named = NAMED_WEIGHTS.find(weight => weight === file.weight);
+  const name = named ? t(`media.fonts.weight.${named}`) : '';
+  return `${file.weight}${name ? ` ${name}` : ''}${italic ? (name ? ` ${t('media.fonts.weight.italic_after')}` : ` ${t('media.fonts.italic')}`) : ''}`;
 }
 
 export function formatBytes(bytes: number): string {
@@ -48,11 +50,11 @@ export function formatBytes(bytes: number): string {
 }
 
 /** "WOFF2" or "WOFF2, converted from TTF". */
-export function fontFormatLabel(file: Pick<SiteFontFile, 'original'>): string {
-  return file.original ? `WOFF2, converted from ${file.original.format.toUpperCase()}` : 'WOFF2';
+export function fontFormatLabel(file: Pick<SiteFontFile, 'original'>, t: MediaTranslator = englishMediaWords): string {
+  return file.original ? t('media.fonts.format_converted', { format: file.original.format.toUpperCase() }) : 'WOFF2';
 }
 
-export const rolesLabel = (roles: readonly SiteFontRole[]) => roles.map(role => ROLE_LABEL[role]).join(', ');
+export const rolesLabel = (roles: readonly SiteFontRole[], t: MediaTranslator = englishMediaWords) => roles.map(role => roleLabel(role, t)).join(', ');
 
 /** A weight field: "400" or a variable range "100-900" (en dash too), in steps of 100 as the upload route takes them. */
 export function parseFontWeight(input: string): number | [number, number] | null {
@@ -88,14 +90,14 @@ export interface UploadDraft {
 export const emptyUploadDraft = (): UploadDraft => ({ file: null, family: '', weight: '400', style: 'normal', category: '', licence_confirmed: false, licence_note: '' });
 
 /** Problems that block an upload, keyed by field. */
-export function uploadProblems(draft: UploadDraft): Partial<Record<'file' | 'family' | 'weight' | 'licence', string>> {
+export function uploadProblems(draft: UploadDraft, t: MediaTranslator = englishMediaWords): Partial<Record<'file' | 'family' | 'weight' | 'licence', string>> {
   const problems: Partial<Record<'file' | 'family' | 'weight' | 'licence', string>> = {};
-  if (!draft.file) problems.file = 'Choose a font file.';
-  else if (!(FONT_UPLOAD_FORMATS as readonly string[]).includes(fontFileExtension(draft.file.name))) problems.file = 'Use a WOFF2, WOFF, TTF or OTF file.';
-  else if (draft.file.size > MAX_FONT_UPLOAD_BYTES) problems.file = `The file is ${formatBytes(draft.file.size)}; the limit is ${formatBytes(MAX_FONT_UPLOAD_BYTES)}.`;
-  if (draft.family.trim() && !FAMILY_PATTERN.test(draft.family.trim())) problems.family = 'Use letters, digits and spaces (at most 80 characters).';
-  if (!parseFontWeight(draft.weight)) problems.weight = 'Enter a weight from 100 to 900 in steps of 100, such as 400, or a range such as 100-900 for a variable font.';
-  if (!draft.licence_confirmed) problems.licence = 'Confirm that the font’s licence allows using it on this website.';
+  if (!draft.file) problems.file = t('media.fonts.problem.no_file');
+  else if (!(FONT_UPLOAD_FORMATS as readonly string[]).includes(fontFileExtension(draft.file.name))) problems.file = t('media.fonts.problem.format');
+  else if (draft.file.size > MAX_FONT_UPLOAD_BYTES) problems.file = t('media.fonts.problem.size', { size: formatBytes(draft.file.size), limit: formatBytes(MAX_FONT_UPLOAD_BYTES) });
+  if (draft.family.trim() && !FAMILY_PATTERN.test(draft.family.trim())) problems.family = t('media.fonts.problem.family');
+  if (!parseFontWeight(draft.weight)) problems.weight = t('media.fonts.problem.weight');
+  if (!draft.licence_confirmed) problems.licence = t('media.fonts.problem.licence');
   return problems;
 }
 
@@ -134,19 +136,22 @@ export function prefillFromInspect(draft: UploadDraft, info: InspectedFont): Upl
 }
 
 /** A sentence describing an inspected file, e.g. "Variable font, weights 100–900 (axes wght, opsz)". */
-export function describeInspected(info: InspectedFont): string {
+export function describeInspected(info: InspectedFont, t: MediaTranslator = englishMediaWords): string {
   const parts: string[] = [];
   if (info.family) parts.push(`${info.family}${info.subfamily ? ` ${info.subfamily}` : ''}`);
-  if (info.variable) parts.push(`variable font${info.variable.wght ? `, weights ${info.variable.wght[0]}–${info.variable.wght[1]}` : ''}${info.variable.axes?.length ? ` (axes ${info.variable.axes.join(', ')})` : ''}`);
-  else if (info.weight) parts.push(`weight ${info.weight}${info.italic ? ' italic' : ''}`);
-  if (info.format) parts.push(`${info.format.toUpperCase()}${info.format.toLowerCase() === 'woff2' ? '' : ', converted to WOFF2 when saved'}`);
+  if (info.variable) parts.push(`${t('media.fonts.inspect.variable')}${info.variable.wght ? `, ${t('media.fonts.meta.weights', { weights: `${info.variable.wght[0]}–${info.variable.wght[1]}` })}` : ''}${info.variable.axes?.length ? ` (${t('media.fonts.inspect.axes', { axes: info.variable.axes.join(', ') })})` : ''}`);
+  else if (info.weight) parts.push(`${t('media.fonts.meta.weight', { weight: info.weight })}${info.italic ? ` ${t('media.fonts.meta.italic')}` : ''}`);
+  if (info.format) parts.push(`${info.format.toUpperCase()}${info.format.toLowerCase() === 'woff2' ? '' : `, ${t('media.fonts.inspect.converted')}`}`);
   return parts.join(' · ');
 }
 
 /** The message for a failed font request. */
-export function fontApiError(body: { error?: string; code?: string } | null | undefined, status: number, action: string): string {
-  return body?.error ? body.error : `${action} failed (${status}).`;
+export function fontApiError(body: { error?: string; code?: string } | null | undefined, status: number, action: string, t?: MediaTranslator): string {
+  // With a translator `action` is one of the words below; without, the English word of older callers.
+  return body?.error ? body.error : t ? t(`media.fonts.failed.${action as FontAction}`, { status }) : `${action} failed (${status}).`;
 }
+/** What a font request was doing when it failed. */
+export type FontAction = 'reading' | 'uploading' | 'saving' | 'deleting';
 
 /** The PATCH body for an edited file: only changed fields. */
 export function fontPatch(file: SiteFontFile, edit: { family: string; weight: string; style: 'normal' | 'italic'; category: '' | 'sans' | 'serif'; licence_note: string }): Record<string, unknown> | null {

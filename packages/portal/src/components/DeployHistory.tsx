@@ -19,8 +19,10 @@ import type { DeployJob } from '@typeroll/shared';
 import { BuildFailureDetails } from './BuildFailureDetails';
 import { PublicationReceiptView } from './PublicationReceiptView';
 import type { PublicationReceipt } from '../lib/publishing/publication-receipt';
-import { DEPLOY_RETRY_EVENT, RETRY_LABEL, RETRY_TITLE, UPLOAD_RETRY_PHASE, VERIFICATION_RETRY_PHASE, requestPublicationRetry, retryKind, uploadedPartsText, type RetryKind } from './publicationRetry';
+import { DEPLOY_RETRY_EVENT, retryLabel, retryTitle, UPLOAD_RETRY_PHASE, VERIFICATION_RETRY_PHASE, requestPublicationRetry, retryKind, uploadedPartsText, type RetryKind } from './publicationRetry';
 import type { DeployProgress } from './useDeployProgress';
+import { useContentLanguage, useContentT, withContentLabels, type ContentT } from './content-i18n';
+import { timeAgo } from './publish-words';
 import { customerDeployError, customerDeployWarnings, customerJobStatus, customerJobTarget, customerPhase, customerTriggeredBy, isCompressionPermissionWarning, publishingSettingsHref } from '../lib/publishing/customer-messages';
 
 /** Dispatched on window when a publication starts, changes phase or finishes on this page. */
@@ -28,19 +30,6 @@ export const DEPLOY_JOB_EVENT = 'typeroll:deploy-job';
 
 interface Props {
   siteId: string;
-}
-
-function relTime(iso: string | undefined): string {
-  if (!iso) return '—';
-  const t = Date.parse(iso);
-  if (!t) return iso;
-  const diff = Date.now() - t;
-  const min = 60_000, hr = 60 * min, day = 24 * hr;
-  if (diff < min) return 'just now';
-  if (diff < hr) return `${Math.floor(diff / min)} min ago`;
-  if (diff < day) return `${Math.floor(diff / hr)} h ago`;
-  if (diff < 30 * day) return `${Math.floor(diff / day)} d ago`;
-  return new Date(t).toLocaleDateString();
 }
 
 function duration(job: DeployJob): string {
@@ -53,34 +42,34 @@ function duration(job: DeployJob): string {
 }
 
 /** Which runner built the job: a local build agent or the Organization's cloud build engine. */
-function runnerLine(job: DeployJob): string | null {
+function runnerLine(job: DeployJob, t: ContentT): string | null {
   if (job.status === 'queued') return null;
-  const verb = job.status === 'running' ? 'Building on' : 'Built on';
-  if (job.runner?.type === 'agent') return `${verb} ${job.runner.name ?? 'a build agent'} (build agent)`;
-  if (job.execution_backend === 'organization_cloudflare') return `${verb} Cloudflare`;
-  if (job.execution_backend === 'organization_github') return `${verb} GitHub Actions`;
+  const on = (where: string) => t(job.status === 'running' ? 'content.publish.history.building_on' : 'content.publish.history.built_on', { where });
+  if (job.runner?.type === 'agent') return on(t('content.publish.history.build_agent', { name: job.runner.name ?? t('content.publish.history.a_build_agent') }));
+  if (job.execution_backend === 'organization_cloudflare') return on('Cloudflare');
+  if (job.execution_backend === 'organization_github') return on('GitHub Actions');
   return null;
 }
 
 type Compression = NonNullable<DeployJob['transport_compression']>;
 
 /** The compression result for a person: nothing when it worked, one sentence when pages go out uncompressed. */
-function compressionNote(compression: Compression): string | null {
-  if (compression.action === 'approve_update') return 'Pages are sent uncompressed, so they load slower. Approve the update of the Cloudflare connection in Publishing settings to send them compressed.';
-  if (compression.state === 'permission_required') return 'Pages are sent uncompressed, so they load slower. The Cloudflare connection lacks a permission, Config Settings. An organization owner or admin can add it in Publishing settings.';
-  if (compression.code === 'external_dns') return 'Pages are sent uncompressed, so they load a little slower, because the domain’s DNS is managed outside Typeroll.';
-  if (compression.code === 'pages_web_analytics') return 'Pages are sent uncompressed, so they load a little slower, because Web Analytics is turned on for the Cloudflare Pages project. Turn it off there and publish again.';
-  if (compression.state === 'degraded' || compression.state === 'unavailable') return 'Pages are sent uncompressed, so they load a little slower. The website itself is fine.';
+function compressionNote(compression: Compression, t: ContentT): string | null {
+  if (compression.action === 'approve_update') return t('content.publish.compression.approve_update');
+  if (compression.state === 'permission_required') return t('content.publish.compression.permission_required');
+  if (compression.code === 'external_dns') return t('content.publish.compression.external_dns');
+  if (compression.code === 'pages_web_analytics') return t('content.publish.compression.web_analytics');
+  if (compression.state === 'degraded' || compression.state === 'unavailable') return t('content.publish.compression.degraded');
   return null;
 }
 
-function compressionTechnical(compression: Compression): string | null {
+function compressionTechnical(compression: Compression, t: ContentT): string | null {
   if (!(['enabled', 'unavailable', 'degraded', 'permission_required'].includes(compression.state) || compression.code === 'external_dns')) return null;
   // The rule is in place but the live host is DNS only, or its record could not be read: say so instead of "compressed".
   if (compression.state === 'enabled' && ['host_not_proxied', 'proxy_unverified'].includes(compression.code)) return compression.message;
-  return compression.state === 'enabled' ? `Compressed HTML on ${compression.hosts?.join(', ')}`
-    : compression.state === 'degraded' ? `Compression rule changed before going live: ${compression.message}`
-    : `HTML sent uncompressed: ${compression.message}`;
+  return compression.state === 'enabled' ? t('content.publish.compression.enabled_on', { hosts: compression.hosts?.join(', ') ?? '' })
+    : compression.state === 'degraded' ? t('content.publish.compression.rule_changed', { message: compression.message })
+    : t('content.publish.compression.uncompressed', { message: compression.message });
 }
 
 const STATUS_COLOR: Record<string, string> = {
@@ -92,7 +81,9 @@ const STATUS_COLOR: Record<string, string> = {
 
 const active = (jobs: DeployJob[] | null) => Boolean(jobs?.some(job => job.status === 'queued' || job.status === 'running'));
 
-export default function DeployHistory({ siteId }: Props) {
+function DeployHistory({ siteId }: Props) {
+  const t = useContentT(), language = useContentLanguage();
+  const relTime = (iso: string | undefined) => (iso ? timeAgo(iso, t, language, { floor: true, dateAfterDays: 30 }) : '—');
   const [jobs, setJobs] = useState<DeployJob[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
@@ -103,7 +94,7 @@ export default function DeployHistory({ siteId }: Props) {
   async function retry(job: DeployJob, kind: RetryKind) {
     if (retries[job.id]?.busy) return;
     setRetries(current => ({ ...current, [job.id]: { busy: true } }));
-    const outcome = await requestPublicationRetry(siteId, job.id, kind);
+    const outcome = await requestPublicationRetry(siteId, job.id, kind, t);
     if ('jobId' in outcome) {
       setRetries(current => ({ ...current, [job.id]: {} }));
       window.dispatchEvent(new CustomEvent(DEPLOY_RETRY_EVENT, { detail: { id: outcome.jobId, phase: kind === 'upload' ? UPLOAD_RETRY_PHASE : VERIFICATION_RETRY_PHASE } }));
@@ -121,7 +112,7 @@ export default function DeployHistory({ siteId }: Props) {
         const res = await fetch(`/api/sites/${siteId}/deploy`, { cache: 'no-store', signal: controller.signal });
         const data = await res.json();
         if (controller.signal.aborted) return;
-        if (!res.ok) throw new Error(data.error ?? 'Failed to load history');
+        if (!res.ok) throw new Error(data.error ?? t('content.publish.history.load_failed'));
         latest.current = data.jobs ?? [];
         setJobs(latest.current);
         setRetryable({ jobId: data.latest_job?.id ?? null, canPublish: data.can_publish === true });
@@ -129,7 +120,7 @@ export default function DeployHistory({ siteId }: Props) {
       } catch (e) {
         if (controller.signal.aborted) return;
         // A list already shown stays; a failed refresh says nothing new about the publications.
-        if (!latest.current) setErr(e instanceof Error ? e.message : 'Failed to load history');
+        if (!latest.current) setErr(e instanceof Error ? e.message : t('content.publish.history.load_failed'));
       }
       // While a publication in the list runs, follow it until it finishes.
       if (!controller.signal.aborted && active(latest.current)) timer = setTimeout(load, 5000);
@@ -155,10 +146,10 @@ export default function DeployHistory({ siteId }: Props) {
     return <p className="text-sm" style={{ color: 'var(--color-danger)' }}>{err}</p>;
   }
   if (jobs === null) {
-    return <p className="muted text-sm">Loading deploy history…</p>;
+    return <p className="muted text-sm">{t('content.publish.history.loading')}</p>;
   }
   if (jobs.length === 0) {
-    return <p className="muted text-sm">No deploys yet for this site.</p>;
+    return <p className="muted text-sm">{t('content.publish.history.empty')}</p>;
   }
 
   return (
@@ -169,15 +160,15 @@ export default function DeployHistory({ siteId }: Props) {
         const phase = j.status === 'running' ? customerPhase(j) : null;
         // The compression note below says the same, with a link.
         const warnings = customerDeployWarnings(j.transport_compression?.state === 'permission_required' ? j.warnings?.filter(warning => !isCompressionPermissionWarning(warning)) : j.warnings);
-        const runner = runnerLine(j);
-        const compression = j.transport_compression ? { note: compressionNote(j.transport_compression), technical: compressionTechnical(j.transport_compression) } : null;
+        const runner = runnerLine(j, t);
+        const compression = j.transport_compression ? { note: compressionNote(j.transport_compression, t), technical: compressionTechnical(j.transport_compression, t) } : null;
         const error = j.error ? customerDeployError(j, j.error, siteId) : null;
         const progress = j as unknown as DeployProgress;
         const kind = retryable.canPublish && j.id === retryable.jobId ? retryKind(progress) : null;
         const retryState = retries[j.id];
-        const parts = kind === 'upload' ? uploadedPartsText(progress) : null;
+        const parts = kind === 'upload' ? uploadedPartsText(progress, t) : null;
         const technical = [`${j.status}${j.environment ? ` · ${j.environment}` : ''}${j.phase ? ` · ${j.phase}` : ''}`,
-          ...(j.error && error?.text !== j.error ? [`Error: ${j.error}`] : []), ...warnings.technical.map(warning => `Warning: ${warning}`)];
+          ...(j.error && error?.text !== j.error ? [t('content.publish.history.error_line', { message: j.error })] : []), ...warnings.technical.map(warning => t('content.publish.history.warning_line', { message: warning }))];
         return (
           <li key={j.id} className="dh__row">
             <span className="dh__pip" style={{ background: (j.serving?.state === 'live_unverified' || j.pages_cache_retention?.length ? '#e9a83b' : STATUS_COLOR[j.status]) ?? '#aaa' }} aria-hidden />
@@ -193,18 +184,18 @@ export default function DeployHistory({ siteId }: Props) {
                 {by && ` · ${by}`}
               </div>
               {/* History, not news: no alert role, so a list that loads never interrupts a screen reader. The banner above reports the latest failure. */}
-              {error && <div className="text-sm dh__error">{error.text}{error.href && <> <a href={error.href}>{error.hrefLabel ?? 'Open Publishing settings'}</a></>}</div>}
+              {error && <div className="text-sm dh__error">{error.text}{error.href && <> <a href={error.href}>{error.hrefLabel ?? t('content.publish.open_publishing_settings')}</a></>}</div>}
               {parts && <div className="muted text-sm">{parts}</div>}
               {kind && !retryState?.refused && (
                 <div className="dh__actions">
-                  <button type="button" className="btn btn--secondary btn--sm" disabled={retryState?.busy} onClick={() => void retry(j, kind)} title={RETRY_TITLE[kind]}>{RETRY_LABEL[kind]}</button>
+                  <button type="button" className="btn btn--secondary btn--sm" disabled={retryState?.busy} onClick={() => void retry(j, kind)} title={retryTitle(kind, t)}>{retryLabel(kind, t)}</button>
                 </div>
               )}
               {retryState?.message && <div className="text-sm dh__error" role="alert">{retryState.message}</div>}
               {j.status === 'failed' && <BuildFailureDetails failure={j.failure} />}
               {compression?.note && (
                 <div className="text-sm dh__note">
-                  {compression.note}{j.transport_compression?.state === 'permission_required' && <> <a href={publishingSettingsHref(siteId)}>Open Publishing settings</a></>}
+                  {compression.note}{j.transport_compression?.state === 'permission_required' && <> <a href={publishingSettingsHref(siteId)}>{t('content.publish.open_publishing_settings')}</a></>}
                 </div>
               )}
               {warnings.notes.map((note) => (
@@ -212,7 +203,7 @@ export default function DeployHistory({ siteId }: Props) {
               ))}
               <PublicationReceiptView siteId={siteId} className="text-sm dh__receipt" receipt={(j as DeployJob & { publication_receipt?: PublicationReceipt }).publication_receipt} />
               <details className="dh__technical text-sm">
-                <summary>Technical details</summary>
+                <summary>{t('content.publish.technical_details')}</summary>
                 {runner && <div data-runner={j.runner?.type ?? j.execution_backend}>{runner}</div>}
                 {compression?.technical && <div data-transport-compression={j.transport_compression!.state}>{compression.technical}</div>}
                 {technical.map((line, index) => <div key={index}>{line}</div>)}
@@ -220,7 +211,7 @@ export default function DeployHistory({ siteId }: Props) {
             </div>
             {j.deploy_url && j.status === 'succeeded' && (
               <a href={j.deploy_url} target="_blank" rel="noopener noreferrer" className="text-sm">
-                Open ↗
+                {t('content.publish.history.open')}
               </a>
             )}
           </li>
@@ -255,3 +246,5 @@ export default function DeployHistory({ siteId }: Props) {
     </ul>
   );
 }
+
+export default withContentLabels(DeployHistory);

@@ -17,7 +17,8 @@ import { customerDeployError, customerPhase, customerQueueNotice, customerVerifi
 import { DeployErrorView, VerificationNoticeView } from './DeployErrorView';
 import { EDITED_EVENT } from './saved-notice';
 import { DEPLOY_JOB_EVENT } from './DeployHistory';
-import { DEPLOY_RETRY_EVENT, NO_PUBLISH_TEXT, RETRY_LABEL, RETRY_TITLE, UPLOAD_MISMATCH_TEXT, UPLOAD_RETRY_TEXT, VERIFICATION_RETRY_TEXT, uploadMismatch, uploadRecoveryText, uploadedPartsText, usePublicationRetry } from './publicationRetry';
+import { DEPLOY_RETRY_EVENT, noPublishText, retryLabel, retryTitle, uploadMismatch, uploadMismatchText, uploadRecoveryText, uploadRetryText, uploadedPartsText, usePublicationRetry, verificationRetryText } from './publicationRetry';
+import { useContentT } from './content-i18n';
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 export type PublishStatus = 'draft' | 'review' | 'unlisted' | 'published' | string;
@@ -45,20 +46,21 @@ const TONE: Partial<Record<Visibility['state'], string>> = { visible: 'var(--col
 
 export function DocStatus({ save, dirty, error, pubStatus, visibility, compact = false, onRetry, retrying = false, docUpdatedAt, lastDeployedAt }: IndicatorProps) {
   // Written in the reader's own time zone, which only the browser knows: the server's HTML has the ISO time.
+  const t = useContentT();
   const [local, setLocal] = useState(false);
   useEffect(() => { setLocal(true); }, []);
   useEffect(() => { if (dirty) window.dispatchEvent(new Event(EDITED_EVENT)); }, [dirty]);
-  if (save === 'saving') return <span className="muted text-sm">Saving…</span>;
-  if (save === 'error') return <span className="text-sm" style={{ color: 'var(--color-danger)' }}>{error ?? 'Error'}</span>;
+  if (save === 'saving') return <span className="muted text-sm">{t('content.common.saving')}</span>;
+  if (save === 'error') return <span className="text-sm" style={{ color: 'var(--color-danger)' }}>{error ?? t('content.publish.editor_status.error')}</span>;
   const shown = visibility ?? publicationVisibility({ status: pubStatus, updatedAt: docUpdatedAt, publishedAt: lastDeployedAt });
   const time = local ? (iso: string) => visibleTime(iso) : (iso: string) => iso;
   const full = dirty ? unsavedMessage(shown) : visibilityMessage(shown, { time, brief: true });
-  const short = dirty ? 'Unsaved changes' : visibilityShort(shown, time);
+  const short = dirty ? t('content.common.unsaved_changes') : visibilityShort(shown, time);
   return (
     <span className="text-sm doc-status" data-visibility={dirty ? 'unsaved' : shown.state} style={{ color: 'var(--color-text-muted)' }} title={full}>
       <span aria-hidden="true" style={{ color: dirty ? '#f6c177' : TONE[shown.state] ?? 'var(--color-text-muted)' }}>● </span>
       {compact ? <span>{short}</span> : <><span className="doc-status__full">{full}</span><span className="doc-status__short">{short}</span></>}
-      {!compact && !dirty && shown.problem && onRetry && <> <button type="button" className="doc-status__retry" disabled={retrying} onClick={onRetry}>{retrying ? 'Trying…' : 'Try again'}</button></>}
+      {!compact && !dirty && shown.problem && onRetry && <> <button type="button" className="doc-status__retry" disabled={retrying} onClick={onRetry}>{t(retrying ? 'content.publish.editor_status.trying' : 'content.common.try_again')}</button></>}
       <style>{`
         .doc-status__short { display: none; }
         .doc-status__retry { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
@@ -80,6 +82,7 @@ interface DeployButtonProps {
 
 
 export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgress, staticPreview = false }: DeployButtonProps) {
+  const t = useContentT();
   const { setup, error: setupError, refresh } = usePublishingReadiness(siteId);
   const [err, setErr] = useState<string | null>(null);
   const { job, setJob, watch, canPublish } = useDeployProgress(siteId, setErr, onDeployed);
@@ -136,22 +139,22 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
       if ('setupRequired' in started) { await refresh(); setJob(before); return; }
       watch(started.jobId);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'The publication could not start.');
+      setErr(e instanceof Error ? e.message : t('content.publish.editor_status.start_failed'));
       setJob(before);
     }
   }
 
   const label = (() => {
-    if (staticPreview && (!job || job.status === 'succeeded' && !upToDate)) return 'Build static preview';
-    if (!job) return pendingDeploy ? 'Publish →' : 'Publish again';
-    if (job.status === 'queued') return 'Queued…';
-    if (job.phase === 'distributing') return 'Distributing…';
-    if (job.status === 'running') { const phase = customerPhase(job); return phase ? `${phase}…` : 'Running…'; }
-    if (job.status === 'succeeded') return upToDate ? 'Published ✓' : pendingDeploy ? 'Publish →' : 'Publish again';
-    return 'Rebuild…';
+    if (staticPreview && (!job || job.status === 'succeeded' && !upToDate)) return t('content.publish.editor_status.build_preview');
+    if (!job) return t(pendingDeploy ? 'content.publish.editor_status.publish_arrow' : 'content.publish.editor_status.publish_again');
+    if (job.status === 'queued') return t('content.publish.editor_status.queued');
+    if (job.phase === 'distributing') return t('content.publish.editor_status.distributing');
+    if (job.status === 'running') { const phase = customerPhase(job); return phase ? `${phase}…` : t('content.publish.editor_status.running'); }
+    if (job.status === 'succeeded') return t(upToDate ? 'content.publish.editor_status.published_done' : pendingDeploy ? 'content.publish.editor_status.publish_arrow' : 'content.publish.editor_status.publish_again');
+    return t('content.publish.editor_status.rebuild');
   })();
   const notice = busy ? customerVerificationNotice(job, siteId) : null;
-  const uploadRecovery = uploadRecoveryText(job);
+  const uploadRecovery = uploadRecoveryText(job, t);
   const queued = busy ? customerQueueNotice(job) : null;
 
   return (
@@ -162,38 +165,38 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
           className={!staticPreview && pendingDeploy && (!job || (job.status === 'succeeded' && !upToDate)) ? 'btn btn--sm' : 'btn btn--secondary btn--sm'}
           onClick={go}
           disabled={busy || upToDate || setup?.ready !== true}
-          title={staticPreview ? 'Build the saved version at the site’s shared static preview address' : upToDate ? 'The live site has your saved content' : pendingDeploy ? 'There are saved changes not yet on the live site' : 'Build and publish the site again'}
+          title={t(staticPreview ? 'content.publish.editor_status.title_preview' : upToDate ? 'content.publish.editor_status.title_up_to_date' : pendingDeploy ? 'content.publish.editor_status.title_pending' : 'content.publish.editor_status.title_again')}
         >
-          {!busy && setup?.ready !== true ? (setup ? 'Publishing setup required' : 'Checking setup…') : label}
+          {!busy && setup?.ready !== true ? t(setup ? 'content.publish.editor_status.setup_required' : 'content.publish.editor_status.checking_setup') : label}
         </button>
         {!staticPreview && <PublishNext job={job} ready={setup?.ready === true} className="btn btn--secondary btn--sm" onPublish={control => void go({ currentTarget: control })} />}
-        {retry && <button type="button" className={retry === 'upload' ? 'btn btn--sm' : 'btn btn--secondary btn--sm'} onClick={() => void retrying.retry(retry)} title={RETRY_TITLE[retry]}>{RETRY_LABEL[retry]}</button>}
+        {retry && <button type="button" className={retry === 'upload' ? 'btn btn--sm' : 'btn btn--secondary btn--sm'} onClick={() => void retrying.retry(retry)} title={retryTitle(retry, t)}>{retryLabel(retry, t)}</button>}
       </div>}
       <div className="deploy-control__details">
         {notice && <VerificationNoticeView notice={notice} className="text-sm" />}
         {queued && <span role="status" className="text-sm">{queued}</span>}
-        {job?.render_report && <span role="status" className="text-sm">{job.render_report.rendered} pages rebuilt · {job.render_report.reused} reused</span>}
-        {job?.phase === 'distributing' && <span role="status" className="text-sm">Distributing… The link will appear automatically when ready.</span>}
+        {job?.render_report && <span role="status" className="text-sm">{t('content.publish.editor_status.render_report', { rendered: job.render_report.rendered, reused: job.render_report.reused })}</span>}
+        {job?.phase === 'distributing' && <span role="status" className="text-sm">{t('content.publish.editor_status.distributing_note')}</span>}
         {busy && uploadRecovery && <span role="status" className="text-sm">{uploadRecovery}</span>}
         {mayPublish && <PublishingRequirements setup={setup} error={setupError} retry={() => { void refresh(); }} />}
-        {!mayPublish && <span className="muted text-sm">{NO_PUBLISH_TEXT}</span>}
+        {!mayPublish && <span className="muted text-sm">{noPublishText(t)}</span>}
         {/* A refused retry leaves one action: publish again (the deploy button is hidden meanwhile). */}
         {retrying.refusal && (
           <div className="deploy-error text-sm" role="alert">
             <p>{retrying.refusal}</p>
-            {mayPublish && <p><button type="button" className="btn btn--sm" onClick={go} disabled={setup?.ready !== true}>Publish again</button></p>}
+            {mayPublish && <p><button type="button" className="btn btn--sm" onClick={go} disabled={setup?.ready !== true}>{t('content.publish.editor_status.publish_again')}</button></p>}
           </div>
         )}
         {err && setup?.ready && !retrying.refusal && (uploadRetry || (mayPublish && uploadMismatch(job)) ? (
           <div className="deploy-error text-sm" role="alert">
-            <p>{uploadRetry ? UPLOAD_RETRY_TEXT : UPLOAD_MISMATCH_TEXT}</p>
-            {uploadRetry && uploadedPartsText(job) && <p className="muted">{uploadedPartsText(job)}</p>}
-            <details><summary>Technical details</summary><p>{err}</p></details>
+            <p>{uploadRetry ? uploadRetryText(t) : uploadMismatchText(t)}</p>
+            {uploadRetry && uploadedPartsText(job, t) && <p className="muted">{uploadedPartsText(job, t)}</p>}
+            <details><summary>{t('content.publish.editor_status.technical_details')}</summary><p>{err}</p></details>
           </div>
         ) : verificationFailed && retry === 'verification' ? (
           <div className="deploy-error text-sm" role="alert">
-            <p>{VERIFICATION_RETRY_TEXT}</p>
-            <details><summary>Technical details</summary><p>{err}</p></details>
+            <p>{verificationRetryText(t)}</p>
+            <details><summary>{t('content.publish.editor_status.technical_details')}</summary><p>{err}</p></details>
           </div>
         ) : <DeployErrorView error={customerDeployError(job, err, siteId)} className="deploy-error text-sm" />)}
         {err && setup?.ready && job?.status === 'failed' && <BuildFailureDetails failure={job.failure} />}

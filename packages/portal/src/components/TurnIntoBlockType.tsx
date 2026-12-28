@@ -1,5 +1,6 @@
 import { useId, useMemo, useState } from 'react';
 import type { Block } from '@typeroll/shared';
+import { useContentT } from './content-i18n';
 import { suggestTypeName, type PropCandidate, type PropPick } from '../lib/block-type-builder';
 
 export interface TurnIntoBlockTypeAction {
@@ -21,7 +22,8 @@ function preview(value: unknown): string {
  * fill in when they place it; everything else stays fixed.
  */
 export default function TurnIntoBlockType({ block, action, onDone }: { block: Block; action: TurnIntoBlockTypeAction; onDone: (label: string) => void }) {
-  const [label, setLabel] = useState(block.name?.trim() || 'New block type');
+  const t = useContentT();
+  const [label, setLabel] = useState(block.name?.trim() || t('content.editor.turn_into.default_name'));
   const [name, setName] = useState<string | null>(null);
   const [rows, setRows] = useState(() => action.candidates.map(candidate => ({ ...candidate, include: true })));
   const [busy, setBusy] = useState(false);
@@ -36,8 +38,8 @@ export default function TurnIntoBlockType({ block, action, onDone }: { block: Bl
     event.preventDefault();
     const picks = rows.filter(row => row.include).map(row => ({ blockId: row.blockId, fieldName: row.field.name, name: row.name.trim(), label: row.label.trim() || row.field.label }));
     const names = picks.map(pick => pick.name);
-    if (names.some(n => !/^[a-z][a-z0-9_]{0,63}$/.test(n))) { setError('Field names are lowercase letters, digits and "_", starting with a letter.'); return; }
-    if (new Set(names).size !== names.length) { setError('Each field needs its own name.'); return; }
+    if (names.some(n => !/^[a-z][a-z0-9_]{0,63}$/.test(n))) { setError(t('content.editor.turn_into.field_names_invalid')); return; }
+    if (new Set(names).size !== names.length) { setError(t('content.editor.turn_into.field_names_unique')); return; }
     setBusy(true);
     setError(null);
     try {
@@ -51,17 +53,17 @@ export default function TurnIntoBlockType({ block, action, onDone }: { block: Bl
   }
 
   return (
-    <form className="turn-into" onSubmit={submit} aria-label="Turn into block type">
-      <p>The block and everything inside it become a new block type for this Site. Its layout and styles stay as they are; people fill in the fields you choose here.</p>
-      <label htmlFor={labelId} className="turn-into__label">Block type name</label>
+    <form className="turn-into" onSubmit={submit} aria-label={t('content.editor.turn_into.form_label')}>
+      <p>{t('content.editor.turn_into.intro')}</p>
+      <label htmlFor={labelId} className="turn-into__label">{t('content.editor.turn_into.name')}</label>
       <input id={labelId} className="turn-into__input" value={label} required maxLength={120} onChange={e => setLabel(e.target.value)} />
-      <label htmlFor={nameId} className="turn-into__label">Name used by the API and agents</label>
+      <label htmlFor={nameId} className="turn-into__label">{t('content.editor.turn_into.api_name')}</label>
       <input id={nameId} className="turn-into__input" value={typeName} required pattern="[a-z0-9][a-z0-9_\-]{0,63}" spellCheck={false}
         onChange={e => setName(e.target.value)} aria-describedby={`${nameId}-help`} />
-      <p id={`${nameId}-help`} className="turn-into__help">Lowercase letters, digits, "-" and "_". It cannot change later.</p>
+      <p id={`${nameId}-help`} className="turn-into__help">{t('content.editor.turn_into.api_name_help')}</p>
       <fieldset className="turn-into__fields">
-        <legend>Fields people can edit</legend>
-        {rows.length === 0 && <p className="turn-into__help">These blocks have no text, links or images to offer as fields. The block type will have no fields; its content stays fixed.</p>}
+        <legend>{t('content.editor.turn_into.fields')}</legend>
+        {rows.length === 0 && <p className="turn-into__help">{t('content.editor.turn_into.no_fields')}</p>}
         {rows.map((row, index) => (
           <div key={`${row.blockId}:${row.field.name}`} className="turn-into__row">
             <label className="turn-into__check">
@@ -69,15 +71,15 @@ export default function TurnIntoBlockType({ block, action, onDone }: { block: Bl
               <span><strong>{row.blockLabel}</strong> · {row.field.label}<span className="turn-into__value">{preview(row.value)}</span></span>
             </label>
             {row.include && <div className="turn-into__pair">
-              <label>Field label<input className="turn-into__input" value={row.label} onChange={e => update(index, { label: e.target.value })} /></label>
-              <label>Field name<input className="turn-into__input" value={row.name} spellCheck={false} onChange={e => update(index, { name: e.target.value })} /></label>
+              <label>{t('content.editor.turn_into.field_label')}<input className="turn-into__input" value={row.label} onChange={e => update(index, { label: e.target.value })} /></label>
+              <label>{t('content.editor.turn_into.field_name')}<input className="turn-into__input" value={row.name} spellCheck={false} onChange={e => update(index, { name: e.target.value })} /></label>
             </div>}
           </div>
         ))}
-        <p className="turn-into__help">Unticked values stay fixed in the block type, the same on every page.</p>
+        <p className="turn-into__help">{t('content.editor.turn_into.unticked')}</p>
       </fieldset>
       {error && <p role="alert" className="turn-into__error">{error}</p>}
-      <button type="submit" className="btn" disabled={busy || !label.trim()}>{busy ? 'Creating…' : 'Create block type'}</button>
+      <button type="submit" className="btn" disabled={busy || !label.trim()}>{t(busy ? 'content.common.creating' : 'content.editor.turn_into.create')}</button>
       <style>{`
 .turn-into { display: grid; gap: 6px; margin-top: .75rem; }
 .turn-into > p, .turn-into__help { font-size: .8rem; color: #d4d4d8; margin: 0; }

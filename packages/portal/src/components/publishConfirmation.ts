@@ -6,54 +6,55 @@
  */
 import type { PublicationTargetsView } from './liveDomainConfirmation';
 import type { ConfirmationText } from '../lib/confirm-dialog';
+import { ENGLISH, type CoreT } from './publishing-text';
+
+/** Cancel in the reader's language; the dialog's own English word without one. */
+const cancelIn = (t: CoreT): { cancelLabel?: string } => (t === ENGLISH ? {} : { cancelLabel: t('core.common.cancel') });
 
 const hostOf = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '');
 
 /** What a publication of the saved site does, for its targets as the publishing check reported them. */
-export function publicationConfirmation(publication: PublicationTargetsView | null | undefined): ConfirmationText {
-  const keepWorking = 'Typeroll builds the site from its saved content, which takes a few minutes. You can keep working meanwhile; edits that are not saved are not included.';
+export function publicationConfirmation(publication: PublicationTargetsView | null | undefined, t: CoreT = ENGLISH): ConfirmationText {
+  const keepWorking = t('core.publish.keep_working');
+  const and = ` ${t('core.publish.and')} `;
   if (publication?.production && publication.live_domains.length) {
     const live = publication.live_domains.map(hostOf);
     const others = publication.targets.filter(target => !publication.live_domains.includes(target)).map(hostOf);
     return {
-      title: `Publish to your live website ${live.join(', ')}?`,
+      title: t('core.publish.live.title', { domains: live.join(', ') }),
       body: [
-        `Visitors of ${live.join(' and ')} see the saved content as soon as the publication finishes.${others.length ? ` It also updates ${others.join(' and ')}.` : ''}`,
+        others.length ? t('core.publish.live.body_also', { domains: live.join(and), others: others.join(and) }) : t('core.publish.live.body', { domains: live.join(and) }),
         keepWorking,
       ],
-      confirmLabel: `Publish to ${live[0]}`,
+      confirmLabel: t('core.publish.live.confirm', { domain: live[0]! }),
       live: true,
+      ...cancelIn(t),
     };
   }
   const address = publication?.targets[0] ? hostOf(publication.targets[0]) : null;
   if (address && /^preview-site-[a-f0-9]{16}\./.test(address)) {
     return {
-      title: 'Build the static preview?',
-      body: [
-        `${address} will show this saved version. This build replaces the previous static preview at the same address.`,
-        keepWorking,
-      ],
-      confirmLabel: 'Build static preview',
+      title: t('core.publish.preview.title'),
+      body: [t('core.publish.preview.body', { address }), keepWorking],
+      confirmLabel: t('core.publish.preview.confirm'),
+      ...cancelIn(t),
     };
   }
   return {
-    title: 'Publish the site?',
-    body: [
-      address
-        ? `The site is published at its test address ${address}. This is not a live website yet: only people who have the address see it.`
-        : 'The site is published with its saved content.',
-      keepWorking,
-    ],
-    confirmLabel: 'Publish',
+    title: t('core.publish.test.title'),
+    body: [address ? t('core.publish.test.body_address', { address }) : t('core.publish.test.body'), keepWorking],
+    confirmLabel: t('core.publish.test.confirm'),
+    ...cancelIn(t),
   };
 }
 
 /** The question when the server reports edits that are not saved. */
-export function unsavedConfirmation(unsaved: Array<{ kind: string; id: string }>): ConfirmationText {
+export function unsavedConfirmation(unsaved: Array<{ kind: string; id: string }>, t: CoreT = ENGLISH): ConfirmationText {
   return {
-    title: 'Publish without your unsaved edits?',
-    body: ['These edits are not saved, so this publication leaves them out. They stay where they are; save them and publish again to include them.'],
+    title: t('core.publish.unsaved.title'),
+    body: [t('core.publish.unsaved.body')],
     items: unsaved.map(target => `${target.kind}: ${target.id}`),
-    confirmLabel: 'Publish saved content',
+    confirmLabel: t('core.publish.unsaved.confirm'),
+    ...cancelIn(t),
   };
 }

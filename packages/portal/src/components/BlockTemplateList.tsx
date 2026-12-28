@@ -4,7 +4,9 @@ import { groupBlockTemplates, importedFromLabel, templateKindLabel } from './blo
 import { collectionApi, collectionPageHref, templateSaveKind } from './collection-model';
 import { packageApiError } from './package-import-model';
 import { TemplateDesignFindings, type TemplateDesignFindingView } from './TemplateDesignFindings';
-import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
+import { confirmInPage } from '../lib/confirm-dialog';
+import { useContentT, withContentLabels } from './content-i18n';
+import { dangerQuestion, rich } from './template-rich-text';
 
 interface Props {
   siteId: string;
@@ -17,7 +19,8 @@ interface Props {
 }
 
 /** The site's block templates: rename, describe, delete or save to the organization collection. Templates are saved from a block in the page editor. */
-export default function BlockTemplateList({ siteId, initial, canEdit, canUseCollection = false, findings: initialFindings = {} }: Props) {
+function BlockTemplateList({ siteId, initial, canEdit, canUseCollection = false, findings: initialFindings = {} }: Props) {
+  const t = useContentT();
   const [templates, setTemplates] = useState(initial);
   const [findings, setFindings] = useState(initialFindings);
   const [editing, setEditing] = useState<string | null>(null);
@@ -37,40 +40,39 @@ export default function BlockTemplateList({ siteId, initial, canEdit, canUseColl
       if (!res.ok || !body?.entry) { setMessage(packageApiError(body, res.status, 'Saving to the collection').message); return; }
       setSavedTo(body.entry.name ?? template.name);
     } catch (caught) {
-      setMessage(caught instanceof Error ? caught.message : 'Saving to the collection failed.');
+      setMessage(caught instanceof Error ? caught.message : t('content.partials.block_templates.collection_failed'));
     } finally { setBusy(null); }
   }
 
   async function save(id: string) {
     const res = await fetch(`/api/sites/${siteId}/block-templates/${encodeURIComponent(id)}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, description }) });
     const body = await res.json().catch(() => ({})) as { block_template?: BlockTemplate; design_findings?: TemplateDesignFindingView[]; error?: string };
-    if (!res.ok || !body.block_template) { setMessage(body.error ?? 'Could not save'); return; }
-    setTemplates(list => list.map(t => t.id === id ? body.block_template! : t));
+    if (!res.ok || !body.block_template) { setMessage(body.error ?? t('content.partials.block_templates.save_failed')); return; }
+    setTemplates(list => list.map(item => item.id === id ? body.block_template! : item));
     if (body.design_findings) setFindings(all => ({ ...all, [id]: body.design_findings! }));
     setEditing(null);
-    setMessage('Saved');
+    setMessage(t('content.common.saved'));
   }
 
   async function remove(template: BlockTemplate) {
-    if (!await confirmInPage(dangerConfirmation(`Delete the template “${template.name}”?`, 'Pages that already use a copy keep it.', 'Delete template'))) return;
+    if (!await confirmInPage(dangerQuestion(t, t('content.partials.block_templates.delete_title', { name: template.name }), t('content.partials.block_templates.delete_body'), t('content.partials.block_templates.delete_confirm')))) return;
     const res = await fetch(`/api/sites/${siteId}/block-templates/${encodeURIComponent(template.id)}`, { method: 'DELETE' });
-    if (!res.ok) { setMessage('Could not delete'); return; }
-    setTemplates(list => list.filter(t => t.id !== template.id));
-    setMessage('Deleted');
+    if (!res.ok) { setMessage(t('content.partials.block_templates.delete_failed')); return; }
+    setTemplates(list => list.filter(item => item.id !== template.id));
+    setMessage(t('content.partials.block_templates.deleted'));
   }
 
   if (!templates.length) {
     return <div className="card gb-empty"><p style={{ maxWidth: 560, margin: '0 auto' }}>
-      No templates yet. In the page editor, select a section and choose <strong>Save as template</strong>. Inserting a template
-      copies its blocks into the page, so each page can then change its copy. Or import a template pack on the <a href={`/app/sites/${siteId}/packages`}>Packages</a> page.
+      {rich(t('content.partials.block_templates.empty'), { a: children => <a href={`/app/sites/${siteId}/packages`}>{children}</a> })}
     </p></div>;
   }
   const groups = groupBlockTemplates(templates);
   const card = (template: BlockTemplate) => editing === template.id ? (
     <div key={template.id} className="card gb-card" style={{ display: 'grid', gap: '.5rem' }}>
-      <label>Name<input value={name} onChange={e => setName(e.target.value)} /></label>
-      <label>When to use it<input value={description} onChange={e => setDescription(e.target.value)} /></label>
-      <div className="row"><button type="button" className="btn" onClick={() => void save(template.id)}>Save</button><button type="button" className="btn btn--secondary" onClick={() => setEditing(null)}>Cancel</button></div>
+      <label>{t('content.common.name')}<input value={name} onChange={e => setName(e.target.value)} /></label>
+      <label>{t('content.partials.block_templates.when_to_use')}<input value={description} onChange={e => setDescription(e.target.value)} /></label>
+      <div className="row"><button type="button" className="btn" onClick={() => void save(template.id)}>{t('content.common.save')}</button><button type="button" className="btn btn--secondary" onClick={() => setEditing(null)}>{t('content.common.cancel')}</button></div>
     </div>
   ) : (
     <div key={template.id} className="card gb-card">
@@ -79,17 +81,17 @@ export default function BlockTemplateList({ siteId, initial, canEdit, canUseColl
         : <div className="gb-card__icon" aria-hidden="true">⧉</div>}
       <h3 className="gb-card__title">{template.name}{templateKindLabel(template) && <span className="gb-card__kind">{templateKindLabel(template)}</span>}</h3>
       {template.description && <p className="text-sm gb-card__meta">{template.description}</p>}
-      <p className="text-sm gb-card__meta">{template.blocks.length} {template.blocks.length === 1 ? 'block' : 'blocks'} · <code className="inline-code">{template.id}</code></p>
-      {importedFromLabel(template) && <p className="text-sm muted gb-card__meta" title={template.imported_from?.author ? `By ${template.imported_from.author}` : undefined}>{importedFromLabel(template)}</p>}
+      <p className="text-sm gb-card__meta">{t('content.partials.block_templates.block_count', { count: template.blocks.length })} · <code className="inline-code">{template.id}</code></p>
+      {importedFromLabel(template) && <p className="text-sm muted gb-card__meta" title={template.imported_from?.author ? t('content.partials.block_templates.by_author', { author: template.imported_from.author }) : undefined}>{importedFromLabel(template)}</p>}
       {findings[template.id]?.length ? <details className="text-sm gb-card__meta">
-        <summary>{findings[template.id].length === 1 ? '1 hard-coded value' : `${findings[template.id].length} hard-coded values`}</summary>
+        <summary>{t('content.partials.design.count', { count: findings[template.id].length })}</summary>
         <TemplateDesignFindings siteId={siteId} template={template} findings={findings[template.id]} canEdit={canEdit}
-          onSaved={(result) => { setTemplates(list => list.map(t => t.id === result.template.id ? result.template : t)); setFindings(all => ({ ...all, [result.template.id]: result.findings })); setMessage(result.findings.length ? 'Saved' : `Saved: “${result.template.name}” now follows the site’s design.`); }} />
+          onSaved={(result) => { setTemplates(list => list.map(item => item.id === result.template.id ? result.template : item)); setFindings(all => ({ ...all, [result.template.id]: result.findings })); setMessage(result.findings.length ? t('content.common.saved') : t('content.partials.block_templates.follows_design', { name: result.template.name })); }} />
       </details> : null}
       {canEdit && <div className="row" style={{ marginTop: '.5rem' }}>
-        <button type="button" className="btn btn--secondary" onClick={() => { setEditing(template.id); setName(template.name); setDescription(template.description ?? ''); }}>Rename</button>
-        <button type="button" className="btn btn--secondary" onClick={() => void remove(template)}>Delete</button>
-        {canUseCollection && <button type="button" className="btn btn--secondary" disabled={busy !== null} onClick={() => void saveToCollection(template)}>{busy === template.id ? 'Saving…' : 'Save to collection'}</button>}
+        <button type="button" className="btn btn--secondary" onClick={() => { setEditing(template.id); setName(template.name); setDescription(template.description ?? ''); }}>{t('content.common.rename')}</button>
+        <button type="button" className="btn btn--secondary" onClick={() => void remove(template)}>{t('content.common.delete')}</button>
+        {canUseCollection && <button type="button" className="btn btn--secondary" disabled={busy !== null} onClick={() => void saveToCollection(template)}>{busy === template.id ? t('content.common.saving') : t('content.partials.block_templates.save_to_collection')}</button>}
       </div>}
     </div>
   );
@@ -97,10 +99,10 @@ export default function BlockTemplateList({ siteId, initial, canEdit, canUseColl
   return (
     <div className="stack">
       {message && <p role="status" style={{ margin: 0 }}>{message}</p>}
-      {savedTo && <p role="status" style={{ margin: 0 }}>Saved “{savedTo}” to the organization’s <a href={collectionPageHref(siteId)}>collection</a>, with the styles it uses. Insert it into any of the organization’s sites.</p>}
+      {savedTo && <p role="status" style={{ margin: 0 }}>{rich(t('content.partials.block_templates.saved_to_collection', { name: savedTo }), { a: children => <a href={collectionPageHref(siteId)}>{children}</a> })}</p>}
       {groups.map(group => (
         <div key={group.category ?? ''}>
-          {categorized && <h3 className="gb-category">{group.category ?? 'Other'}</h3>}
+          {categorized && <h3 className="gb-category">{group.category ?? t('content.partials.block_templates.uncategorized')}</h3>}
           <div className="gb-grid">{group.templates.map(card)}</div>
         </div>
       ))}
@@ -108,6 +110,8 @@ export default function BlockTemplateList({ siteId, initial, canEdit, canUseColl
     </div>
   );
 }
+
+export default withContentLabels(BlockTemplateList);
 
 const BLOCK_TEMPLATE_LIST_CSS = `
 .gb-card__preview { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; background: var(--color-bg); }

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { contentTypeAllowsTemplate, countBlockH1s, isRepeatedPageTitle, pageBodyH1s, resolveTemplateH1Conflict, type Block, type ContentType, type PageTemplate } from '@typeroll/shared';
 import { ExternalLink } from 'lucide-react';
+import { englishContent, useContentT, type ContentT } from './content-i18n';
 
 interface Props {
   siteId: string;
@@ -23,7 +24,7 @@ interface Props {
  * the button text for the one-step fix: a heading that only repeats the title
  * is removed, any other H1 becomes an H2. Null when nothing clashes.
  */
-export function templateHeadingConflict(template: Pick<PageTemplate, 'blocks'> | undefined, blocks: Block[] | undefined, title: string): { headings: string[]; action: string } | null {
+export function templateHeadingConflict(template: Pick<PageTemplate, 'blocks'> | undefined, blocks: Block[] | undefined, title: string, t: ContentT = englishContent): { headings: string[]; action: string } | null {
   if (!template || !blocks || !countBlockH1s(template.blocks ?? [])) return null;
   const h1s = pageBodyH1s(blocks);
   if (!h1s.length) return null;
@@ -31,12 +32,13 @@ export function templateHeadingConflict(template: Pick<PageTemplate, 'blocks'> |
   const walk = (list: Block[]) => { for (const block of list) { if (isRepeatedPageTitle(block, title)) repeated.add(block.id); walk(block.children ?? []); for (const slot of block.slots ?? []) walk(slot); } };
   walk(blocks);
   const removed = h1s.filter(h1 => repeated.has(h1.block_id)).length;
-  const action = removed === h1s.length ? (removed === 1 ? 'Remove the repeated title' : 'Remove the repeated titles')
-    : removed ? 'Remove the repeated title, change the rest to H2' : 'Change to H2';
-  return { headings: h1s.map(h1 => h1.text ? `“${h1.text}”` : h1.type === 'template/page_title' ? 'the Page title block' : 'an H1 in the HTML'), action };
+  const action = t(removed === h1s.length ? (removed === 1 ? 'content.editor.template_picker.remove_title' : 'content.editor.template_picker.remove_titles')
+    : removed ? 'content.editor.template_picker.remove_and_change' : 'content.editor.template_picker.change_h2');
+  return { headings: h1s.map(h1 => h1.text ? `“${h1.text}”` : t(h1.type === 'template/page_title' ? 'content.editor.template_picker.title_block' : 'content.editor.template_picker.html_h1')), action };
 }
 
 export default function TemplatePicker({ siteId, currentTemplate, contentType = 'page', defaultTemplate, onChange, blocks, pageTitle = '', onFixHeadings }: Props) {
+  const t = useContentT();
   const [templates, setTemplates] = useState<PageTemplate[]>([]);
   const [allTemplates, setAllTemplates] = useState<PageTemplate[]>([]);
   const [selected, setSelected] = useState<string>(currentTemplate ?? '');
@@ -49,7 +51,7 @@ export default function TemplatePicker({ siteId, currentTemplate, contentType = 
     setLoading(true); setError(null);
     Promise.all([fetch(`/api/sites/${siteId}/templates`, { signal: controller.signal }), fetch(`/api/sites/${siteId}/content-types`, { signal: controller.signal })])
       .then(async ([templates, types]) => {
-        if (!templates.ok || !types.ok) throw new Error('Could not load template choices. Reload and try again.');
+        if (!templates.ok || !types.ok) throw new Error(t('content.editor.template_picker.load_failed'));
         return Promise.all([templates.json(), types.json()]);
       })
       .then(([data, definitions]) => {
@@ -64,54 +66,53 @@ export default function TemplatePicker({ siteId, currentTemplate, contentType = 
   useEffect(() => { setSelected(currentTemplate ?? ''); }, [currentTemplate]);
   // The template the page uses: its own choice, else the content type's default.
   const effectiveId = selected || type?.template || defaultTemplate;
-  const conflict = onFixHeadings ? templateHeadingConflict(allTemplates.find(template => template.id === effectiveId), blocks, pageTitle) : null;
+  const conflict = onFixHeadings ? templateHeadingConflict(allTemplates.find(template => template.id === effectiveId), blocks, pageTitle, t) : null;
 
   return (
     <div style={shell}>
       <div style={header}>
-        <strong style={headerLabel}>Template</strong>
+        <strong style={headerLabel}>{t('content.editor.template_picker.heading')}</strong>
         <a
           href={`/app/sites/${siteId}/templates`}
           target="_blank"
           rel="noopener"
           style={extLink}
-          title="Open the template list"
+          title={t('content.editor.template_picker.open_list')}
         >
           <ExternalLink size={11} />
         </a>
       </div>
-      {loading ? <p style={muted}>Loading templates…</p> : error ? <p role="alert" style={errorMsg}>{error}</p> : (
+      {loading ? <p style={muted}>{t('content.editor.template_picker.loading')}</p> : error ? <p role="alert" style={errorMsg}>{error}</p> : (
         <>
           <select
-            aria-label="Page template"
+            aria-label={t('content.editor.template_picker.select_label')}
             value={selected}
             disabled={loading}
             onChange={(e) => { setSelected(e.target.value); onChange(e.target.value); }}
             style={selectInput}
           >
-            <option value="">{(type?.template || defaultTemplate) ? "Use content type’s default template" : "No default template"}</option>
-            {selected && !templates.some(template => template.id === selected) && <option value={selected} disabled>Current template unavailable — choose another</option>}
-            {templates.map((t) => (
-              <option key={t.id} value={t.id}>{t.label}</option>
+            <option value="">{t((type?.template || defaultTemplate) ? 'content.editor.template_picker.use_default' : 'content.editor.template_picker.no_default')}</option>
+            {selected && !templates.some(template => template.id === selected) && <option value={selected} disabled>{t('content.editor.template_picker.unavailable')}</option>}
+            {templates.map((template) => (
+              <option key={template.id} value={template.id}>{template.label}</option>
             ))}
           </select>
           {selected && (
             <p style={muted}>
-              The page's own blocks appear where the template's Page content block is.
+              {t('content.editor.template_picker.where')}
             </p>
           )}
           {conflict && (
             <div role="status" data-template-heading-conflict style={conflictBox}>
               <p style={{ margin: 0 }}>
-                This template shows the page title as the main heading (H1), and a page has only one H1.
-                The page's own H1 {conflict.headings.length === 1 ? 'heading' : 'headings'} {conflict.headings.join(', ')} must go or become H2 before the page can be saved.
+                {t('content.editor.template_picker.conflict', { count: conflict.headings.length, headings: conflict.headings.join(', ') })}
               </p>
               <button type="button" className="btn btn--secondary" style={fixButton} onClick={() => onFixHeadings!(resolveTemplateH1Conflict(blocks ?? [], pageTitle))}>{conflict.action}</button>
             </div>
           )}
         </>
       )}
-      <p style={muted}>Save the page to apply this choice. Choosing the default follows future changes to the content type’s template.</p>
+      <p style={muted}>{t('content.editor.template_picker.apply_note')}</p>
     </div>
   );
 }

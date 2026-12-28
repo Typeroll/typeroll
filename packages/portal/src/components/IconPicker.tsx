@@ -1,5 +1,6 @@
 import { useId, useMemo, useState } from 'react';
 import { CORE_ICON_NAMES, renderIconHtml } from '@typeroll/shared';
+import { useContentT } from './content-i18n';
 
 /**
  * A searchable grid of the core icons for `icon` fields. The stored value is
@@ -12,6 +13,7 @@ export default function IconPicker({ id, value, onChange, label }: {
   onChange: (value: string | undefined) => void;
   label: string;
 }) {
+  const t = useContentT();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const panelId = useId();
@@ -27,19 +29,19 @@ export default function IconPicker({ id, value, onChange, label }: {
         <span className="icon-picker__swatch" aria-hidden="true"
           // Core icons are static SVG from the shared set; other values are escaped by renderIconHtml.
           dangerouslySetInnerHTML={{ __html: value ? renderIconHtml(value) : '' }} />
-        <span className="icon-picker__name">{value ? (known ? value : `${value} (not a core icon)`) : 'No icon'}</span>
+        <span className="icon-picker__name">{value ? (known ? value : t('content.fields.icon.not_core', { name: value })) : t('content.fields.icon.none')}</span>
         <button id={id} type="button" className="icon-picker__btn" aria-expanded={open} aria-controls={panelId}
-          aria-label={`${open ? 'Close' : 'Choose'} icon for ${label}`} onClick={() => setOpen(o => !o)}>
-          {open ? 'Close' : 'Choose icon'}
+          aria-label={open ? t('content.fields.icon.close_aria', { label }) : t('content.fields.icon.choose_aria', { label })} onClick={() => setOpen(o => !o)}>
+          {open ? t('content.common.close') : t('content.fields.icon.choose')}
         </button>
-        {value && <button type="button" className="icon-picker__btn" aria-label={`Remove icon from ${label}`} onClick={() => onChange(undefined)}>Remove</button>}
+        {value && <button type="button" className="icon-picker__btn" aria-label={t('content.fields.icon.remove_aria', { label })} onClick={() => onChange(undefined)}>{t('content.common.remove')}</button>}
       </div>
       {open && (
         <div id={panelId} className="icon-picker__panel">
-          <input type="search" className="icon-picker__search" aria-label={`Search icons for ${label}`} placeholder="Search icons…"
+          <input type="search" className="icon-picker__search" aria-label={t('content.fields.icon.search_aria', { label })} placeholder={t('content.fields.icon.search_placeholder')}
             value={query} autoFocus onChange={e => setQuery(e.target.value)} />
-          <p className="icon-picker__count" aria-live="polite">{matches.length} {matches.length === 1 ? 'icon' : 'icons'}</p>
-          <div className="icon-picker__grid" role="group" aria-label="Icons">
+          <p className="icon-picker__count" aria-live="polite">{t('content.fields.icon.count', { count: matches.length })}</p>
+          <div className="icon-picker__grid" role="group" aria-label={t('content.fields.icon.grid_aria')}>
             {matches.map(name => (
               <button key={name} type="button" className="icon-picker__icon" title={name} aria-label={name} aria-pressed={name === value}
                 onClick={() => { onChange(name); setOpen(false); setQuery(''); }}

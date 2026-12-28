@@ -73,8 +73,8 @@ describe('the onboarding page', () => {
   const page = readFileSync(new URL('../../pages/onboarding.astro', import.meta.url), 'utf8');
   it('offers only joining when the installation is by invitation', () => {
     const byInvitation = page.slice(page.indexOf('byInvitation ? ('), page.lastIndexOf(') : ('));
-    expect(byInvitation).toContain('This installation is by invitation');
-    expect(byInvitation).toContain('<OnboardingForm client:load next={next} joinOnly />');
+    expect(byInvitation).toContain("t('core.onboarding.invitation_heading')");
+    expect(byInvitation).toContain('<OnboardingForm client:load next={next} joinOnly labels={formLabels} />');
     expect(page).toContain('const byInvitation = !managed && !await organizationCreationOpen();');
   });
 });

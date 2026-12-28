@@ -26,10 +26,12 @@ import {
 } from '../lib/block-type-builder';
 import type { BlockTypeUsage } from '../lib/block-type-usage';
 import type { BlockTypeImpact, ImpactUsage } from '../lib/block-type-migration';
-import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
+import { confirmInPage } from '../lib/confirm-dialog';
+import { useContentT, type ContentKey } from './content-i18n';
+import { dangerQuestion, rich } from './template-rich-text';
 
 type Tab = 'fields' | 'blocks' | 'markup' | 'css' | 'preview' | 'usage' | 'json';
-const CATEGORIES = [['content', 'Content'], ['layout', 'Layout'], ['media', 'Media'], ['custom', 'Custom']] as const;
+const CATEGORIES = ['content', 'layout', 'media', 'custom'] as const;
 
 interface Props {
   siteId: string;
@@ -65,10 +67,6 @@ function tabFor(path: string): Tab | null {
   return null;
 }
 
-const USAGE_KIND_LABELS: Record<ImpactUsage['kind'], string> = {
-  page: 'Page', page_draft: 'Page draft', page_template: 'Page template', partial: 'Global block', partial_draft: 'Global block draft',
-  block_template: 'Block template', block_type: 'Block type',
-};
 
 function usageHref(siteId: string, usage: ImpactUsage): string | null {
   const id = encodeURIComponent(usage.id);
@@ -80,6 +78,7 @@ function usageHref(siteId: string, usage: ImpactUsage): string | null {
 }
 
 export default function BlockTypeEditor({ siteId, saved, initial, registry, renderVersion, notice, onSaved, onDeleted }: Props) {
+  const t = useContentT();
   const isNew = !saved;
   const [draft, setDraft] = useState<Partial<BlockType>>(() => structuredClone(saved ?? initial));
   const mode = blockTypeMode(draft);
@@ -156,7 +155,7 @@ export default function BlockTypeEditor({ siteId, saved, initial, registry, rend
         setProblems(report.problems ?? []);
         const blocking = (report.problems ?? []).filter(problem => problem.severity === 'error');
         if (blocking.length) {
-          setStatus({ kind: 'error', message: `Fix ${blocking.length} ${blocking.length === 1 ? 'error' : 'errors'} before saving.` });
+          setStatus({ kind: 'error', message: t('content.block_types.editor.fix_errors', { count: blocking.length }) });
           const first = tabFor(blocking[0]!.path);
           if (first && (first !== 'blocks' || mode === 'composed') && (first !== 'markup' || mode === 'template')) setTab(first);
           return;
@@ -172,7 +171,7 @@ export default function BlockTypeEditor({ siteId, saved, initial, registry, rend
         const report = body.impact as BlockTypeImpact;
         const changes = schemaChanges(saved.schema ?? [], (draft.schema ?? []) as FieldDefinition[]);
         setImpact({
-          error: String(body.error ?? 'This change affects blocks already placed.'),
+          error: String(body.error ?? t('content.block_types.impact.affects_placed')),
           usages: report.usages ?? [],
           removed: report.removed ?? changes.removed,
           retyped: (report.retyped ?? []).map(entry => entry.path),
@@ -186,13 +185,13 @@ export default function BlockTypeEditor({ siteId, saved, initial, registry, rend
       }
       if (!res.ok) {
         if (Array.isArray(body.problems)) setProblems(body.problems as BlockTypeProblem[]);
-        throw new Error(String(body.error ?? `Save failed (${res.status})`));
+        throw new Error(String(body.error ?? t('content.block_types.editor.save_failed', { status: res.status })));
       }
       const result = body as { block_type?: BlockType; warnings?: BlockTypeProblem[]; impact?: BlockTypeImpact };
-      if (!result.block_type) throw new Error('The server did not return the saved block type.');
+      if (!result.block_type) throw new Error(t('content.block_types.editor.no_saved_type'));
       setImpact(null);
-      const moved = result.impact?.renamed?.length ? ` Moved the data of ${result.impact.renamed.length} renamed ${result.impact.renamed.length === 1 ? 'field' : 'fields'}.` : '';
-      setStatus({ kind: 'saved', message: isNew ? 'Created. Add it to pages from the block library.' : `Saved. Pages using it show the change; the live site updates at the next deploy.${moved}` });
+      const moved = result.impact?.renamed?.length ? ` ${t('content.block_types.editor.moved_data', { count: result.impact.renamed.length })}` : '';
+      setStatus({ kind: 'saved', message: isNew ? t('content.block_types.editor.created') : `${t('content.block_types.editor.saved')}${moved}` });
       if (result.warnings) setProblems(result.warnings);
       onSaved(result.block_type);
       if (!isNew) announceSaved();
@@ -202,23 +201,23 @@ export default function BlockTypeEditor({ siteId, saved, initial, registry, rend
   }
 
   async function remove() {
-    if (!saved || !await confirmInPage(dangerConfirmation(`Delete the block type “${saved.label}”?`, 'This cannot be undone.', 'Delete block type'))) return;
+    if (!saved || !await confirmInPage(dangerQuestion(t, t('content.block_types.editor.delete_title', { label: saved.label }), t('content.block_types.editor.delete_body'), t('content.block_types.editor.delete_confirm')))) return;
     const res = await fetch(`/api/sites/${siteId}/blocks/types?id=${encodeURIComponent(saved.id)}`, { method: 'DELETE' });
     const body = await res.json().catch(() => ({})) as { error?: string };
     if (res.ok) onDeleted(saved.id);
-    else setStatus({ kind: 'error', message: body.error ?? `Delete failed (${res.status})` });
+    else setStatus({ kind: 'error', message: body.error ?? t('content.block_types.editor.delete_failed', { status: res.status }) });
   }
 
   function applyJson() {
     try {
       const parsed = JSON.parse(jsonText) as unknown;
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('The definition must be a JSON object.');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(t('content.block_types.json.must_be_object'));
       const next = parsed as Partial<BlockType>;
-      if (saved && next.name !== undefined && next.name !== saved.name) throw new Error('A block type cannot be renamed. Create a new one instead.');
+      if (saved && next.name !== undefined && next.name !== saved.name) throw new Error(t('content.block_types.json.no_rename'));
       setDraft({ ...(saved ? { id: saved.id, origin: saved.origin, created_at: saved.created_at } : {}), ...next });
       if (next.script) setJsEnabled(true);
       setJsonError(null);
-      setStatus({ kind: 'idle', message: 'JSON applied. Save to keep it.' });
+      setStatus({ kind: 'idle', message: t('content.block_types.json.applied') });
     } catch (e) {
       setJsonError((e as Error).message);
     }
@@ -233,46 +232,48 @@ export default function BlockTypeEditor({ siteId, saved, initial, registry, rend
   }, [registry, draft.name, saved?.id]);
   const cssHints = mode === 'composed' ? compositionCssHints(draft.composition ?? [], registry) : templateCssHints(draft.template ?? '');
   const tabs: Array<[Tab, string]> = [
-    ['fields', 'Fields'],
-    mode === 'composed' ? ['blocks', 'Blocks'] : ['markup', 'Markup'],
-    ['css', 'CSS'], ['preview', 'Preview'], ['usage', 'Usage'], ['json', 'JSON'],
+    ['fields', t('content.block_types.tab.fields')],
+    mode === 'composed' ? ['blocks', t('content.block_types.tab.blocks')] : ['markup', t('content.block_types.tab.markup')],
+    ['css', 'CSS'], ['preview', t('content.common.preview')], ['usage', t('content.block_types.tab.usage')], ['json', 'JSON'],
   ];
+  const modeLabel = mode === 'composed' ? t('content.block_types.mode.composed') : t('content.block_types.mode.template');
+  const statusText = (status: string) => ['draft', 'published', 'scheduled'].includes(status) ? t(`content.block_types.status.${status}` as ContentKey) : status;
 
   return (
     <div className="bb-shell">
       <header className="bb-header">
         <div>
-          <h2>{draft.label || (isNew ? 'New block type' : saved!.label)}</h2>
-          <p>{isNew ? 'Not saved yet.' : <>Name <code>{saved!.id}</code></>} · {mode === 'composed' ? 'Built from blocks' : 'Own markup'}</p>
+          <h2>{draft.label || (isNew ? t('content.block_types.manager.new') : saved!.label)}</h2>
+          <p>{isNew ? t('content.block_types.editor.not_saved') : rich(t('content.block_types.editor.name_is', { name: saved!.id }))} · {modeLabel}</p>
         </div>
         <div className="bb-actions">
-          {status.kind === 'saving' && <span className="bb-status" role="status">Saving…</span>}
+          {status.kind === 'saving' && <span className="bb-status" role="status">{t('content.common.saving')}</span>}
           {status.kind === 'saved' && <span className="bb-status bb-status--ok" role="status">{status.message}</span>}
           {status.kind === 'error' && <span className="bb-status bb-status--error" role="alert">{status.message}</span>}
           {status.kind === 'idle' && status.message && <span className="bb-status" role="status">{status.message}</span>}
-          {!isNew && <button type="button" className="bb-btn bb-btn--danger" onClick={() => void remove()}><Trash2 size={14} aria-hidden="true" /> Delete</button>}
-          <button type="button" className="bb-btn bb-btn--primary" disabled={status.kind === 'saving'} onClick={() => void save()}><Save size={14} aria-hidden="true" /> {isNew ? 'Create block type' : 'Save'}</button>
+          {!isNew && <button type="button" className="bb-btn bb-btn--danger" onClick={() => void remove()}><Trash2 size={14} aria-hidden="true" /> {t('content.common.delete')}</button>}
+          <button type="button" className="bb-btn bb-btn--primary" disabled={status.kind === 'saving'} onClick={() => void save()}><Save size={14} aria-hidden="true" /> {isNew ? t('content.block_types.editor.create') : t('content.common.save')}</button>
         </div>
       </header>
 
       {impact && saved && (
         <section className="bb-impact" aria-labelledby="bb-impact-title">
-          <h3 id="bb-impact-title"><AlertTriangle size={16} aria-hidden="true" style={{ display: 'inline', verticalAlign: '-3px' }} /> Placed blocks use the fields you changed</h3>
+          <h3 id="bb-impact-title"><AlertTriangle size={16} aria-hidden="true" style={{ display: 'inline', verticalAlign: '-3px' }} /> {t('content.block_types.impact.title')}</h3>
           <p>{impact.error}</p>
           {impact.usages.length > 0 && <ul>{impact.usages.map((usage, i) => {
             const href = usageHref(siteId, usage);
-            return <li key={i}>{USAGE_KIND_LABELS[usage.kind]}: {href ? <a href={href}>{usage.title || usage.id}</a> : usage.title || usage.id}
-              {' '}({usage.instances} {usage.instances === 1 ? 'block' : 'blocks'}{usage.data_loss.length ? `; data in ${usage.data_loss.join(', ')}` : ''})</li>;
+            return <li key={i}>{t(`content.block_types.impact.kind.${usage.kind}` as ContentKey)}: {href ? <a href={href}>{usage.title || usage.id}</a> : usage.title || usage.id}
+              {' '}({t('content.block_types.impact.block_count', { count: usage.instances })}{usage.data_loss.length ? `; ${t('content.block_types.impact.data_in', { fields: usage.data_loss.join(', ') })}` : ''})</li>;
           })}</ul>}
           {[...impact.removed, ...impact.retyped].map(path => {
             const retyped = impact.retyped.includes(path);
             const choices = retyped ? [] : [...new Set([...siblingPaths(impact.added, path), ...(renames[path] ? [renames[path]!] : [])])];
             return (
               <div key={path} className="bb-impact__row">
-                <span><code>{path}</code> {retyped ? 'changed type' : 'was removed or renamed'}</span>
-                <select aria-label={`What happens to the data in ${path}`} value={renames[path] ?? ''} onChange={e => setRenames(current => ({ ...current, [path]: e.target.value }))}>
-                  <option value="">Delete its data</option>
-                  {choices.map(choice => <option key={choice} value={choice}>Move it to {choice}</option>)}
+                <span>{rich(t(retyped ? 'content.block_types.impact.changed_type' : 'content.block_types.impact.removed_or_renamed', { path }))}</span>
+                <select aria-label={t('content.block_types.impact.what_happens', { path })} value={renames[path] ?? ''} onChange={e => setRenames(current => ({ ...current, [path]: e.target.value }))}>
+                  <option value="">{t('content.block_types.impact.delete_data')}</option>
+                  {choices.map(choice => <option key={choice} value={choice}>{t('content.block_types.impact.move_to', { field: choice })}</option>)}
                 </select>
               </div>
             );
@@ -283,90 +284,90 @@ export default function BlockTypeEditor({ siteId, saved, initial, registry, rend
               const mapped = Object.fromEntries(Object.entries(renames).filter(([, to]) => to).map(([from, to]) => [from, to.slice(to.lastIndexOf('.') + 1)]));
               const losesData = [...impact.removed, ...impact.retyped].some(path => !mapped[path]);
               void save({ ...(Object.keys(mapped).length ? { renames: mapped } : {}), ...(losesData ? { confirm_data_loss: true } : {}) });
-            }}>Apply and save</button>
-            <button type="button" className="bb-btn" onClick={() => setImpact(null)}>Keep editing</button>
+            }}>{t('content.block_types.impact.apply')}</button>
+            <button type="button" className="bb-btn" onClick={() => setImpact(null)}>{t('content.block_types.impact.keep_editing')}</button>
           </div>
         </section>
       )}
 
       <details className="bb-details" open={isNew}>
-        <summary>Name and settings</summary>
+        <summary>{t('content.block_types.settings.summary')}</summary>
         <div className="bb-grid">
-          <label className="bb-field"><span>Label</span>
-            <input value={draft.label ?? ''} required maxLength={120} placeholder="Icon list" onChange={e => {
+          <label className="bb-field"><span>{t('content.common.label')}</span>
+            <input value={draft.label ?? ''} required maxLength={120} placeholder={t('content.block_types.settings.label_placeholder')} onChange={e => {
               const label = e.target.value;
               setDraft(current => ({ ...current, label, ...(isNew && !nameTouched ? { name: label.trim() ? suggestTypeName(label, [...registry.values()].map(type => type.name)) : '' } : {}) }));
-            }} /><small>Shown in the block library.</small></label>
-          <label className="bb-field"><span>Name</span>
+            }} /><small>{t('content.block_types.settings.label_help')}</small></label>
+          <label className="bb-field"><span>{t('content.common.name')}</span>
             <input value={draft.name ?? ''} disabled={!isNew} spellCheck={false} placeholder="icon_list" onChange={e => { setNameTouched(true); set('name', e.target.value); }} />
-            <small>{isNew ? 'Used by the API and agents. It cannot change later.' : 'Names cannot change.'}</small></label>
-          <label className="bb-field"><span>Category</span>
+            <small>{isNew ? t('content.block_types.settings.name_help_new') : t('content.block_types.settings.name_help')}</small></label>
+          <label className="bb-field"><span>{t('content.block_types.settings.category')}</span>
             <select value={draft.category ?? 'custom'} onChange={e => set('category', e.target.value as BlockType['category'])}>
-              {CATEGORIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              {CATEGORIES.map(value => <option key={value} value={value}>{t(`content.block_types.settings.category_${value}` as ContentKey)}</option>)}
             </select></label>
-          <label className="bb-field"><span>Library icon</span><input value={draft.icon ?? ''} placeholder="e.g. list" onChange={e => set('icon', e.target.value || undefined)} /></label>
+          <label className="bb-field"><span>{t('content.block_types.settings.icon')}</span><input value={draft.icon ?? ''} placeholder={t('content.block_types.settings.icon_placeholder')} onChange={e => set('icon', e.target.value || undefined)} /></label>
         </div>
-        <label className="bb-field" style={{ marginBottom: '.9rem' }}><span>When to use it</span>
-          <input value={draft.description ?? ''} maxLength={500} placeholder="Shown to editors and agents" onChange={e => set('description', e.target.value || undefined)} /></label>
+        <label className="bb-field" style={{ marginBottom: '.9rem' }}><span>{t('content.block_types.settings.when_to_use')}</span>
+          <input value={draft.description ?? ''} maxLength={500} placeholder={t('content.block_types.settings.when_to_use_placeholder')} onChange={e => set('description', e.target.value || undefined)} /></label>
         {mode === 'template' && (
           <div className="bb-grid">
-            <label className="bb-field"><span>Holds other blocks</span>
+            <label className="bb-field"><span>{t('content.block_types.settings.container')}</span>
               <select value={String(draft.container ?? false)} onChange={e => {
                 const value = e.target.value;
                 set('container', value === 'true' ? true : value === 'false' ? false : value as BlockType['container']);
                 // Slot containers need a slot count; start with two.
                 if (value === 'slots' && !draft.slot_count) set('slot_count', 2);
               }}>
-                <option value="false">No</option>
-                <option value="true">Yes: a list of child blocks ({'{{children}}'})</option>
-                <option value="slots">Yes: named slots ({'{{slot:name}}'})</option>
-                <option value="repeater">Repeater: repeats an item block</option>
-                <option value="conditional">Conditional: shown when a condition holds</option>
+                <option value="false">{t('content.common.no')}</option>
+                <option value="true">{t('content.block_types.settings.container_children', { token: '{{children}}' })}</option>
+                <option value="slots">{t('content.block_types.settings.container_slots', { token: '{{slot:name}}' })}</option>
+                <option value="repeater">{t('content.block_types.settings.container_repeater')}</option>
+                <option value="conditional">{t('content.block_types.settings.container_conditional')}</option>
               </select></label>
             {draft.container === 'slots' && <>
-              <label className="bb-field"><span>Number of slots</span><input type="number" min={1} max={8} value={draft.slot_count ?? 2} onChange={e => set('slot_count', Number(e.target.value))} /></label>
-              <label className="bb-field"><span>Slot labels</span><input value={(draft.slot_labels ?? []).join(', ')} placeholder="Left, Right" onChange={e => set('slot_labels', e.target.value.split(',').map(label => label.trim()).filter(Boolean))} /></label>
+              <label className="bb-field"><span>{t('content.block_types.settings.slot_count')}</span><input type="number" min={1} max={8} value={draft.slot_count ?? 2} onChange={e => set('slot_count', Number(e.target.value))} /></label>
+              <label className="bb-field"><span>{t('content.block_types.settings.slot_labels')}</span><input value={(draft.slot_labels ?? []).join(', ')} placeholder={t('content.block_types.settings.slot_labels_placeholder')} onChange={e => set('slot_labels', e.target.value.split(',').map(label => label.trim()).filter(Boolean))} /></label>
             </>}
           </div>
         )}
         <label className="bb-check" style={{ marginBottom: '.9rem' }}>
           <input type="checkbox" checked={!!draft.item_compatible} onChange={e => set('item_compatible', e.target.checked ? true : undefined)} />
-          Offer it as the item of a repeater
+          {t('content.block_types.settings.item_compatible')}
         </label>
-        {draft.expand_to && <p className="bb-help">Expands to <code>{draft.expand_to.target}</code>. Edit <code>expand_to</code> in the JSON tab.</p>}
+        {draft.expand_to && <p className="bb-help">{rich(t('content.block_types.settings.expands_to', { target: draft.expand_to.target, field: 'expand_to' }))}</p>}
         {mode === 'template' && (
           <div style={{ paddingBottom: '.9rem' }}>
             {jsEnabled ? (
-              <label className="bb-field"><span>Script</span>
+              <label className="bb-field"><span>{t('content.block_types.settings.script')}</span>
                 <textarea rows={6} value={draft.script ?? ''} spellCheck={false} style={{ fontFamily: 'var(--font-mono)' }}
                   placeholder={`window.TyperollBlocks.register('${draft.name || 'my_block'}', function (el, data) {\n  // runs for every instance on page load\n});`}
                   onChange={e => set('script', e.target.value)} />
-                <small>Runs in every visitor's browser with full access to the page. It is not sanitized.</small></label>
+                <small>{t('content.block_types.settings.script_help')}</small></label>
             ) : (
               <button type="button" className="bb-btn bb-btn--small" onClick={async () => {
-                if (await confirmInPage({ title: 'Add a script?', body: ['Block scripts run in every visitor’s browser with full access to the page, and are not sanitized. You are responsible for their security and performance.'], confirmLabel: 'Add script' })) setJsEnabled(true);
-              }}>Add a script (advanced)…</button>
+                if (await confirmInPage({ title: t('content.block_types.settings.script_title'), body: [t('content.block_types.settings.script_body')], confirmLabel: t('content.block_types.settings.script_confirm'), cancelLabel: t('content.common.cancel') })) setJsEnabled(true);
+              }}>{t('content.block_types.settings.script_add')}</button>
             )}
           </div>
         )}
       </details>
 
       {(errors.length > 0 || warnings.length > 0) && (
-        <ul className="bb-problems" aria-label="Problems">
+        <ul className="bb-problems" aria-label={t('content.block_types.problem.list')}>
           {[...errors, ...warnings].slice(0, 12).map((problem, i) => {
             const target = tabFor(problem.path);
             return <li key={i} className={`is-${problem.severity}`}>
-              <strong>{problem.severity === 'error' ? 'Error' : 'Warning'}:</strong>
-              {target ? <button type="button" onClick={() => setTab(target)}>{problem.message}{problem.line ? ` (line ${problem.line})` : ''}</button> : <span>{problem.message}</span>}
+              <strong>{problem.severity === 'error' ? t('content.block_types.problem.error') : t('content.block_types.problem.warning')}:</strong>
+              {target ? <button type="button" onClick={() => setTab(target)}>{problem.message}{problem.line ? ` ${t('content.block_types.problem.at_line', { line: problem.line })}` : ''}</button> : <span>{problem.message}</span>}
             </li>;
           })}
         </ul>
       )}
 
-      <div className="bb-tabs" role="tablist" aria-label="Block type">
+      <div className="bb-tabs" role="tablist" aria-label={t('content.block_types.editor.tabs')}>
         {tabs.map(([key, label]) => (
           <button key={key} type="button" role="tab" id={`bb-tab-${key}`} aria-selected={tab === key} aria-controls="bb-tabpanel" onClick={() => setTab(key)}>
-            {label}{countFor(key) > 0 && <span className="bb-count" aria-label={`${countFor(key)} errors`}>{countFor(key)}</span>}
+            {label}{countFor(key) > 0 && <span className="bb-count" aria-label={t('content.block_types.editor.error_count', { count: countFor(key) })}>{countFor(key)}</span>}
           </button>
         ))}
       </div>
@@ -387,44 +388,42 @@ export default function BlockTypeEditor({ siteId, saved, initial, registry, rend
         )}
         {tab === 'css' && (
           <CustomCssEditor
-            label="Block CSS"
+            label={t('content.block_types.css.label')}
             value={draft.styles ?? ''}
             onText={css => set('styles', css)}
             ignoreCodes={['platform_selector']}
             extraProblems={problems.filter(problem => problem.path === '/styles').map(problem => ({ severity: problem.severity, message: problem.message, line: problem.line }))}
             classHints={cssHints}
             placeholder={':scope { display: grid; gap: 1rem; }\n.card { padding: 1rem; }'}
-            help={<>
-              Every selector is scoped to this block: <code>.card</code> ships as <code>[data-block="{draft.name || 'name'}"] .card</code>, so it never styles anything outside the block. <code>:scope</code> is the block itself. <code>:root</code>, <code>html</code> and <code>body</code> are refused. Use the Site's design values, e.g. <code>var(--color-primary)</code>.
-            </>}
+            help={rich(t('content.block_types.css.help', { scoped: `[data-block="${draft.name || 'name'}"] .card` }))}
           />
         )}
         {tab === 'preview' && <BlockTypePreview siteId={siteId} typeId={draft.id} definition={definition} schema={schema} renderVersion={renderVersion} />}
         {tab === 'usage' && (
           <div className="bb-card">
-            <h3>Where it is used</h3>
-            {!saved ? <p>Save the block type first; then place it on pages from the block library.</p>
-              : !usage ? <p>Loading…</p>
-              : usage.pages.length + usage.templates.length + usage.partials.length + (usage.block_templates?.length ?? 0) + (usage.block_types?.length ?? 0) === 0 ? <p>Not placed anywhere yet. Add it to a page from the block library.</p>
+            <h3>{t('content.block_types.usage.title')}</h3>
+            {!saved ? <p>{t('content.block_types.usage.save_first')}</p>
+              : !usage ? <p>{t('content.common.loading')}</p>
+              : usage.pages.length + usage.templates.length + usage.partials.length + (usage.block_templates?.length ?? 0) + (usage.block_types?.length ?? 0) === 0 ? <p>{t('content.block_types.usage.none')}</p>
               : <>
-                {usage.pages.length > 0 && <><p>Pages</p><ul>{usage.pages.map(page => <li key={page.page_id}><a href={`/app/sites/${siteId}/pages/${encodeURIComponent(page.page_id)}`}>{page.title || page.page_id}</a> <span className="bb-help">· {page.status}{page.sources?.includes('draft') && !page.sources.includes('saved') ? ', draft only' : ''}{page.via?.length ? `, through ${page.via.join(', ')}` : ''}</span></li>)}</ul></>}
-                {usage.templates.length > 0 && <><p>Page templates</p><ul>{usage.templates.map(template => <li key={template.template_id}><a href={`/app/sites/${siteId}/templates/${encodeURIComponent(template.template_id)}`}>{template.name || template.template_id}</a></li>)}</ul></>}
-                {usage.partials.length > 0 && <><p>Global blocks, header and footer</p><ul>{usage.partials.map(partial => <li key={partial.partial_id}><a href={`/app/sites/${siteId}/partials/${encodeURIComponent(partial.partial_id)}`}>{partial.name || partial.partial_id}</a> <span className="bb-help">· {partial.kind ?? 'global block'}</span></li>)}</ul></>}
-                {(usage.block_templates?.length ?? 0) > 0 && <><p>Block templates</p><ul>{usage.block_templates.map(template => <li key={template.block_template_id}>{template.name}</li>)}</ul></>}
-                {(usage.block_types?.length ?? 0) > 0 && <><p>Other block types built from it</p><ul>{usage.block_types.map(type => <li key={type.type_id}><a href={`/app/sites/${siteId}/blocks?type=${encodeURIComponent(type.type_id)}`}>{type.label}</a></li>)}</ul></>}
+                {usage.pages.length > 0 && <><p>{t('content.block_types.usage.pages')}</p><ul>{usage.pages.map(page => <li key={page.page_id}><a href={`/app/sites/${siteId}/pages/${encodeURIComponent(page.page_id)}`}>{page.title || page.page_id}</a> <span className="bb-help">· {statusText(page.status)}{page.sources?.includes('draft') && !page.sources.includes('saved') ? `, ${t('content.block_types.usage.draft_only')}` : ''}{page.via?.length ? `, ${t('content.block_types.usage.through', { names: page.via.join(', ') })}` : ''}</span></li>)}</ul></>}
+                {usage.templates.length > 0 && <><p>{t('content.block_types.usage.templates')}</p><ul>{usage.templates.map(template => <li key={template.template_id}><a href={`/app/sites/${siteId}/templates/${encodeURIComponent(template.template_id)}`}>{template.name || template.template_id}</a></li>)}</ul></>}
+                {usage.partials.length > 0 && <><p>{t('content.block_types.usage.partials')}</p><ul>{usage.partials.map(partial => <li key={partial.partial_id}><a href={`/app/sites/${siteId}/partials/${encodeURIComponent(partial.partial_id)}`}>{partial.name || partial.partial_id}</a> <span className="bb-help">· {t(`content.block_types.usage.kind.${partial.kind === 'header' || partial.kind === 'footer' ? partial.kind : partial.kind === 'free' ? 'free' : 'global_block'}` as ContentKey)}</span></li>)}</ul></>}
+                {(usage.block_templates?.length ?? 0) > 0 && <><p>{t('content.block_types.usage.block_templates')}</p><ul>{usage.block_templates.map(template => <li key={template.block_template_id}>{template.name}</li>)}</ul></>}
+                {(usage.block_types?.length ?? 0) > 0 && <><p>{t('content.block_types.usage.block_types')}</p><ul>{usage.block_types.map(type => <li key={type.type_id}><a href={`/app/sites/${siteId}/blocks?type=${encodeURIComponent(type.type_id)}`}>{type.label}</a></li>)}</ul></>}
               </>}
           </div>
         )}
         {tab === 'json' && (
           <div className="bb-card">
-            <h3>Definition</h3>
-            <p>Exactly what the API and MCP take. Edit it here or paste one, then apply and save.</p>
-            <textarea className="bb-json" aria-label="Block type definition (JSON)" spellCheck={false} value={jsonText} onChange={e => setJsonText(e.target.value)} />
+            <h3>{t('content.block_types.json.title')}</h3>
+            <p>{t('content.block_types.json.help')}</p>
+            <textarea className="bb-json" aria-label={t('content.block_types.json.label')} spellCheck={false} value={jsonText} onChange={e => setJsonText(e.target.value)} />
             {jsonError && <p role="alert" className="bb-status bb-status--error">{jsonError}</p>}
             <div className="bb-actions" style={{ marginTop: '.5rem' }}>
-              <button type="button" className="bb-btn" onClick={applyJson}>Apply JSON</button>
-              <button type="button" className="bb-btn" onClick={() => void navigator.clipboard?.writeText(jsonText)}>Copy</button>
-              <button type="button" className="bb-btn" onClick={() => { setJsonText(JSON.stringify(definition, null, 2)); setJsonError(null); }}>Reset to the current draft</button>
+              <button type="button" className="bb-btn" onClick={applyJson}>{t('content.block_types.json.apply')}</button>
+              <button type="button" className="bb-btn" onClick={() => void navigator.clipboard?.writeText(jsonText)}>{t('content.common.copy')}</button>
+              <button type="button" className="bb-btn" onClick={() => { setJsonText(JSON.stringify(definition, null, 2)); setJsonError(null); }}>{t('content.block_types.json.reset')}</button>
             </div>
           </div>
         )}

@@ -5,6 +5,7 @@
 // `can*` function tells the UI to disable the control.
 
 import { MAX_MENU_DEPTH, type MenuItem, type MenuValidationError } from '@typeroll/shared';
+import { englishContent, type ContentT } from './content-i18n';
 
 export interface ItemLocation {
   item: MenuItem;
@@ -192,10 +193,10 @@ function fieldLabel(field: string): string {
 }
 
 /** Why an address can't be a custom link, or null when it can. Mirrors validateMenu. */
-export function hrefProblem(href: string): string | null {
+export function hrefProblem(href: string, t: ContentT = englishContent): string | null {
   const value = href.trim();
-  if (!value) return 'Give the address';
-  if (/^\s*(javascript|data|vbscript):/i.test(value)) return 'This kind of address is not allowed';
+  if (!value) return t('content.menus.editor.href.empty');
+  if (/^\s*(javascript|data|vbscript):/i.test(value)) return t('content.menus.editor.href.not_allowed');
   return null;
 }
 

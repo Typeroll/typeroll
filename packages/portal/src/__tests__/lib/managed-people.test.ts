@@ -104,8 +104,8 @@ describe('the pages', () => {
       expect(page).toContain('<ManagedPeople');
     }
     const component = read('components/ManagedPeople.astro');
-    expect(component).toContain('People are invited and given roles in {name}.');
-    expect(component).toContain('`Manage members in ${name}`');
+    expect(component).toContain("t('core.managed_people.managed_in', { provider: name })");
+    expect(component).toContain("t('core.managed_people.manage_members', { provider: name })");
     expect(component).not.toMatch(/<(?:form|button|select|input)/);
   });
 
@@ -115,7 +115,7 @@ describe('the pages', () => {
       expect(read(file)).toContain('{managed ? <ManagedInvitation signedIn={!!identity?.emailVerified} /> :');
     }
     const component = read('components/ManagedInvitation.astro');
-    expect(component).toContain('Invitations are now sent from {name}.');
+    expect(component).toContain("t('core.join.managed.body', { provider: name })");
     expect(component).toContain("signedIn ? '/app' : '/login'");
   });
 
@@ -124,7 +124,7 @@ describe('the pages', () => {
     expect(sharing).toContain('const shares = managed ? [] :');
     const [managed, core] = sharing.slice(sharing.indexOf('{managed ? (')).split(') : <SharingManager');
     expect(core).toBeDefined();
-    expect(managed).toContain('/settings/people`}>See people</a>');
+    expect(managed).toContain("/settings/people`}>{t('site.sharing.see_people')}</a>");
     expect(managed).not.toMatch(/<(?:form|button|select|input)|client:/);
     const settings = read('pages/app/sites/[siteId]/settings.astro');
     const link = settings.indexOf('/settings/sharing`}');

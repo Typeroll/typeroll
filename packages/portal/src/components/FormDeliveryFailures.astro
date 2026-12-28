@@ -1,42 +1,49 @@
 ---
 // Visitors who could not send a form (lib/forms/delivery-failures.ts), on the
 // form's page and in the forms list. Shown only when there is something to say.
-import { describeFailureConsequences, describeFailureKinds, type FailureWindow, type FormDeliveryFailures } from '../lib/forms/delivery-failures';
+import { FAILURE_KINDS, describeFailureConsequences, type FailureWindow, type FormDeliveryFailures } from '../lib/forms/delivery-failures';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../lib/interface-language';
+import { PORTAL_CATALOGS, translator, type MessageKey } from '../i18n';
 
 interface Entry { failures: FormDeliveryFailures; name?: string; href?: string }
 const { entries, reportedByLivePages = null } = Astro.props as { entries: Entry[]; reportedByLivePages?: boolean | null };
 const shown = entries.filter((entry) => entry.failures.last_7_days.total > 0);
-const attempts = (count: number) => `${count} ${count === 1 ? 'attempt' : 'attempts'}`;
+// In the person's interface language; the counts and what they mean come from lib/forms/delivery-failures.
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
+const kinds = (window: FailureWindow) => FAILURE_KINDS.filter(kind => window.by_kind[kind]).map(kind => t(`forms.failures.kind.${kind}`, { count: window.by_kind[kind]! })).join('; ');
+// The library words a consequence in English; the catalog has the same sentence in every language.
+// Plural texts (`key.one`, `key.other`) are asked for by their base key.
+const CONSEQUENCE_KEYS = ['forms.failures.consequence.not_sent', 'forms.failures.consequence.maybe_arrived', 'forms.failures.consequence.kept_as_spam'] as const satisfies readonly MessageKey[];
+const consequenceText = (english: string) => { const key = CONSEQUENCE_KEYS.find(candidate => PORTAL_CATALOGS.en[candidate] === english); return key ? t(key) : english; };
 // What became of the answers, for everything shown here together.
 const all: FailureWindow = { total: 0, late: 0, by_kind: {}, by_stage: {}, by_reason: {} };
 for (const { failures } of shown) for (const [reason, count] of Object.entries(failures.last_7_days.by_reason ?? {})) all.by_reason[reason] = (all.by_reason[reason] ?? 0) + (count ?? 0);
-const consequences = describeFailureConsequences(all);
-const date = (value: string | null) => value ? `${new Date(value).toLocaleString('en-GB', { timeZone: 'UTC', dateStyle: 'medium', timeStyle: 'short' })} UTC` : '';
+const consequences = describeFailureConsequences(all).map(consequenceText);
+const date = (value: string | null) => value ? `${new Date(value).toLocaleString(language === 'en' ? 'en-GB' : language, { timeZone: 'UTC', dateStyle: 'medium', timeStyle: 'short' })} UTC` : '';
 ---
 {shown.length > 0 && (
-  <aside class="form-failures" role="status" aria-label="Failed attempts to send a form" data-testid="form-delivery-failures">
+  <aside class="form-failures" role="status" aria-label={t('forms.failures.aria_label')} data-testid="form-delivery-failures">
     {shown.map(({ failures, name, href }) => (
       <div data-form-id={failures.form_id}>
         <strong>
           {name && (href ? <a href={href}>{name}</a> : name)}{name && ': '}
           {failures.last_24_hours.total > 0
-            ? `${attempts(failures.last_24_hours.total)} to send this form failed in the last 24 hours (${failures.last_7_days.total} in the last 7 days).`
-            : `${attempts(failures.last_7_days.total)} to send this form failed in the last 7 days, none in the last 24 hours.`}
+            ? t('forms.failures.last_24_hours' as MessageKey, { count: failures.last_24_hours.total, week: failures.last_7_days.total })
+            : t('forms.failures.last_7_days' as MessageKey, { count: failures.last_7_days.total })}
         </strong>
-        <p>Last 7 days: {describeFailureKinds(failures.last_7_days)}. Latest: {date(failures.last_at)}.</p>
+        <p>{t('forms.failures.summary', { kinds: kinds(failures.last_7_days), date: date(failures.last_at) })}</p>
       </div>
     ))}
     <p class="muted">
-      The visitors' browsers reported these attempts. Each attempt is counted, so one visitor who tries three times is three.
-      {consequences.join(' ')} A single report is usually the visitor's own network or content blocker. Several close together can mean that the form service or the spam check
-      cannot be reached: send the form yourself from its page to check. Counts are kept for seven days.
+      {t('forms.failures.reported')}
+      {consequences.join(' ')} {t('forms.failures.advice')}
     </p>
   </aside>
 )}
 {shown.length === 0 && reportedByLivePages === false && entries.length === 1 && (
   <p class="muted text-sm" data-testid="form-delivery-failures-unreported" style="margin: 0 0 1rem;">
-    The published pages of this site do not report it when a visitor cannot send a form. They do from render version 45:
-    upgrade the render version in the site settings and publish.
+    {t('forms.failures.unreported')}
   </p>
 )}
 <style>

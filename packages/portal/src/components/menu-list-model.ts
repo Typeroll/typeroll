@@ -8,6 +8,7 @@ import {
   type ContentType, type Menu, type MenuPage, type PageRecord, type ResolvedMenuItem, type SiteSettings, type SiteTaxonomy, type TaxonomyIndex, type TrailingSlashPolicy,
 } from '@typeroll/shared';
 import { countItems } from './menu-tree';
+import { englishContent, type ContentKey, type ContentT } from './content-i18n';
 
 /** A taxonomy a `terms` menu item can list (render version 37). */
 export interface MenuTaxonomy { id: string; label: string; taxonomy: SiteTaxonomy }
@@ -22,15 +23,16 @@ export function menuTaxonomyLookup(taxonomies: MenuTaxonomy[], types: ReadonlyAr
   return taxonomyIndex(types, taxonomies.map(entry => entry.taxonomy));
 }
 
-/** Names for the built-in locations; a custom location shows its own name. */
+/** Names for the built-in locations in English; a custom location shows its own name. */
 export const MENU_LOCATION_LABELS: Record<string, string> = { primary: 'Primary', footer: 'Footer', mobile: 'Mobile' };
+const MENU_LOCATION_KEYS: Record<string, ContentKey> = { primary: 'content.menus.location.primary', footer: 'content.menus.location.footer', mobile: 'content.menus.location.mobile' };
 
-export function menuLocationLabel(location: string): string {
-  return MENU_LOCATION_LABELS[location] ?? location;
+export function menuLocationLabel(location: string, t: ContentT = englishContent): string {
+  return Object.hasOwn(MENU_LOCATION_KEYS, location) ? t(MENU_LOCATION_KEYS[location]!) : location;
 }
 
 /** Routed pages as a menu sees them: page items link by id and take the page's current title and address. */
-export function menuPages(pages: PageRecord[], definitions: ContentType[], trailingSlash: TrailingSlashPolicy | undefined): MenuPage[] {
+export function menuPages(pages: PageRecord[], definitions: ContentType[], trailingSlash: TrailingSlashPolicy | undefined, t: ContentT = englishContent): MenuPage[] {
   const types = new Map([[DEFAULT_CONTENT_TYPE.id, DEFAULT_CONTENT_TYPE], ...definitions.map((type) => [type.id, type] as const)]);
   return pages.flatMap((page) => {
     const type = types.get(page.content_type ?? 'page');
@@ -38,7 +40,7 @@ export function menuPages(pages: PageRecord[], definitions: ContentType[], trail
     if (!path) return [];
     return [{
       id: page.id,
-      title: page.title || '(untitled)',
+      title: page.title || t('content.menus.untitled'),
       path: applyTrailingSlash(path, trailingSlash ?? 'always'),
       parent: page.parent ?? null,
       sort_order: page.sort_order ?? null,
@@ -74,20 +76,18 @@ export function menuCounts(menu: Menu, pages: MenuPage[], renderVersion?: unknow
   };
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
 /**
  * The Items column of the Menus list: the number visitors see first, then
  * what makes it differ from the stored items.
  */
-export function menuCountText(counts: MenuCounts): { main: string; detail: string | null } {
-  if (!counts.automatic && !counts.hidden && counts.shown === counts.items) return { main: plural(counts.items, 'item', 'items'), detail: null };
+export function menuCountText(counts: MenuCounts, t: ContentT = englishContent): { main: string; detail: string | null } {
+  if (!counts.automatic && !counts.hidden && counts.shown === counts.items) return { main: t('content.menus.count.items', { count: counts.items }), detail: null };
   const parts = [
-    plural(counts.items, 'item', 'items') + ' in the menu',
-    counts.automatic ? `${plural(counts.automatic, 'page', 'pages')} added automatically` : null,
-    counts.hidden ? `${counts.hidden} not shown until ${counts.hidden === 1 ? 'its page is' : 'their pages are'} published` : null,
+    t('content.menus.count.in_menu', { count: counts.items }),
+    counts.automatic ? t('content.menus.count.automatic', { count: counts.automatic }) : null,
+    counts.hidden ? t('content.menus.count.hidden', { count: counts.hidden }) : null,
   ].filter(Boolean);
-  return { main: `${plural(counts.shown, 'entry', 'entries')} on the site`, detail: parts.join(' · ') };
+  return { main: t('content.menus.count.on_site', { count: counts.shown }), detail: parts.join(' · ') };
 }
 
 /** A menu's last change as a date in the site's date format, language and time zone. */

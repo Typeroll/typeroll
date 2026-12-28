@@ -8,12 +8,13 @@ import type { CloudflareConnectionDiagnosis } from '../lib/publishing/cloudflare
 import type { CloudflarePermissionReport } from '../lib/publishing/cloudflare-capabilities';
 import type { CloudflarePermissionIssue } from '../lib/publishing/cloudflare-permission-issue';
 import { DOMAIN_TOKEN_PERMISSION_LABELS, tokenPermissionLabel, tokenPermissions } from '../lib/publishing/cloudflare-token-permissions';
+import { marked, useOrgWords, type OrgKey } from './org-i18n';
 
 /** The API token permissions of a connection made with API keys, as the form lists them. */
-const TOKEN_PERMISSION_GROUPS = [
-  { title: 'Always', note: '', permissions: tokenPermissions('required') },
-  { title: 'For site addresses and domains', note: '(a domain in this account whose DNS Typeroll manages). Under Zone Resources, include the domains.', permissions: tokenPermissions('domains') },
-  { title: 'Optional', note: '', permissions: tokenPermissions('optional') },
+const TOKEN_PERMISSION_GROUPS: Array<{ title: OrgKey; note?: OrgKey; permissions: ReturnType<typeof tokenPermissions> }> = [
+  { title: 'org.cloudflare.token_group_always', permissions: tokenPermissions('required') },
+  { title: 'org.cloudflare.token_group_domains', note: 'org.cloudflare.token_group_domains_note', permissions: tokenPermissions('domains') },
+  { title: 'org.cloudflare.token_group_optional', permissions: tokenPermissions('optional') },
 ];
 
 type Connection = {
@@ -33,15 +34,21 @@ class PublishingRequestError extends Error {
   constructor(message: string, public code?: string, public details?: { shared_with?: string[] }) { super(message); }
 }
 
-async function request(path = '', method = 'GET', body?: unknown) {
+async function send(failed: string, path = '', method = 'GET', body?: unknown) {
   const response = await fetch(`${API}${path}`, { method, cache: 'no-store',
     headers: { 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const data = await response.json();
-  if (!response.ok) throw new PublishingRequestError(data.error || 'Could not update the publishing connection', data.code, data.details);
+  if (!response.ok) throw new PublishingRequestError(data.error || failed, data.code, data.details);
   return data;
 }
 
 export default function PublishingConnections() {
+  const { t, language, labels } = useOrgWords();
+  // English keeps the browser's own date and number forms, as before.
+  const locale = language === 'en' ? undefined : language;
+  const request = (path?: string, method?: string, body?: unknown) => send(t('org.publishing.update_failed'), path, method, body);
+  const copied = (count: number) => t('org.media.copied_verified', { count, files: count.toLocaleString(locale) });
+  const link = (href: string) => (text: string) => <a href={href} target="_blank" rel="noreferrer">{text}</a>;
   const [data, setData] = useState<Connections | null>(null);
   const [disconnecting, setDisconnecting] = useState<'github' | 'cloudflare' | null>(null);
   const [connectionFeedback, setConnectionFeedback] = useState<{ provider: 'github' | 'cloudflare'; error: boolean; message: string } | null>(null);
@@ -88,7 +95,7 @@ export default function PublishingConnections() {
     try {
       await request('/cloudflare', 'POST', { action: 'prepare_media', revision });
       await refresh();
-      setMediaNotice('R2 is activated and your storage is prepared.');
+      setMediaNotice(t('org.media.r2_prepared'));
     } catch (error) {
       // The provider check may have renewed OAuth before returning an R2 error.
       // Keep the retry bound to that new revision without triggering a loop.
@@ -97,7 +104,7 @@ export default function PublishingConnections() {
         checkedConnection.current = latest.cloudflare.revision;
         setData(latest);
       } catch { /* Keep the actionable setup error if metadata is unavailable. */ }
-      setMediaError({ message: error instanceof Error ? error.message : 'Could not check R2. Try again.',
+      setMediaError({ message: error instanceof Error ? error.message : t('org.media.r2_check_failed'),
         code: error instanceof PublishingRequestError ? error.code : undefined });
     } finally { setCheckingMedia(false); }
   }
@@ -134,10 +141,10 @@ export default function PublishingConnections() {
       form.reset();
       setSharedWith(null);
       await refresh();
-      if (mediaAction) setMediaNotice('R2 connected. Upload access verified. Setup is complete.');
-      else setNotice('Cloudflare connection updated. Access is encrypted and reused for your sites.');
+      if (mediaAction) setMediaNotice(t('org.media.r2_connected_done'));
+      else setNotice(t('org.cloudflare.updated'));
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not complete setup. Check your connection and try again.';
+      const message = error instanceof Error ? error.message : t('org.cloudflare.setup_failed');
       if (mediaAction) setMediaError({ message, code: error instanceof PublishingRequestError ? error.code : undefined });
       else if (error instanceof PublishingRequestError && error.code === 'shared_account_confirmation_required') setSharedWith(error.details?.shared_with ?? []);
       else setError(message);
@@ -151,7 +158,7 @@ export default function PublishingConnections() {
     try {
       const result = await request('/cloudflare', 'POST', { action: 'start', revision: data?.cloudflare.revision });
       if (result.authorization_url) { window.location.assign(result.authorization_url); return; }
-    } catch (error) { setConnectionFeedback({ provider: 'cloudflare', error: true, message: error instanceof Error ? error.message : 'Could not open Cloudflare.' }); }
+    } catch (error) { setConnectionFeedback({ provider: 'cloudflare', error: true, message: error instanceof Error ? error.message : t('org.cloudflare.open_failed') }); }
     setBusy(false);
   }
 
@@ -169,15 +176,15 @@ export default function PublishingConnections() {
       const identity = (value: Connection) => JSON.stringify([value.connected_at ?? null, provider === 'cloudflare' ? value.cloudflare?.account_id : value.github?.owner]);
       setData(latest);
       if (current.status === 'connected') {
-        if (identity(current) !== identity(displayed)) throw new Error('The account connection changed in another session. Review the updated account before disconnecting.');
+        if (identity(current) !== identity(displayed)) throw new Error(t('org.publishing.changed_elsewhere'));
         await request(`/${provider}`, 'DELETE', { revision: current.revision });
       }
       // Reflect a successful disconnect even if a subsequent metadata read fails.
       setData({ ...latest, [provider]: { ...current, status: 'disconnected', credentials_saved: false, media_ready: false } });
-      setConnectionFeedback({ provider, error: false, message: 'Disconnected. Existing repositories, deployments, and media remain in your account.' });
+      setConnectionFeedback({ provider, error: false, message: t('org.publishing.disconnected') });
       if (provider === 'cloudflare') window.dispatchEvent(new Event('typeroll:publishing-connection-changed'));
     } catch (error) {
-      setConnectionFeedback({ provider, error: true, message: error instanceof Error ? error.message : 'Could not disconnect. Try again.' });
+      setConnectionFeedback({ provider, error: true, message: error instanceof Error ? error.message : t('org.publishing.disconnect_failed') });
     } finally { metadataGeneration.current++; setBusy(false); setDisconnecting(null); }
   }
 
@@ -219,169 +226,169 @@ export default function PublishingConnections() {
   async function prepareTransfer(recheck = false) {
     setCheckingTransfer(true);
     try { await request('/media-migration', 'POST', { action: 'prepare_transfer', recheck }); }
-    catch (error) { setMediaError({ message: error instanceof Error ? error.message : 'Media transfer setup failed.' }); }
-    finally { try { await refresh(); } catch { setMediaError({ message: 'Could not refresh media status. Reload Publishing to check the result.' }); } finally { setCheckingTransfer(false); } }
+    catch (error) { setMediaError({ message: error instanceof Error ? error.message : t('org.media.transfer_setup_failed') }); }
+    finally { try { await refresh(); } catch { setMediaError({ message: t('org.media.refresh_failed') }); } finally { setCheckingTransfer(false); } }
   }
   useEffect(() => {
     if (mediaReady && data?.media_transfer?.state === 'automatic' && !checkingTransfer) void prepareTransfer();
   }, [mediaReady, data?.media_transfer?.state]);
 
   const mediaAccessForm = <div className="stack">
-    <p>Paste your R2 upload keys to enable direct uploads.</p>
-    <details><summary>How to create R2 upload keys</summary>
-    <p>Create one R2 upload token in Cloudflare and paste its two keys below. This allows direct uploads from your browser to R2. The keys are saved only after writing, reading and deleting a test file succeeds in both buckets. You only do this once for all sites in this organization.</p>
-    <a className="btn btn--secondary" style={{ alignSelf: 'flex-start', whiteSpace: 'normal' }} href={r2Overview} target="_blank" rel="noreferrer">Open R2 in {cloudflareAccount?.account_name} ↗</a>
+    <p>{t('org.media.paste_keys')}</p>
+    <details><summary>{t('org.media.keys_how')}</summary>
+    <p>{t('org.media.keys_intro')}</p>
+    <a className="btn btn--secondary" style={{ alignSelf: 'flex-start', whiteSpace: 'normal' }} href={r2Overview} target="_blank" rel="noreferrer">{t('org.media.open_r2', { account: cloudflareAccount?.account_name ?? 'Cloudflare' })}</a>
     <ol style={{ paddingInlineStart: 24 }}>
-      <li>In <strong>R2 object storage → Overview → Account Details</strong>, select <strong>Manage API Tokens</strong>.</li>
-      <li>Select <strong>Create Account API token</strong> and name it <strong>Typeroll media</strong>. If that option is unavailable, use <strong>Create User API token</strong>.</li>
-      <li>Choose <strong>Object Read &amp; Write</strong> and restrict access to these two Typeroll buckets: <strong style={{ overflowWrap: 'anywhere' }}>{mediaBucket}</strong> (private originals) and <strong style={{ overflowWrap: 'anywhere' }}>{cloudflareAccount?.public_bucket ?? 'the public bucket shown after preparing storage'}</strong> (published images).</li>
-      <li>Create the token. Copy <strong>Access Key ID</strong> and <strong>Secret Access Key</strong> into the matching fields below. The secret is shown only once.</li>
+      <li>{marked(t('org.media.keys_step1'))}</li>
+      <li>{marked(t('org.media.keys_step2'))}</li>
+      <li>{marked(t('org.media.keys_step3', { private: mediaBucket ?? '', public: cloudflareAccount?.public_bucket ?? t('org.media.public_bucket_later') }), { w: text => <strong style={{ overflowWrap: 'anywhere' }}>{text}</strong> })}</li>
+      <li>{marked(t('org.media.keys_step4'))}</li>
     </ol>
-    <p className="muted">Copy Access Key ID and Secret Access Key, not the value labelled API token.</p>
-    <details><summary>Cannot create an Account API token?</summary><p>Account tokens require a Cloudflare Super Administrator. A User API token also works, but becomes inactive if its owner is removed from the Cloudflare account.</p></details>
+    <p className="muted">{t('org.media.keys_not_api_token')}</p>
+    <details><summary>{t('org.media.no_account_token')}</summary><p>{t('org.media.no_account_token_text')}</p></details>
     </details>
     <form className="stack" onSubmit={event => void submit('cloudflare', event)} autoComplete="off">
       <input type="hidden" name="action" value="save_media" />
       <div className="field"><label htmlFor="oauth-r2-access">R2 Access Key ID</label><input id="oauth-r2-access" name="access_key_id" type="password" required autoComplete="new-password" maxLength={512} /></div>
       <div className="field"><label htmlFor="oauth-r2-secret">R2 Secret Access Key</label><input id="oauth-r2-secret" name="secret_access_key" type="password" required autoComplete="new-password" maxLength={512} /></div>
-      <button className="btn" disabled={busy || checkingMedia}>{busy ? 'Verifying R2 access…' : 'Verify keys and finish setup'}</button>
+      <button className="btn" disabled={busy || checkingMedia}>{busy ? t('org.media.verifying') : t('org.media.verify_finish')}</button>
     </form>
   </div>;
 
   return <div style={{ maxWidth: 760 }} aria-busy={busy || checkingMedia}>
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
-    {!data ? <>{([['github', 'GitHub account'], ['cloudflare', 'Cloudflare account'], ['media', 'Media storage']] as const).map(([key, title]) => <PublishingCard key={key} id={`loading-${key}`} title={title} state={error ? 'error' : 'waiting'} status={error ? 'Could not load settings' : 'Loading…'}><p className="muted">{error ? 'Reload the page to try again.' : 'Checking your organization’s settings.'}</p></PublishingCard>)}</> : <>
+    {!data ? <>{([['github', t('org.github.account')], ['cloudflare', t('org.cloudflare.account')], ['media', t('org.media.title')]] as const).map(([key, title]) => <PublishingCard key={key} id={`loading-${key}`} title={title} state={error ? 'error' : 'waiting'} status={error ? t('org.publishing.settings_failed') : t('org.common.loading')}><p className="muted">{error ? t('org.publishing.reload') : t('org.publishing.checking_settings')}</p></PublishingCard>)}</> : <>
       <PublishingGithubConnection data={data} disabled={busy || checkingMedia} disconnecting={disconnecting === 'github'} returned={githubReturn}
         returnedInstallation={githubInstallation}
         onRefresh={refresh} onDisconnect={() => void disconnect('github')}
         feedback={connectionFeedback?.provider === 'github' && <p ref={feedbackRef} tabIndex={-1} role={connectionFeedback.error ? 'alert' : 'status'}>{connectionFeedback.message}</p>} />
-      <PublishingCard id="cloudflare" title="Cloudflare account" state={disconnecting === 'cloudflare' ? 'waiting' : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? 'error' : cloudflareView.outcome === 'connected' && permissionIssue ? 'error' : cloudflareCardState(cloudflareView)} status={disconnecting === 'cloudflare' ? 'Disconnecting…' : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? 'Needs attention' : cloudflareView.outcome === 'connected' && permissionIssue ? <>Connected to <strong>{cloudflareAccount?.account_name ?? 'Cloudflare'}</strong> — {approveInCloudflare ? 'needs your approval' : <>missing {missingPermissions}</>}</> : cloudflareView.outcome === 'connected' ? <>Connected to <strong>{cloudflareAccount?.account_name ?? 'Cloudflare'}</strong>{'\u00a0'}<span className="publishing-card__check" aria-hidden="true">✓</span></>
-          : cloudflareView.outcome === 'needs_attention' ? `Connected to ${cloudflareAccount?.account_name ?? 'Cloudflare'} · Needs attention` : cloudflareStatusWord(cloudflareView.outcome, apiKeysOnly)}
-        actions={data.cloudflare.status === 'connected' ? <ConnectionMenu label="Cloudflare" disabled={busy || checkingMedia} busy={disconnecting === 'cloudflare'}
-          items={data.cloudflare_setup?.available ? [{ label: 'Reconnect Cloudflare', onSelect: () => void reconnectCloudflare() }] : []}
-          consequence="Sites can no longer publish and media uploads stop until Cloudflare is connected again. Deployments, media and other Organizations using the account are kept."
+      <PublishingCard id="cloudflare" title={t('org.cloudflare.account')} state={disconnecting === 'cloudflare' ? 'waiting' : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? 'error' : cloudflareView.outcome === 'connected' && permissionIssue ? 'error' : cloudflareCardState(cloudflareView)} status={disconnecting === 'cloudflare' ? t('org.publishing.disconnecting') : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? t('org.publishing.state_error') : cloudflareView.outcome === 'connected' && permissionIssue ? marked(approveInCloudflare ? t('org.cloudflare.connected_approval', { account: cloudflareAccount?.account_name ?? 'Cloudflare' }) : t('org.cloudflare.connected_missing', { account: cloudflareAccount?.account_name ?? 'Cloudflare', permissions: missingPermissions ?? '' })) : cloudflareView.outcome === 'connected' ? <>{marked(t('org.publishing.connected_to', { account: cloudflareAccount?.account_name ?? 'Cloudflare' }))}{'\u00a0'}<span className="publishing-card__check" aria-hidden="true">✓</span></>
+          : cloudflareView.outcome === 'needs_attention' ? t('org.cloudflare.connected_attention', { account: cloudflareAccount?.account_name ?? 'Cloudflare' }) : cloudflareStatusWord(cloudflareView.outcome, apiKeysOnly)}
+        actions={data.cloudflare.status === 'connected' ? <ConnectionMenu label="Cloudflare" labels={labels ?? undefined} disabled={busy || checkingMedia} busy={disconnecting === 'cloudflare'}
+          items={data.cloudflare_setup?.available ? [{ label: t('org.cloudflare.reconnect'), onSelect: () => void reconnectCloudflare() }] : []}
+          consequence={t('org.cloudflare.disconnect_consequence')}
           onDisconnect={() => void disconnect('cloudflare')} /> : undefined}>
-        <PublishingCloudflareConnection groupId="default" connection={data.cloudflare} diagnosis={data.cloudflare_diagnosis} choices={data.cloudflare_choices} permissions={permissionIssue ? undefined : data.cloudflare_permissions}
+        <PublishingCloudflareConnection groupId="default" labels={labels ?? undefined} connection={data.cloudflare} diagnosis={data.cloudflare_diagnosis} choices={data.cloudflare_choices} permissions={permissionIssue ? undefined : data.cloudflare_permissions}
           available={Boolean(data.cloudflare_setup?.available)} apiKeys={data.encryption_available} returned={cloudflareReturn} disabled={busy || checkingMedia || disconnecting === 'cloudflare'}
           onRefresh={async () => { await refresh(); window.dispatchEvent(new Event('typeroll:publishing-connection-changed')); }} />
         {permissionIssue && approveInCloudflare && <div role="alert" className="stack" data-cloudflare-permission-issue={permissionIssue.missing_permissions.join(' ')}>
-          <p>{permissionIssue.source === 'media_transfer' ? 'New images cannot be uploaded' : 'Builds cannot be set up or updated'} until you approve it in Cloudflare. Your sites and media stay as they are.</p>
-          <div><button type="button" className="btn" disabled={busy} onClick={() => void reconnectCloudflare()}>{busy ? 'Opening Cloudflare…' : 'Approve in Cloudflare'}</button></div>
-          <details><summary>Details</summary><div className="stack">
-            <p>Missing {missingPermissions}. Observed {new Date(permissionIssue.checked_at).toLocaleString()}{permissionIssue.http_status ? ` (HTTP ${permissionIssue.http_status})` : ''}.</p>
-            {mediaReady && <div><button type="button" className="btn btn--secondary" disabled={checkingTransfer} onClick={() => void prepareTransfer(true)}>{checkingTransfer ? 'Checking…' : 'Check again'}</button></div>}
+          <p>{permissionIssue.source === 'media_transfer' ? t('org.cloudflare.approve_needed_media') : t('org.cloudflare.approve_needed_builds')}</p>
+          <div><button type="button" className="btn" disabled={busy} onClick={() => void reconnectCloudflare()}>{busy ? t('org.cloudflare.opening') : t('org.cloudflare.approve')}</button></div>
+          <details><summary>{t('org.common.details')}</summary><div className="stack">
+            <p>{t('org.cloudflare.missing_observed', { permissions: missingPermissions ?? '', date: `${new Date(permissionIssue.checked_at).toLocaleString(locale)}${permissionIssue.http_status ? ` (HTTP ${permissionIssue.http_status})` : ''}` })}</p>
+            {mediaReady && <div><button type="button" className="btn btn--secondary" disabled={checkingTransfer} onClick={() => void prepareTransfer(true)}>{checkingTransfer ? t('org.common.checking') : t('org.common.check_again')}</button></div>}
           </div></details>
         </div>}
         {permissionIssue && !approveInCloudflare && <div role="alert" className="stack" data-cloudflare-permission-issue={permissionIssue.missing_permissions.join(' ')}>
-          <strong>Missing {missingPermissions}</strong>
+          <strong>{t('org.cloudflare.missing', { permissions: missingPermissions ?? '' })}</strong>
           <p style={{ overflowWrap: 'anywhere' }}>{permissionIssue.message}</p>
-          <p className="muted">Observed {new Date(permissionIssue.checked_at).toLocaleString()}. It clears when a later build engine or media transfer setup can change Workers Scripts.</p>
+          <p className="muted">{t('org.cloudflare.observed_clears', { date: new Date(permissionIssue.checked_at).toLocaleString(locale) })}</p>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-primary" onClick={openRotateKeys}>Rotate API and R2 keys with a token that includes {missingPermissions}</button>
-            {mediaReady && <button type="button" className="btn" disabled={checkingTransfer} onClick={() => void prepareTransfer(true)}>{checkingTransfer ? 'Checking…' : 'Check again'}</button>}
+            <button type="button" className="btn btn-primary" onClick={openRotateKeys}>{t('org.cloudflare.rotate_with', { permissions: missingPermissions ?? '' })}</button>
+            {mediaReady && <button type="button" className="btn" disabled={checkingTransfer} onClick={() => void prepareTransfer(true)}>{checkingTransfer ? t('org.common.checking') : t('org.common.check_again')}</button>}
           </div>
         </div>}
-        {data.cloudflare.status === 'connected' && <details><summary>Let Cloudflare build from GitHub (once)</summary><ol>
-          <li>Open Cloudflare → Workers &amp; Pages → Create application → Pages → Connect to Git.</li>
-          <li>Select + Add account, choose the same GitHub account as above, and authorize Cloudflare’s GitHub App with All repositories.</li>
-          <li>Stop at the repository list and return here. Typeroll creates each site’s repository and Pages project.</li>
+        {data.cloudflare.status === 'connected' && <details><summary>{t('org.cloudflare.git_once')}</summary><ol>
+          <li>{t('org.cloudflare.git_step1')}</li>
+          <li>{t('org.cloudflare.git_step2')}</li>
+          <li>{t('org.cloudflare.git_step3')}</li>
         </ol></details>}
-        <details ref={rotateKeys}><summary>{data.cloudflare.credentials_saved && data.cloudflare.auth_method !== 'oauth' ? 'Rotate API and R2 keys' : apiKeysOnly ? 'Connect with API keys' : 'Connect with API keys instead'}</summary><div className="stack">
-        <p>Use a Cloudflare token scoped to your account with Cloudflare Pages: Edit, Account Settings: Read, Workers R2 Storage: Edit, and Workers Scripts: Edit. For site addresses and domains in that account, also give it the zone permissions {DOMAIN_TOKEN_PERMISSION_LABELS.join(', ')}. Create an R2 bucket and Object Read &amp; Write credentials restricted to that bucket.</p>
-        <details data-cloudflare-token-permissions><summary>All token permissions and what they are for</summary><div className="stack">
+        <details ref={rotateKeys}><summary>{data.cloudflare.credentials_saved && data.cloudflare.auth_method !== 'oauth' ? t('org.cloudflare.rotate_keys') : apiKeysOnly ? t('org.cloudflare.connect_keys') : t('org.cloudflare.connect_keys_instead')}</summary><div className="stack">
+        <p>{t('org.cloudflare.token_intro', { permissions: DOMAIN_TOKEN_PERMISSION_LABELS.join(', ') })}</p>
+        <details data-cloudflare-token-permissions><summary>{t('org.cloudflare.token_all')}</summary><div className="stack">
           {TOKEN_PERMISSION_GROUPS.map(group => <div key={group.title}>
-            <p><strong>{group.title}</strong>{group.note ? ` ${group.note}` : ''}</p>
+            <p><strong>{t(group.title)}</strong>{group.note ? ` ${t(group.note)}` : ''}</p>
             <ul>{group.permissions.map(permission => <li key={`${permission.level}-${tokenPermissionLabel(permission)}`}>
               <strong>{permission.level === 'zone' ? 'Zone' : 'Account'} → {tokenPermissionLabel(permission)}</strong>: {permission.purpose}.</li>)}</ul>
           </div>)}
-          <p className="muted">Typeroll names a missing optional permission when Cloudflare denies it; nothing else stops working. After adding a permission to the token in Cloudflare, the saved connection uses it at once. Enter a new token under Rotate API and R2 keys.</p>
+          <p className="muted">{t('org.cloudflare.token_missing_note')}</p>
         </div></details>
-        <p>Create it as a user API token under <strong>My Profile → API Tokens</strong>. Cloudflare Workers Builds, which runs shared builds, does not accept account-owned API tokens; for shared builds on Cloudflare the token also needs Workers CI: Edit.</p>
-        <details><summary>Set up Cloudflare access</summary>
+        <p>{marked(t('org.cloudflare.token_user'))}</p>
+        <details><summary>{t('org.cloudflare.setup_title')}</summary>
           <ol>
-            <li>Open your account in <a href="https://dash.cloudflare.com/" target="_blank" rel="noreferrer">Cloudflare</a>. Go to <strong>Workers &amp; Pages → Create application → Pages → Connect to Git</strong> (also called <strong>Import an existing Git repository</strong>). Use <strong>+ Add account</strong> to authorize Cloudflare’s GitHub App for the same GitHub account. Select <strong>All repositories</strong> so future sites are included. You can stop at the repository list.</li>
-            <li>Open <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noreferrer">My Profile → API Tokens</a>. Select <strong>Create Token → Create Custom Token → Get started</strong>. Add the four Account permissions listed above and, for site addresses and domains, the Zone permissions. Under <strong>Account Resources</strong>, choose <strong>Include → Specific account</strong> and your account; under <strong>Zone Resources</strong>, choose <strong>Include → All zones from an account</strong> and your account, or the specific domains. Select <strong>Continue to summary → Create Token</strong>, then copy the token into the form below.</li>
-            <li>Open <strong>Storage &amp; databases → R2 object storage → Overview</strong>. Activate R2 if prompted. Select <strong>Create bucket</strong> and keep the default jurisdiction. Copy the bucket name into the form.</li>
-            <li>Return to <strong>R2 → Overview → Account Details</strong>. Select <strong>Manage API Tokens</strong>, then <strong>Create Account API token</strong>. Choose <strong>Object Read &amp; Write</strong> for your bucket. Copy both <strong>Access Key ID</strong> and <strong>Secret Access Key</strong> into the form. Account tokens require a Cloudflare Super Administrator.</li>
-            <li>Select <strong>Verify and save Cloudflare</strong>. The status changes to <strong>connected</strong> after the access checks pass.</li>
+            <li>{marked(t('org.cloudflare.setup_step1'), { a: link('https://dash.cloudflare.com/') })}</li>
+            <li>{marked(t('org.cloudflare.setup_step2'), { a: link('https://dash.cloudflare.com/profile/api-tokens') })}</li>
+            <li>{marked(t('org.cloudflare.setup_step3'))}</li>
+            <li>{marked(t('org.cloudflare.setup_step4'))}</li>
+            <li>{marked(t('org.cloudflare.setup_step5', { button: t('org.cloudflare.verify_save') }))}</li>
           </ol>
-          <p>You set this up once per organization. For sites using Git publishing, Typeroll creates the repository and Pages project at the first deployment. Finish R2 setup in Media storage below for both the private originals bucket and the public images bucket.</p>
+          <p>{t('org.cloudflare.setup_once')}</p>
         </details>
-        <p className="muted">Connect Cloudflare’s own GitHub App to the same GitHub account with All repositories so Cloudflare can build your sites. The account check below verifies account access and Pages visibility, and uploads, reads, and deletes a small temporary R2 object. It does not test Workers Scripts: Edit: build engine and media transfer setup use it, and this card reports it if Cloudflare denies them. Project creation and public media delivery are verified separately.</p>
-        {!data.encryption_available ? <p>The publisher needs to configure encrypted credential storage before you can connect.</p> :
+        <p className="muted">{t('org.cloudflare.check_note')}</p>
+        {!data.encryption_available ? <p>{t('org.cloudflare.no_encryption')}</p> :
           <form className="stack" onSubmit={(event) => void submit('cloudflare', event)} autoComplete="off">
-            <div className="field"><label htmlFor="cf-account">Cloudflare Account ID</label><p id="cf-account-help" className="muted">Open <a href="https://dash.cloudflare.com/" target="_blank" rel="noreferrer">Cloudflare</a> and select your account. Use Search → Copy account ID. You can also find it in Workers &amp; Pages → Account Details → Account ID. Copy the 32-character value, not a Zone ID.</p><input aria-describedby="cf-account-help" id="cf-account" name="account_id" required pattern="[a-f0-9]{32}" maxLength={32} defaultValue={data.cloudflare.cloudflare?.account_id ?? ''} readOnly={Boolean(data.cloudflare.cloudflare)} /></div>
-            <div className="field"><label htmlFor="r2-bucket">R2 bucket name</label><input id="r2-bucket" name="bucket" required maxLength={63} defaultValue={data.cloudflare.cloudflare?.bucket ?? ''} readOnly={Boolean(data.cloudflare.cloudflare)} /></div>
-            <div className="field"><label htmlFor="cf-token">Cloudflare API token</label><input id="cf-token" name="api_token" type="password" required maxLength={512} autoComplete="new-password" /></div>
+            <div className="field"><label htmlFor="cf-account">{t('org.cloudflare.account_id')}</label><p id="cf-account-help" className="muted">{marked(t('org.cloudflare.account_id_help'), { a: link('https://dash.cloudflare.com/') })}</p><input aria-describedby="cf-account-help" id="cf-account" name="account_id" required pattern="[a-f0-9]{32}" maxLength={32} defaultValue={data.cloudflare.cloudflare?.account_id ?? ''} readOnly={Boolean(data.cloudflare.cloudflare)} /></div>
+            <div className="field"><label htmlFor="r2-bucket">{t('org.cloudflare.bucket_name')}</label><input id="r2-bucket" name="bucket" required maxLength={63} defaultValue={data.cloudflare.cloudflare?.bucket ?? ''} readOnly={Boolean(data.cloudflare.cloudflare)} /></div>
+            <div className="field"><label htmlFor="cf-token">{t('org.cloudflare.api_token')}</label><input id="cf-token" name="api_token" type="password" required maxLength={512} autoComplete="new-password" /></div>
             <div className="field"><label htmlFor="r2-access">R2 Access Key ID</label><input id="r2-access" name="access_key_id" type="password" required maxLength={512} autoComplete="new-password" /></div>
             <div className="field"><label htmlFor="r2-secret">R2 Secret Access Key</label><input id="r2-secret" name="secret_access_key" type="password" required maxLength={512} autoComplete="new-password" /></div>
             {sharedWith && <div role="alert" className="stack" data-cloudflare-shared style={{ padding: 12, border: '1px solid var(--color-border)', borderLeft: '4px solid #4338ca', borderRadius: 8 }}>
-              <p style={{ margin: 0, overflowWrap: 'anywhere' }}><strong>This Cloudflare account is also used by: {sharedWith.join(', ')}.</strong> Sites stay separate: each Organization keeps its own sites, Pages projects, media storage and settings in the account. Use a bucket that no other Organization uses.</p>
-              <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}><input type="checkbox" name="confirm_shared_account" value="true" required /> Use this account for this Organization as well</label>
+              <p style={{ margin: 0, overflowWrap: 'anywhere' }}>{marked(t('org.cloudflare.shared_account', { organizations: sharedWith.join(', ') }))}</p>
+              <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}><input type="checkbox" name="confirm_shared_account" value="true" required /> {t('org.cloudflare.use_shared')}</label>
             </div>}
-            <button className="btn" disabled={busy || checkingMedia} type="submit">{busy ? 'Checking connection…' : 'Verify and save Cloudflare'}</button>
+            <button className="btn" disabled={busy || checkingMedia} type="submit">{busy ? t('org.cloudflare.checking_connection') : t('org.cloudflare.verify_save')}</button>
           </form>}
         </div></details>
         {connectionFeedback?.provider === 'cloudflare' && <p ref={feedbackRef} tabIndex={-1} role={connectionFeedback.error ? 'alert' : 'status'}>{connectionFeedback.message}</p>}
       </PublishingCard>
-      <PublishingCard id="media" title="Media storage"
+      <PublishingCard id="media" title={t('org.media.title')}
         state={checkingMedia ? 'waiting' : mediaError || !mediaReady || ['failed', 'complete_with_failures'].includes(data.media_migration?.state ?? '') ? 'error' : ['queued', 'running'].includes(data.media_migration?.state ?? '') ? 'waiting' : 'ready'}
-        status={checkingMedia ? 'Checking storage…' : data.cloudflare.status !== 'connected' ? 'Cloudflare connection required' : mediaError ? 'Storage needs attention' : !mediaReady ? 'Setup required' : data.media_migration?.state === 'failed' ? 'Migration needs attention' : data.media_migration?.state === 'complete_with_failures' ? 'Some media could not be moved' : ['queued', 'running'].includes(data.media_migration?.state ?? '') ? 'Moving media to R2…' : 'R2 connected'}>
+        status={checkingMedia ? t('org.media.status_checking') : data.cloudflare.status !== 'connected' ? t('org.media.status_needs_cloudflare') : mediaError ? t('org.media.status_attention') : !mediaReady ? t('org.media.status_setup') : data.media_migration?.state === 'failed' ? t('org.media.status_migration_attention') : data.media_migration?.state === 'complete_with_failures' ? t('org.media.status_some_failed') : ['queued', 'running'].includes(data.media_migration?.state ?? '') ? t('org.media.status_moving') : t('org.media.status_connected')}>
         {data.cloudflare.status === 'connected' ? <div className="stack">
           {(mediaError || mediaNotice) && <div ref={mediaFeedback} tabIndex={-1} role={mediaError ? 'alert' : 'status'} className="stack" style={{ padding: 16, border: `2px solid var(${mediaError ? '--color-danger' : '--color-success'})`, borderRadius: 8, scrollMarginTop: 72 }}>
             {mediaError?.code === 'r2_activation_required' ? <>
-              <strong>R2 is not activated for {cloudflareAccount?.account_name}</strong>
-              <details><summary>How to activate R2</summary><p>Open <strong>Storage &amp; databases → R2 object storage → Overview</strong> in the account below and complete the R2 subscription checkout. Enter billing details if Cloudflare asks for them.</p>
-              <a href={r2Overview} target="_blank" rel="noreferrer">Open R2 activation in {cloudflareAccount?.account_name} ↗</a>
-              <p>Return here and confirm below. Typeroll checks that activation is complete before continuing. You do not need to create a bucket or reconnect Cloudflare.</p></details>
+              <strong>{t('org.media.r2_not_activated', { account: cloudflareAccount?.account_name ?? 'Cloudflare' })}</strong>
+              <details><summary>{t('org.media.activate_how')}</summary><p>{marked(t('org.media.activate_steps'))}</p>
+              <a href={r2Overview} target="_blank" rel="noreferrer">{t('org.media.open_activation', { account: cloudflareAccount?.account_name ?? 'Cloudflare' })}</a>
+              <p>{t('org.media.activate_return')}</p></details>
             </> : <p style={{ overflowWrap: 'anywhere' }}>{mediaError?.message || mediaNotice}</p>}
           </div>}
           {mediaReady ? <>
-            <p>Upload access verified. Your R2 credentials are saved securely and reused for this organization’s sites.</p>
+            <p>{t('org.media.verified')}</p>
             {data.media_transfer && <div className="stack" role={data.media_transfer.state === 'error' ? 'alert' : 'status'}>
-              <strong>Media transfers · {checkingTransfer ? 'Setting up…' : data.media_transfer.state === 'ready' ? 'Ready' : data.media_transfer.state === 'error' ? 'Needs attention' : 'Automatic setup'}</strong>
-              <p>{approvesTransfers ? 'New images cannot be uploaded until you approve it in Cloudflare.' : data.media_transfer.message}</p>
+              <strong>{t('org.media.transfers')} · {checkingTransfer ? t('org.media.setting_up') : data.media_transfer.state === 'ready' ? t('org.publishing.state_ready') : data.media_transfer.state === 'error' ? t('org.publishing.state_error') : t('org.media.automatic_setup')}</strong>
+              <p>{approvesTransfers ? t('org.media.approve_needed') : data.media_transfer.message}</p>
               {data.media_transfer.state === 'error' && (approvesTransfers
-                ? <form onSubmit={event => void submit('cloudflare', event)}><input type="hidden" name="action" value="start" /><button className="btn" disabled={busy}>Approve in Cloudflare</button></form>
+                ? <form onSubmit={event => void submit('cloudflare', event)}><input type="hidden" name="action" value="start" /><button className="btn" disabled={busy}>{t('org.cloudflare.approve')}</button></form>
                 : <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  {data.media_transfer.code === 'media_transfer_permission_required' && <button type="button" className="btn btn-primary" onClick={openRotateKeys}>Rotate API and R2 keys</button>}
-                  <button className="btn" disabled={checkingTransfer} onClick={() => void prepareTransfer(true)}>Retry media transfer setup</button>
+                  {data.media_transfer.code === 'media_transfer_permission_required' && <button type="button" className="btn btn-primary" onClick={openRotateKeys}>{t('org.cloudflare.rotate_keys')}</button>}
+                  <button className="btn" disabled={checkingTransfer} onClick={() => void prepareTransfer(true)}>{t('org.media.retry_transfer')}</button>
                 </div>)}
             </div>}
 
-            <details><summary>Storage details</summary><p>Private originals bucket: <strong style={{ overflowWrap: 'anywhere' }}>{mediaBucket}</strong></p>
-            <p>Public images bucket: <strong style={{ overflowWrap: 'anywhere' }}>{cloudflareAccount?.public_bucket}</strong></p></details>
+            <details><summary>{t('org.media.storage_details')}</summary><p>{t('org.media.private_bucket')} <strong style={{ overflowWrap: 'anywhere' }}>{mediaBucket}</strong></p>
+            <p>{t('org.media.public_bucket')} <strong style={{ overflowWrap: 'anywhere' }}>{cloudflareAccount?.public_bucket}</strong></p></details>
             {data.media_migration && <div role="status">
-              <p>{data.media_migration.state === 'complete_with_failures' ? `${data.media_migration.copied_files.toLocaleString()} ${data.media_migration.copied_files === 1 ? 'file' : 'files'} copied and verified. ${(data.media_migration.failed_files ?? 0).toLocaleString()} could not be copied and ${data.media_migration.failed_files === 1 ? 'was' : 'were'} set aside; pages that use them must not be published until they are fixed.` : data.media_migration.state === 'complete' ? data.media_migration.copied_files === 0 ? 'No existing media to move. New uploads go directly to R2.' : 'Originals moved to your R2 storage. Existing published image URLs are retained.' : `${data.media_migration.state === 'failed' ? 'Media migration paused' : data.media_migration.phase === 'updating_references' ? 'Updating image references' : 'Moving existing originals to R2'}: ${data.media_migration.copied_files.toLocaleString()} ${data.media_migration.copied_files === 1 ? 'file' : 'files'} copied and verified.`}</p>
-              {['queued', 'running'].includes(data.media_migration.state) && <p>The transfer continues automatically. You can close this page. New uploads go directly to R2; existing images remain available.</p>}
-              {data.media_migration.error && data.media_migration.state !== 'complete_with_failures' && <><p>{data.media_migration.state === 'failed' ? 'Media migration needs attention. Review the details below, then retry.' : (data.media_migration.failed_files ?? 0) > 0 ? 'Some files were set aside and are not retried automatically. Review those files below; other transfers continue automatically.' : 'Retrying the transfer automatically.'}</p><details><summary>Migration error details</summary><p>{data.media_migration.error}</p></details></>}
-              {!!data.media_migration.failed_media?.length && <details><summary>Files that could not be copied ({(data.media_migration.failed_media_total ?? data.media_migration.failed_media.length).toLocaleString()})</summary>
-                <ul>{data.media_migration.failed_media.map(file => <li key={`${file.site_id}/${file.media_id}`}>{file.filename} ({file.site_id}{file.source_host ? `, from ${file.source_host}` : ''}): {file.message || file.code}{file.transient ? ' Retrying may succeed.' : ''}</li>)}</ul>
-                {(data.media_migration.failed_media_total ?? 0) > data.media_migration.failed_media.length && <p>The first {data.media_migration.failed_media.length} are shown. The API and MCP list every file.</p>}
+              <p>{data.media_migration.state === 'complete_with_failures' ? `${copied(data.media_migration.copied_files)} ${t('org.media.failed_set_aside', { count: data.media_migration.failed_files ?? 0, files: (data.media_migration.failed_files ?? 0).toLocaleString(locale) })}` : data.media_migration.state === 'complete' ? data.media_migration.copied_files === 0 ? t('org.media.nothing_to_move') : t('org.media.moved') : `${data.media_migration.state === 'failed' ? t('org.media.migration_paused') : data.media_migration.phase === 'updating_references' ? t('org.media.updating_references') : t('org.media.moving_originals')}: ${copied(data.media_migration.copied_files)}`}</p>
+              {['queued', 'running'].includes(data.media_migration.state) && <p>{t('org.media.continues')}</p>}
+              {data.media_migration.error && data.media_migration.state !== 'complete_with_failures' && <><p>{data.media_migration.state === 'failed' ? t('org.media.migration_attention') : (data.media_migration.failed_files ?? 0) > 0 ? t('org.media.some_set_aside') : t('org.media.retrying')}</p><details><summary>{t('org.media.error_details')}</summary><p>{data.media_migration.error}</p></details></>}
+              {!!data.media_migration.failed_media?.length && <details><summary>{t('org.media.failed_files', { files: (data.media_migration.failed_media_total ?? data.media_migration.failed_media.length).toLocaleString(locale) })}</summary>
+                <ul>{data.media_migration.failed_media.map(file => <li key={`${file.site_id}/${file.media_id}`}>{file.filename} ({file.site_id}{file.source_host ? `, ${t('org.media.from_host', { host: file.source_host })}` : ''}): {file.message || file.code}{file.transient ? ` ${t('org.media.retry_may_succeed')}` : ''}</li>)}</ul>
+                {(data.media_migration.failed_media_total ?? 0) > data.media_migration.failed_media.length && <p>{t('org.media.first_shown', { count: data.media_migration.failed_media.length })}</p>}
               </details>}
               {data.media_migration.state !== 'complete' && <button type="button" className="btn" disabled={busy} onClick={async () => {
                 setBusy(true); setError('');
                 try { if (['failed', 'complete_with_failures'].includes(data.media_migration?.state ?? '')) await request('/media-migration', 'POST', {}); await refresh(); }
-                catch (error) { setError(error instanceof Error ? error.message : 'Could not check migration.'); }
+                catch (error) { setError(error instanceof Error ? error.message : t('org.media.check_failed')); }
                 finally { setBusy(false); }
-              }}>{data.media_migration.state === 'failed' ? 'Retry media migration' : data.media_migration.state === 'complete_with_failures' ? 'Retry files that could not be copied' : 'Refresh migration status'}</button>}
+              }}>{data.media_migration.state === 'failed' ? t('org.media.retry_migration') : data.media_migration.state === 'complete_with_failures' ? t('org.media.retry_failed_files') : t('org.media.refresh_status')}</button>}
             </div>}
-            {data.cloudflare.auth_method === 'oauth' && <details><summary>Replace R2 access keys</summary>{mediaAccessForm}</details>}
+            {data.cloudflare.auth_method === 'oauth' && <details><summary>{t('org.media.replace_keys')}</summary>{mediaAccessForm}</details>}
           </> : mediaBucket ? <>
-            <p>R2 storage prepared</p>
-            <p>Bucket: <strong style={{ overflowWrap: 'anywhere' }}>{mediaBucket}</strong></p>
-            <h4>Finish R2 setup</h4>
+            <p>{t('org.media.prepared')}</p>
+            <p>{t('org.media.bucket')} <strong style={{ overflowWrap: 'anywhere' }}>{mediaBucket}</strong></p>
+            <h4>{t('org.media.finish_setup')}</h4>
             {/* An API key connection already gave R2 keys once: say why the same kind of keys is asked for again. */}
-            {data.cloudflare.auth_method !== 'oauth' && data.cloudflare.credentials_saved && <p data-r2-keys-again>The R2 keys you entered when connecting were checked against <strong style={{ overflowWrap: 'anywhere' }}>{mediaBucket}</strong> only. Typeroll has since created a second bucket for published images, and uploads need keys that can write to both. If your keys already cover both buckets, paste the same keys again.</p>}
+            {data.cloudflare.auth_method !== 'oauth' && data.cloudflare.credentials_saved && <p data-r2-keys-again>{marked(t('org.media.keys_again', { bucket: mediaBucket }), { w: text => <strong style={{ overflowWrap: 'anywhere' }}>{text}</strong> })}</p>}
             {mediaAccessForm}
           </> : <>
-            {checkingMedia && <p role="status">Checking R2 and preparing your storage…</p>}
+            {checkingMedia && <p role="status">{t('org.media.checking_preparing')}</p>}
             {mediaError && <button className="btn" style={{ whiteSpace: 'normal' }} disabled={busy || checkingMedia} onClick={() => void checkMedia(data.cloudflare.revision)}>
-              {mediaError.code === 'r2_activation_required' ? 'I’ve activated R2 — check again' : 'Check R2 again'}
+              {mediaError.code === 'r2_activation_required' ? t('org.media.activated_check') : t('org.media.check_again')}
             </button>}
           </>}
-        </div> : <p>Connect your Cloudflare account above to set up direct media uploads.</p>}
+        </div> : <p>{t('org.media.connect_first')}</p>}
       </PublishingCard>
     </>}
   </div>;

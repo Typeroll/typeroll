@@ -2,12 +2,14 @@
 import AppLayout from '../../../../../layouts/AppLayout.astro';
 import TemplateList from '../../../../../components/TemplateList.tsx';
 import { loadSiteContext } from '../../../../../lib/access';
+import { contentPage } from '../../../../../lib/content-labels';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
 const { session, site, versionId, owner_org_id: orgId } = ctx;
 const siteId = site.id;
+const i18n = contentPage(Astro);
 ---
-<AppLayout title={`Templates — ${site.name}`} siteId={siteId}>
-  <TemplateList client:load siteId={siteId} />
+<AppLayout title={`${i18n.t('content.templates.list.title')} — ${site.name}`} siteId={siteId}>
+  <TemplateList client:load siteId={siteId} labels={i18n.labels('templates')} />
 </AppLayout>

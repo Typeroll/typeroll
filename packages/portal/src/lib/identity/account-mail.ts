@@ -13,6 +13,8 @@ import '../email/providers';
 import { getProvider } from '../email/provider';
 import type { EmailMessage } from '../email/types';
 import { restrictRecipients } from '../email/recipient-policy';
+import { translate, type InterfaceLanguage } from '@typeroll/shared';
+import { PORTAL_CATALOGS } from '../../i18n';
 
 export interface AccountMail { to: string; subject: string; text: string; html: string }
 export type AccountMailSender = (mail: AccountMail) => Promise<void>;
@@ -63,42 +65,39 @@ function linkMail(to: string, subject: string, intro: string, action: string, ur
   };
 }
 
-export function verificationMail(to: string, url: string): AccountMail {
-  return linkMail(to, 'Confirm your email address for Typeroll',
-    'Confirm that this is your email address to finish setting up your Typeroll account.',
-    'Confirm email address', url,
-    'The link expires in one hour. If you did not create a Typeroll account, you can ignore this email.');
+type Values = Readonly<Record<string, string | number>>;
+/** A sentence of the mails below (the `system.email.` messages) in the recipient's language. */
+const say = (language: InterfaceLanguage, key: string, values?: Values): string => translate(PORTAL_CATALOGS, language, `system.email.${key}`, values);
+
+// Each mail is written in the language given (lib/mail-language.ts chooses it: the recipient's own, else
+// that of the person who caused the mail), and in English without one.
+
+export function verificationMail(to: string, url: string, language: InterfaceLanguage = 'en'): AccountMail {
+  return linkMail(to, say(language, 'verification.subject'), say(language, 'verification.intro'), say(language, 'verification.action'), url, say(language, 'verification.outro'));
 }
 
-export function passwordResetMail(to: string, url: string): AccountMail {
-  return linkMail(to, 'Reset your Typeroll password',
-    'Someone asked to reset the password for your Typeroll account.',
-    'Choose a new password', url,
-    'The link expires in one hour and signs you out everywhere once used. If you did not ask for this, you can ignore this email.');
+export function passwordResetMail(to: string, url: string, language: InterfaceLanguage = 'en'): AccountMail {
+  return linkMail(to, say(language, 'reset.subject'), say(language, 'reset.intro'), say(language, 'reset.action'), url, say(language, 'reset.outro'));
 }
 
-export function existingAccountSignUpMail(to: string, url: string): AccountMail {
-  return linkMail(to, 'Someone tried to create a Typeroll account with your email address',
-    'Someone tried to create a Typeroll account with this email address, which already has an account. No new account was created and your account was not changed.',
-    'Sign in or reset your password', url,
-    'If this was you, sign in, or choose "Forgot password?" on the sign-in page. If it was not you, you can ignore this email.');
+export function existingAccountSignUpMail(to: string, url: string, language: InterfaceLanguage = 'en'): AccountMail {
+  return linkMail(to, say(language, 'existing.subject'), say(language, 'existing.intro'), say(language, 'existing.action'), url, say(language, 'existing.outro'));
 }
 
-const SITE_ROLE_WORDS: Record<string, string> = { viewer: 'view', editor: 'edit the content of', builder: 'edit and design' };
+/** What each role may do, as the invitation says it; any other role is invited to "work on" the site. */
+const SITE_ROLE_INTRO: Record<string, string> = { viewer: 'site_invite.intro.viewer', editor: 'site_invite.intro.editor', builder: 'site_invite.intro.builder' };
 
 /** An invitation to one site. Sent from the platform address; the organization and site are named in the text. */
-export function siteInviteMail(to: string, invite: { siteName: string; organizationName: string; role: string; url: string; inviter?: string | null }): AccountMail {
-  const who = invite.inviter ? `${invite.inviter} at ${invite.organizationName}` : invite.organizationName;
-  return linkMail(to, `You are invited to ${invite.siteName} in Typeroll`,
-    `${who} invited you to ${SITE_ROLE_WORDS[invite.role] ?? 'work on'} the website ${invite.siteName} in Typeroll. You get access to this one site only.`,
-    'Accept the invitation', invite.url,
-    'Sign in, or create a Typeroll account with this email address. The invitation can be used once and expires in a few days. If you were not expecting it, you can ignore this email.');
+export function siteInviteMail(to: string, invite: { siteName: string; organizationName: string; role: string; url: string; inviter?: string | null }, language: InterfaceLanguage = 'en'): AccountMail {
+  const who = invite.inviter ? say(language, 'site_invite.who', { inviter: invite.inviter, organization: invite.organizationName }) : invite.organizationName;
+  return linkMail(to, say(language, 'site_invite.subject', { site: invite.siteName }),
+    say(language, Object.hasOwn(SITE_ROLE_INTRO, invite.role) ? SITE_ROLE_INTRO[invite.role]! : 'site_invite.intro.any', { who, site: invite.siteName }),
+    say(language, 'site_invite.action'), invite.url, say(language, 'site_invite.outro'));
 }
 
 /** To the owners and administrators of the Organization a site is offered to: invite-like, it links to the review. */
-export function siteTransferMail(to: string, transfer: { siteName: string; fromOrganization: string; toOrganization: string; url: string; expiresAt: string }): AccountMail {
-  return linkMail(to, `${transfer.fromOrganization} wants to transfer ${transfer.siteName} to ${transfer.toOrganization} in Typeroll`,
-    `${transfer.fromOrganization} proposes to transfer the website ${transfer.siteName} to your Organization ${transfer.toOrganization} in Typeroll. Review what moves, what stays with ${transfer.fromOrganization} and what is revoked before you accept or decline.`,
-    'Review the transfer', transfer.url,
-    `An owner or administrator of ${transfer.toOrganization} can accept or decline it. The proposal expires on ${transfer.expiresAt.slice(0, 10)}. If you were not expecting it, you can ignore this email or decline it.`);
+export function siteTransferMail(to: string, transfer: { siteName: string; fromOrganization: string; toOrganization: string; url: string; expiresAt: string }, language: InterfaceLanguage = 'en'): AccountMail {
+  const names = { from: transfer.fromOrganization, site: transfer.siteName, to: transfer.toOrganization };
+  return linkMail(to, say(language, 'transfer.subject', names), say(language, 'transfer.intro', names),
+    say(language, 'transfer.action'), transfer.url, say(language, 'transfer.outro', { to: transfer.toOrganization, date: transfer.expiresAt.slice(0, 10) }));
 }

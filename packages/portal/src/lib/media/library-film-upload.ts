@@ -6,6 +6,7 @@
 import type { Media } from '@typeroll/shared';
 import { CHAT_FILM_MAX_BYTES, CHAT_FILM_TYPES, uploadFilmParts, type FilmUploadTarget } from '../chat/client';
 import { LIBRARY_MAX_BYTES, uploadContentType } from './library-upload';
+import { englishMediaWords, mediaT, type MediaTranslator } from './media-words';
 
 export interface FilmJob {
   id: string;
@@ -39,18 +40,18 @@ export function filmContentType(file: Pick<File, 'name' | 'type'>): string | nul
  * library's own upload. While the library's storage is not connected no file
  * goes anywhere: the refusal names the storage, never the file's size or type.
  */
-export function libraryUploadRoute(file: Pick<File, 'name' | 'type' | 'size'>, takesFilms: boolean, storageMissing = false): UploadRoute {
+export function libraryUploadRoute(file: Pick<File, 'name' | 'type' | 'size'>, takesFilms: boolean, storageMissing = false, t: MediaTranslator = englishMediaWords): UploadRoute {
   const contentType = filmContentType(file);
-  if (storageMissing) return { route: 'refused', reason: storageRefusal(contentType !== null), storage: true };
+  if (storageMissing) return { route: 'refused', reason: storageRefusal(contentType !== null, t), storage: true };
   if (!takesFilms || !contentType) return { route: 'library' };
   if (contentType !== 'video/quicktime' && file.size <= LIBRARY_MAX_BYTES) return { route: 'library' };
-  if (file.size > CHAT_FILM_MAX_BYTES) return { route: 'refused', reason: 'A film can be up to 4 GB.' };
+  if (file.size > CHAT_FILM_MAX_BYTES) return { route: 'refused', reason: t('media.film.too_large') };
   return { route: 'film', contentType };
 }
 
 /** Why a file cannot be saved while the library's storage is not connected. */
-export const storageRefusal = (film: boolean): string =>
-  `This ${film ? 'film' : 'file'} cannot be saved: media storage is not connected.`;
+export const storageRefusal = (film: boolean, t: MediaTranslator = englishMediaWords): string =>
+  t(film ? 'media.film.storage_missing' : 'media.upload.storage_missing');
 
 /**
  * Whether the library can save nothing now: its own upload status says so, or
@@ -90,14 +91,14 @@ export async function sendLibraryFilm(siteId: string, file: File, contentType: s
   const json = { 'Content-Type': 'application/json' };
   const { upload } = await answer<{ upload: FilmUploadTarget }>(await fetchImpl(filmsUrl(siteId), {
     method: 'POST', headers: json, body: JSON.stringify({ filename: file.name, content_type: contentType, size: file.size }), signal: options.signal,
-  }), 'The film could not be uploaded.');
+  }), mediaT('media.film.upload_failed'));
   const sent = await uploadFilmParts(file, upload, { fetchImpl, sleep: options.sleep, onProgress: options.onProgress, signal: options.signal });
   return (await answer<{ job: FilmJob }>(await fetchImpl(filmsUrl(siteId, `/${encodeURIComponent(sent.upload_id)}/process`), { method: 'POST', headers: json, signal: options.signal }),
-    'The film was uploaded, but its processing could not be started.')).job;
+    mediaT('media.film.processing_not_started'))).job;
 }
 
 export async function readFilmJob(siteId: string, jobId: string, fetchImpl: typeof fetch = fetch): Promise<FilmJob> {
-  return (await answer<{ job: FilmJob }>(await fetchImpl(filmsUrl(siteId, `/jobs/${encodeURIComponent(jobId)}`)), 'The film\'s status could not be read.')).job;
+  return (await answer<{ job: FilmJob }>(await fetchImpl(filmsUrl(siteId, `/jobs/${encodeURIComponent(jobId)}`)), mediaT('media.film.status_unreadable'))).job;
 }
 
 /** The Site's films that are still being processed; none when they cannot be listed. */
@@ -136,7 +137,7 @@ export async function followFilmJob(siteId: string, start: FilmJob, options: {
       failures = 0;
       options.onChange?.(job);
     } catch (error) {
-      if (++failures >= FILM_POLL_FAILURES) throw error instanceof Error ? error : new Error('The film\'s status could not be read.');
+      if (++failures >= FILM_POLL_FAILURES) throw error instanceof Error ? error : new Error(mediaT('media.film.status_unreadable'));
     }
   }
   return job;

@@ -11,6 +11,7 @@
 import { useRef, useState } from 'react';
 import { ArrowLeftRight, AlertTriangle } from 'lucide-react';
 import { confirmInPage, type ConfirmationText } from '../lib/confirm-dialog';
+import { englishContent, useContentT, type ContentT } from './content-i18n';
 
 interface Props {
   siteId: string;
@@ -23,43 +24,45 @@ interface Props {
   beforeSwitch?: () => Promise<boolean>;
 }
 
-const historyCopy = 'Typeroll saves a copy of the page in History first.';
-const oneWay = 'Pages cannot be switched back to HTML mode.';
 
 /** The in-page question before switching an HTML page to blocks. */
-export function modeSwitchConfirmation({ hasHtml, hasUnsaved = false, savesFirst = false }: Pick<Props, 'hasHtml' | 'hasUnsaved'> & { savesFirst?: boolean } = {}): ConfirmationText {
+export function modeSwitchConfirmation({ hasHtml, hasUnsaved = false, savesFirst = false }: Pick<Props, 'hasHtml' | 'hasUnsaved'> & { savesFirst?: boolean } = {}, t: ContentT = englishContent): ConfirmationText {
+  const historyCopy = t('content.editor.mode.history_copy'), oneWay = t('content.editor.mode.one_way');
   const unsaved = !hasUnsaved ? []
-    : savesFirst ? ['Your unsaved edits are saved first, so the copy in History includes them.']
-    : ['Edits that are not saved are not in that copy: save them first to keep them.'];
+    : savesFirst ? [t('content.editor.mode.unsaved_saved_first')]
+    : [t('content.editor.mode.unsaved_not_in_copy')];
   if (hasHtml === false) return {
-    title: 'Switch this page to blocks?',
-    body: ['The page has no HTML, so nothing is removed. From now on you build the page with blocks.', ...unsaved, historyCopy, oneWay],
-    confirmLabel: 'Switch to blocks',
+    title: t('content.editor.mode.no_html_title'),
+    body: [t('content.editor.mode.no_html_body'), ...unsaved, historyCopy, oneWay],
+    confirmLabel: t('content.editor.mode.confirm'),
+    cancelLabel: t('content.common.cancel'),
   };
   return {
-    title: 'Stop showing this page’s HTML and switch to blocks?',
+    title: t('content.editor.mode.html_title'),
     body: [
-      'The page starts with no blocks, and its HTML no longer shows on the page. Typeroll does not turn HTML into blocks.',
+      t('content.editor.mode.html_body_start'),
       ...unsaved,
-      `The HTML is not deleted: it stays in the page’s History. ${historyCopy} ${oneWay}`,
-      'The live website keeps showing the HTML until the next publication.',
+      `${t('content.editor.mode.html_body_kept')} ${historyCopy} ${oneWay}`,
+      t('content.editor.mode.html_body_live'),
     ],
-    confirmLabel: 'Switch to blocks',
+    confirmLabel: t('content.editor.mode.confirm'),
+    cancelLabel: t('content.common.cancel'),
     live: true,
   };
 }
 
 export default function ContentModeSwitcher({ siteId, pageId, hasHtml, hasUnsaved, beforeSwitch }: Props) {
+  const t = useContentT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
 
   async function switchMode() {
-    if (!(await confirmInPage(modeSwitchConfirmation({ hasHtml, hasUnsaved, savesFirst: !!beforeSwitch }), button.current))) return;
+    if (!(await confirmInPage(modeSwitchConfirmation({ hasHtml, hasUnsaved, savesFirst: !!beforeSwitch }, t), button.current))) return;
     setBusy(true);
     setError(null);
     try {
-      if (beforeSwitch && !(await beforeSwitch())) throw new Error('The page was not switched: its edits could not be saved. Save them and try again.');
+      if (beforeSwitch && !(await beforeSwitch())) throw new Error(t('content.editor.mode.not_switched'));
       const res = await fetch(`/api/sites/${siteId}/pages/${pageId}/mode`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -67,7 +70,7 @@ export default function ContentModeSwitcher({ siteId, pageId, hasHtml, hasUnsave
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({})) as { error?: string };
-        throw new Error(j.error ?? `Switch failed (${res.status})`);
+        throw new Error(j.error ?? t('content.editor.mode.switch_failed', { status: res.status }));
       }
       window.location.reload();
     } catch (e) {
@@ -76,23 +79,24 @@ export default function ContentModeSwitcher({ siteId, pageId, hasHtml, hasUnsave
     }
   }
 
+  const intro = t('content.editor.mode.intro', { html: '\u0001' }).split('\u0001');
   return (
     <div style={shell} className="content-mode-switcher">
       <div style={header}>
         <ArrowLeftRight size={14} aria-hidden="true" />
-        <strong style={{ fontSize: '.85rem' }}>Content mode</strong>
+        <strong style={{ fontSize: '.85rem' }}>{t('content.editor.mode.heading')}</strong>
       </div>
       <p style={muted}>
-        This page uses <strong>HTML</strong> mode, kept from an import. New pages are built with blocks; switch to blocks for the structured editor and the page template.
+        {intro[0]}<strong>HTML</strong>{intro[1]}
       </p>
       <div style={warningBox}>
         <AlertTriangle size={14} aria-hidden="true" style={{ flex: 'none' }} />
         <span style={{ fontSize: '.8rem' }}>
-          Typeroll does not convert HTML into blocks. Switching starts an empty block page; the HTML stays in the page history. Pages cannot be switched back to HTML mode.
+          {t('content.editor.mode.warning')}
         </span>
       </div>
       <button ref={button} type="button" onClick={switchMode} disabled={busy} style={primaryBtn}>
-        {busy ? 'Switching…' : 'Switch to blocks…'}
+        {t(busy ? 'content.editor.mode.switching' : 'content.editor.mode.switch')}
       </button>
       {error && <p role="alert" style={errorMsg}>{error}</p>}
     </div>

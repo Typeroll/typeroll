@@ -10,19 +10,28 @@
 // app's own PKCE verifier and ends after ten minutes.
 
 import type { APIRoute } from 'astro';
+import type { InterfaceLanguage } from '@typeroll/shared';
+import { escapeHtml } from '@typeroll/shared';
 import { mobileAppLinks } from '../../lib/mobile-app';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../lib/interface-language';
+import { translator } from '../../i18n';
 
 export const prerender = false;
 
-const PAGE = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-  + '<meta name="robots" content="noindex"><title>Open the Typeroll app</title>'
-  + '<main style="font-family:system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1.25rem">'
-  + '<h1>Open the Typeroll app</h1><p>Sign-in did not return to the app. Open the Typeroll app and sign in again.</p></main></html>';
+/** The page in the browser's language (the language cookie, then Accept-Language); nothing of the address is read. */
+function page(language: InterfaceLanguage): string {
+  const t = translator(language);
+  const title = escapeHtml(t('core.mobile_app.title'));
+  return `<!doctype html><html lang="${language}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
+    + `<meta name="robots" content="noindex"><title>${title}</title>`
+    + '<main style="font-family:system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1.25rem">'
+    + `<h1>${title}</h1><p>${escapeHtml(t('core.mobile_app.body'))}</p></main></html>`;
+}
 
-export const GET: APIRoute = () => {
+export const GET: APIRoute = ({ cookies, request }) => {
   let active = false;
   try { active = mobileAppLinks() !== null; } catch { /* reported where the app signs in (mobileRedirectUris) */ }
-  return new Response(active ? PAGE : null, {
+  return new Response(active ? page(requestedInterfaceLanguage(cookies?.get(LANGUAGE_COOKIE)?.value, request?.headers.get('accept-language') ?? null)) : null, {
     status: active ? 200 : 404,
     headers: {
       'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',

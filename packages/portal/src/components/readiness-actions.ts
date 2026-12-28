@@ -8,6 +8,8 @@
  * Browser-safe: no Node imports.
  */
 
+import { englishContent, type ContentT } from './content-i18n';
+
 export interface ReadinessItemView {
   id: string;
   status: 'ok' | 'suggestion' | 'warning';
@@ -49,63 +51,63 @@ export function withoutSettingKeys(text: string): string {
 }
 
 /** What to do about an open readiness item, and where. */
-export function readinessAction(item: ReadinessItemView, siteId: string): ReadinessAction {
-  const pages = { href: `${site(siteId)}/pages`, hrefLabel: 'Open Pages' };
-  const seo = (field?: string) => ({ href: settings(siteId, 'seo', field), hrefLabel: 'Open SEO settings' });
+export function readinessAction(item: ReadinessItemView, siteId: string, t: ContentT = englishContent): ReadinessAction {
+  const pages = { href: `${site(siteId)}/pages`, hrefLabel: t('content.overview.readiness.open_pages') };
+  const seo = (field?: string) => ({ href: settings(siteId, 'seo', field), hrefLabel: t('content.overview.readiness.open_seo') });
   switch (item.id) {
     case 'share_image':
       return { text: item.status === 'suggestion'
-        ? 'Optional: choose a picture of 1200 × 630 px as the default share image. Pages without a picture of their own show it when they are shared.'
-        : 'Use a PNG or JPEG of at least 1200 × 630 px as the default share image and as each page’s share image.', ...seo('setting-default_og_image') };
+        ? t('content.overview.readiness.action.share_image_optional')
+        : t('content.overview.readiness.action.share_image'), ...seo('setting-default_og_image') };
     case 'home_description':
       return item.code === 'home_page_missing'
-        ? { text: 'Give a published page the address /, usually your Home page, in its page settings.', ...pages }
-        : { text: 'Open the Home page and write a description in its SEO settings that says what the site offers.', ...pages };
+        ? { text: t('content.overview.readiness.action.home_missing'), ...pages }
+        : { text: t('content.overview.readiness.action.home_description'), ...pages };
     case 'organization':
-      return { text: 'Fill in Organization name and Logo URL (a square PNG or JPEG) under Organization schema.', ...seo('setting-organization-name') };
+      return { text: t('content.overview.readiness.action.organization'), ...seo('setting-organization-name') };
     case 'same_as':
-      return { text: 'Add the addresses of your official profiles, such as a Facebook page or a LinkedIn company page, under Profile URLs.', ...seo('setting-organization-same_as') };
+      return { text: t('content.overview.readiness.action.same_as'), ...seo('setting-organization-same_as') };
     case 'favicon':
-      return { text: 'Choose a square icon as the Favicon in General settings.', href: settings(siteId, 'general', 'setting-favicon'), hrefLabel: 'Open General settings' };
+      return { text: t('content.overview.readiness.action.favicon'), href: settings(siteId, 'general', 'setting-favicon'), hrefLabel: t('content.overview.readiness.open_general') };
     case 'analytics_consent':
       return { text: item.status === 'warning'
-        ? 'Turn on the cookie banner and load tags through the Integrations app, so they wait for consent.'
-        : 'Turn on the Analytics module (no cookies), or add your tags in the Integrations app with the cookie banner on.', href: settings(siteId, 'integrations'), hrefLabel: 'Open Integrations settings' };
+        ? t('content.overview.readiness.action.consent_warning')
+        : t('content.overview.readiness.action.consent'), href: settings(siteId, 'integrations'), hrefLabel: t('content.overview.readiness.open_integrations') };
     case 'privacy_page':
-      return { text: 'Publish a privacy page, link to it in the footer, and enter its address as Privacy policy URL in the cookie banner settings.',
-        href: settings(siteId, 'integrations', 'setting-cookie_consent-privacy_policy_url'), hrefLabel: 'Open Integrations settings' };
+      return { text: t('content.overview.readiness.action.privacy_page'),
+        href: settings(siteId, 'integrations', 'setting-cookie_consent-privacy_policy_url'), hrefLabel: t('content.overview.readiness.open_integrations') };
     case 'contact_page':
-      return { text: 'Publish a contact page with your email address or phone number.', ...pages };
+      return { text: t('content.overview.readiness.action.contact_page'), ...pages };
     case 'indexable_pages':
       return item.status === 'warning'
-        ? { text: 'Turn off “Hide every page from search engines” in SEO settings when the site is ready to be found.', ...seo() }
+        ? { text: t('content.overview.readiness.action.noindex'), ...seo() }
         : { text: withoutSettingKeys(item.fix), ...pages };
     case 'duplicate_descriptions':
-      return { text: 'Write a description of its own for each page listed, in the page’s SEO settings.', ...pages };
+      return { text: t('content.overview.readiness.action.duplicate_descriptions'), ...pages };
     case 'long_descriptions':
-      return { text: 'Keep each listed page’s description under 160 characters, with the key point first.', ...pages };
+      return { text: t('content.overview.readiness.action.long_descriptions'), ...pages };
     case 'orphan_pages':
     case 'menus':
-      return { text: withoutSettingKeys(item.fix), href: `${site(siteId)}/menus`, hrefLabel: 'Open Menus' };
+      return { text: withoutSettingKeys(item.fix), href: `${site(siteId)}/menus`, hrefLabel: t('content.overview.readiness.open_menus') };
     case 'duplicate_titles':
     case 'heading_h1':
       return { text: withoutSettingKeys(item.fix), ...pages };
     case 'site_fields':
-      return { text: withoutSettingKeys(item.fix), href: `${site(siteId)}/site-fields`, hrefLabel: 'Open Site fields' };
+      return { text: withoutSettingKeys(item.fix), href: `${site(siteId)}/site-fields`, hrefLabel: t('content.overview.readiness.open_site_fields') };
     case 'demo_media':
-      return { text: withoutSettingKeys(item.fix), href: `${site(siteId)}/media`, hrefLabel: 'Open Media' };
+      return { text: withoutSettingKeys(item.fix), href: `${site(siteId)}/media`, hrefLabel: t('content.overview.readiness.open_media') };
     case 'time_zone':
-      return { text: withoutSettingKeys(item.fix), href: settings(siteId, 'general', 'setting-time_zone'), hrefLabel: 'Open General settings' };
+      return { text: withoutSettingKeys(item.fix), href: settings(siteId, 'general', 'setting-time_zone'), hrefLabel: t('content.overview.readiness.open_general') };
     case 'live_snippets':
-      return { text: withoutSettingKeys(item.fix), href: settings(siteId, 'publishing'), hrefLabel: 'Open Publishing settings' };
+      return { text: withoutSettingKeys(item.fix), href: settings(siteId, 'publishing'), hrefLabel: t('content.publish.open_publishing_settings') };
     case 'duplicate_fonts':
-      return { text: withoutSettingKeys(item.fix), href: `${site(siteId)}/fonts`, hrefLabel: 'Open Fonts' };
+      return { text: withoutSettingKeys(item.fix), href: `${site(siteId)}/fonts`, hrefLabel: t('content.overview.readiness.open_fonts') };
     case 'custom_css_overrides':
-      return { text: 'Replace each listed custom CSS rule with the matching Style, design token or block setting.', href: `${site(siteId)}/styles`, hrefLabel: 'Open Styles' };
+      return { text: t('content.overview.readiness.action.custom_css'), href: `${site(siteId)}/styles`, hrefLabel: t('content.overview.readiness.open_styles') };
     case 'ai_crawler_zone_conflict':
       return { text: withoutSettingKeys(item.fix), ...seo('setting-ai_crawler_policy') };
     case 'page_weight':
-      return { text: item.status === 'warning' ? withoutSettingKeys(item.fix) : 'Publish the site. The publication measures its pages.', ...pages };
+      return { text: item.status === 'warning' ? withoutSettingKeys(item.fix) : t('content.overview.readiness.action.page_weight'), ...pages };
     case 'embeds':
       return { text: withoutSettingKeys(item.fix), ...pages };
     default:

@@ -6,9 +6,14 @@ import { useEffect, useState } from 'react';
 import { announceSaved } from './saved-notice';
 import type { PageTemplate } from '@typeroll/shared';
 import { Plus, FileSymlink, Trash2 } from 'lucide-react';
-import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
+import { confirmInPage } from '../lib/confirm-dialog';
+import { useContentT, withContentLabels, type ContentKey } from './content-i18n';
+import { dangerQuestion } from './template-rich-text';
 
-export default function TemplateList({ siteId }: { siteId: string }) {
+const STARTERS = ['custom', 'article', 'blog', 'checklist', 'team', 'events', 'products', 'profile', 'landing'] as const;
+
+function TemplateList({ siteId }: { siteId: string }) {
+  const t = useContentT();
   const [templates, setTemplates] = useState<PageTemplate[]>([]);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
@@ -29,7 +34,7 @@ export default function TemplateList({ siteId }: { siteId: string }) {
   async function create(): Promise<void> {
     setError(null);
     const name = newName.trim();
-    if (!name) { setError('Name is required'); return; }
+    if (!name) { setError(t('content.templates.list.name_required')); return; }
     const res = await fetch(`/api/sites/${siteId}/templates`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -43,7 +48,7 @@ export default function TemplateList({ siteId }: { siteId: string }) {
     });
     if (!res.ok) {
       const j = await res.json().catch(() => ({})) as { error?: string };
-      setError(j.error ?? `Create failed (${res.status})`);
+      setError(j.error ?? t('content.templates.list.create_failed', { status: res.status }));
       return;
     }
     const created = await res.json() as PageTemplate;
@@ -51,32 +56,29 @@ export default function TemplateList({ siteId }: { siteId: string }) {
   }
 
   async function remove(id: string): Promise<void> {
-    if (!await confirmInPage(dangerConfirmation(`Delete the template “${id}”?`, 'Choose another template for any pages or content types using it first.', 'Delete template'))) return;
+    if (!await confirmInPage(dangerQuestion(t, t('content.templates.list.delete_title', { name: id }), t('content.templates.list.delete_body'), t('content.templates.list.delete_confirm')))) return;
     const res = await fetch(`/api/sites/${siteId}/templates?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
     if (res.ok) { await refresh(); announceSaved({ action: 'deleted' }); }
-    else { const body = await res.json(); setError(body.error ?? "Could not delete template"); }
+    else { const body = await res.json(); setError(body.error ?? t('content.templates.list.delete_failed')); }
   }
 
   return (
     <div style={shell}>
       <header className="app-header" style={head}>
-        <h1 style={{ margin: 0 }}>Templates</h1>
+        <h1 style={{ margin: 0 }}>{t('content.templates.list.title')}</h1>
         <button type="button" onClick={() => setCreating(true)} style={primaryBtn}>
-          <Plus size={14} /> New template
+          <Plus size={14} /> {t('content.templates.list.new')}
         </button>
       </header>
 
       <p style={muted}>
-        A template is the layout around a page's own blocks, such as the title,
-        breadcrumbs or a date. Its Page content block marks where the page's
-        blocks appear. Choose a template for a page in its settings, or make it a
-        content type's default.
+        {t('content.templates.list.intro')}
       </p>
 
       {creating && (
         <div style={createCard}>
-          <h3 style={{ marginTop: 0 }}>New template</h3>
-          <label style={fieldLabel}>Template ID (for example, blog-post)
+          <h3 style={{ marginTop: 0 }}>{t('content.templates.list.new')}</h3>
+          <label style={fieldLabel}>{t('content.templates.list.id_label')}
             <input
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
@@ -85,45 +87,45 @@ export default function TemplateList({ siteId }: { siteId: string }) {
               autoFocus
             />
           </label>
-          <label style={fieldLabel}>Label
+          <label style={fieldLabel}>{t('content.common.label')}
             <input
               value={newLabel}
               onChange={(e) => setNewLabel(e.target.value)}
               style={input}
-              placeholder="Blog post"
+              placeholder={t('content.templates.list.label_placeholder')}
             />
           </label>
-          <label style={fieldLabel}>Starting layout
+          <label style={fieldLabel}>{t('content.templates.list.starting_layout')}
             <select style={input} value={starter} onChange={event => setStarter(event.target.value)}>
-              {['custom', 'article', 'blog', 'checklist', 'team', 'events', 'products', 'profile', 'landing'].map(kind => <option key={kind} value={kind}>{kind === 'custom' ? 'Title and page content' : kind[0].toUpperCase() + kind.slice(1)}</option>)}
+              {STARTERS.map(kind => <option key={kind} value={kind}>{t(`content.templates.list.starter.${kind}` as ContentKey)}</option>)}
             </select>
           </label>
           {error && <p style={errorMsg}>{error}</p>}
           <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-            <button type="button" onClick={create} style={primaryBtn}>Create</button>
-            <button type="button" onClick={() => setCreating(false)} style={secondaryBtn}>Cancel</button>
+            <button type="button" onClick={create} style={primaryBtn}>{t('content.common.create')}</button>
+            <button type="button" onClick={() => setCreating(false)} style={secondaryBtn}>{t('content.common.cancel')}</button>
           </div>
         </div>
       )}
 
       {templates.length === 0 && !creating && (
-        <p style={muted}>No templates yet. Create one to get started.</p>
+        <p style={muted}>{t('content.templates.list.empty')}</p>
       )}
 
       {!creating && error && <p role="alert" style={errorMsg}>{error}</p>}
       <ul style={list}>
-        {templates.map((t) => (
-          <li key={t.id} style={row}>
+        {templates.map((template) => (
+          <li key={template.id} style={row}>
             <FileSymlink size={16} />
             <div style={{ flex: 1, minWidth: 0 }}>
-              <a href={`/app/sites/${siteId}/templates/${t.id}`} style={rowTitle}>
-                {t.label}
+              <a href={`/app/sites/${siteId}/templates/${template.id}`} style={rowTitle}>
+                {template.label}
               </a>
               <div style={rowMeta}>
-                {t.name} · {t.status} · {t.blocks.length} block
+                {template.name} · {template.status === 'published' ? t('content.templates.status.published') : template.status === 'draft' ? t('content.templates.status.draft') : template.status} · {t('content.templates.list.block_count', { count: template.blocks.length })}
               </div>
             </div>
-            <button type="button" onClick={() => remove(t.id)} style={iconBtn} title="Delete">
+            <button type="button" onClick={() => remove(template.id)} style={iconBtn} title={t('content.common.delete')}>
               <Trash2 size={14} />
             </button>
           </li>
@@ -132,6 +134,8 @@ export default function TemplateList({ siteId }: { siteId: string }) {
     </div>
   );
 }
+
+export default withContentLabels(TemplateList);
 
 const shell: React.CSSProperties = {
   maxWidth: 760, color: 'var(--color-text)',

@@ -5,10 +5,12 @@
 import { useState } from 'react';
 import PasswordConfirmation from './PasswordConfirmation';
 import { asksForPassword } from '../lib/recent-sign-in';
+import { orgTranslator, rich, type Labels } from './org-i18n';
 
-interface Props { organizations: Array<{ id: string; name: string }> }
+interface Props { organizations: Array<{ id: string; name: string }>; labels?: Labels }
 
-export default function PersonalApiToken({ organizations }: Props) {
+export default function PersonalApiToken({ organizations, labels }: Props) {
+  const t = orgTranslator(labels);
   const [name, setName] = useState('');
   const [limitOrgs, setLimitOrgs] = useState(false);
   const [orgIds, setOrgIds] = useState<string[]>([]);
@@ -31,7 +33,7 @@ export default function PersonalApiToken({ organizations }: Props) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.error ?? `Could not create the token (${res.status})`);
+        setError(data.error ?? t('org.connections.token_failed_status', { status: res.status }));
         if (asksForPassword(data.code)) setAskPassword(true);
         setPassword('');
         return;
@@ -41,7 +43,7 @@ export default function PersonalApiToken({ organizations }: Props) {
       setPassword('');
       setName('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create the token');
+      setError(err instanceof Error ? err.message : t('org.connections.token_failed'));
     } finally {
       setBusy(false);
     }
@@ -51,24 +53,21 @@ export default function PersonalApiToken({ organizations }: Props) {
 
   return (
     <form onSubmit={create} className="card stack" aria-labelledby="api-token-heading">
-      <h2 id="api-token-heading" style={{ fontSize: '1.125rem' }}>Personal API token</h2>
+      <h2 id="api-token-heading" style={{ fontSize: '1.125rem' }}>{t('org.connections.token_heading')}</h2>
       <p className="text-sm muted">
-        For scripts that call the REST API on your behalf. A token has your current access, is checked on every request
-        and lasts until it expires or you revoke it. Name the organization in each request with the{' '}
-        <code>Typeroll-Organization</code> header. For unattended automation in one organization, an organization API key
-        is the safer choice.
+        {rich(t('org.connections.token_help'), { header: <code>Typeroll-Organization</code> })}
       </p>
       <label className="field">
-        <span>Token name</span>
-        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Reporting script" required />
+        <span>{t('org.connections.token_name')}</span>
+        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder={t('org.connections.token_name_placeholder')} required />
       </label>
       <label className="row" style={{ gap: '0.5rem' }}>
         <input type="checkbox" checked={limitOrgs} onChange={(e) => setLimitOrgs(e.target.checked)} />
-        <span>Only these organizations</span>
+        <span>{t('org.connections.only_these_organizations')}</span>
       </label>
       {limitOrgs && (
         <fieldset className="stack" style={{ border: 0, padding: 0 }}>
-          <legend className="sr-only">Organizations</legend>
+          <legend className="sr-only">{t('org.connections.organizations')}</legend>
           {organizations.map(org => (
             <label key={org.id} className="row" style={{ gap: '0.5rem' }}>
               <input type="checkbox" checked={orgIds.includes(org.id)} onChange={() => toggle(org.id)} />
@@ -79,15 +78,15 @@ export default function PersonalApiToken({ organizations }: Props) {
       )}
       <label className="row" style={{ gap: '0.5rem' }}>
         <input type="checkbox" checked={readOnly} onChange={(e) => setReadOnly(e.target.checked)} />
-        <span>Read only</span>
+        <span>{t('org.connections.read_only')}</span>
       </label>
       <label className="field">
-        <span>Expires</span>
+        <span>{t('org.connections.token_expires')}</span>
         <select value={expiry} onChange={(e) => setExpiry(e.target.value)}>
-          <option value="">Never (until revoked)</option>
-          <option value="30">After 30 days</option>
-          <option value="90">After 90 days</option>
-          <option value="365">After one year</option>
+          <option value="">{t('org.connections.expiry_never')}</option>
+          <option value="30">{t('org.connections.expiry_days', { count: 30 })}</option>
+          <option value="90">{t('org.connections.expiry_days', { count: 90 })}</option>
+          <option value="365">{t('org.connections.expiry_year')}</option>
         </select>
       </label>
       {error && (
@@ -97,12 +96,12 @@ export default function PersonalApiToken({ organizations }: Props) {
       )}
       {token && (
         <div className="stack" role="status">
-          <p className="text-sm"><strong>Copy this token now.</strong> It is not shown again. Reload the page to see it in your list.</p>
+          <p className="text-sm"><strong>{t('org.connections.copy_token_now')}</strong> {t('org.connections.token_shown_once')}</p>
           <code style={{ overflowWrap: 'anywhere' }}>{token}</code>
         </div>
       )}
-      {askPassword && <PasswordConfirmation value={password} onChange={setPassword} />}
-      <div className="row"><button type="submit" className="btn" disabled={busy || (limitOrgs && !orgIds.length)}>Create token</button></div>
+      {askPassword && <PasswordConfirmation value={password} onChange={setPassword} labels={labels} />}
+      <div className="row"><button type="submit" className="btn" disabled={busy || (limitOrgs && !orgIds.length)}>{t('org.connections.create_token')}</button></div>
     </form>
   );
 }

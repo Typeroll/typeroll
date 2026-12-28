@@ -2,6 +2,7 @@
 // inspector: titles, new items, duplicate, move, limits. Browser-safe.
 
 import type { FieldDefinition } from '@typeroll/shared';
+import type { ContentT } from '../components/content-i18n';
 
 export type ArrayItem = Record<string, unknown>;
 
@@ -29,7 +30,7 @@ export function arrayItemMediaField(field: FieldDefinition): string | null {
  * `mediaLabel` says about the item's file (a gallery image's library alt
  * text or file name), else "Item n".
  */
-export function arrayItemTitle(field: FieldDefinition, item: unknown, index: number, mediaLabel?: (address: unknown) => string | null): string {
+export function arrayItemTitle(field: FieldDefinition, item: unknown, index: number, mediaLabel?: (address: unknown) => string | null, t?: ContentT): string {
   const row = isRecord(item) ? item : {};
   const candidates = field.item_label
     ? [field.item_label]
@@ -42,7 +43,7 @@ export function arrayItemTitle(field: FieldDefinition, item: unknown, index: num
   const media = arrayItemMediaField(field);
   const described = media && mediaLabel ? mediaLabel(row[media])?.replace(/\s+/g, ' ').trim() : '';
   if (described) return short(described);
-  return `Item ${index + 1}`;
+  return t ? t('content.fields.array.item_n', { number: index + 1 }) : `Item ${index + 1}`;
 }
 
 function newKey(): string {
@@ -82,14 +83,14 @@ export function removeArrayItem<T>(list: readonly T[], index: number): T[] {
 }
 
 /** What the min_items / max_items limits allow at the current length. */
-export function arrayLimits(field: FieldDefinition, length: number): { canAdd: boolean; canRemove: boolean; hint: string | null } {
+export function arrayLimits(field: FieldDefinition, length: number, t?: ContentT): { canAdd: boolean; canRemove: boolean; hint: string | null } {
   const min = field.min_items ?? 0;
   const max = field.max_items;
   const canAdd = max === undefined || length < max;
   const canRemove = length > min;
-  const hint = min > 0 && max !== undefined ? `${min}–${max} items`
-    : min > 0 ? `At least ${min} ${min === 1 ? 'item' : 'items'}`
-    : max !== undefined ? `Up to ${max} ${max === 1 ? 'item' : 'items'}`
+  const hint = min > 0 && max !== undefined ? (t ? t('content.fields.array.limit_range', { min, max }) : `${min}–${max} items`)
+    : min > 0 ? (t ? t('content.fields.array.limit_min', { count: min }) : `At least ${min} ${min === 1 ? 'item' : 'items'}`)
+    : max !== undefined ? (t ? t('content.fields.array.limit_max', { count: max }) : `Up to ${max} ${max === 1 ? 'item' : 'items'}`)
     : null;
   return { canAdd, canRemove, hint };
 }

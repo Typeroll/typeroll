@@ -11,6 +11,7 @@
 
 import { translate, type InterfaceLanguage } from '@typeroll/shared';
 import { PORTAL_CATALOGS } from '../../i18n';
+import { isVisibilityFacts, visibilityMessageIn } from '../visibility-language';
 import { CHAT_MAX_ATTACHMENTS, CHAT_MAX_TEXT, type ChatActionSummary, type ChatActionVisibility, type ChatSnapshot, type ChatSnapshotMessage } from './types';
 
 type Values = Readonly<Record<string, string | number>>;
@@ -47,11 +48,13 @@ export function localizeBody(body: unknown, language: InterfaceLanguage | null |
 const EDITED_ITEMS: ReadonlySet<string> = new Set(['page', 'partial', 'page_template', 'block_type', 'menu', 'site_fields', 'snippet']);
 
 /**
- * What visitors see, from what the action kept of the write's answer: its
- * state, and whether part is unsaved or follows with the next publication.
- * Shorter than the write's own English text, which also names places and times.
+ * What visitors see, in the caller's language. An action that kept the write's own answer (`facts`, everything
+ * lib/visibility.ts reads) gets the full sentences, with their places and times. One that kept only the state gets
+ * the short form: the state, and whether part is unsaved or follows with the next publication.
  */
 function visibilityText(visibility: ChatActionVisibility, language: InterfaceLanguage): string {
+  const facts = (visibility as ChatActionVisibility & { facts?: unknown }).facts;
+  if (isVisibilityFacts(facts)) return visibilityMessageIn(facts, language);
   const state = message(language, `chat.visibility.${visibility.state}`) ?? message(language, 'chat.visibility.unknown')!;
   return [
     visibility.unsaved_changes ? message(language, 'chat.visibility.unsaved') : null,

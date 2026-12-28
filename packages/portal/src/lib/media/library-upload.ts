@@ -1,6 +1,7 @@
 import { canonicalMediaType, OFFICE_DOCUMENT_TYPES, UPLOAD_MAX_BYTES, unsupportedUploadReason, type Media } from '@typeroll/shared';
 import { finalizedMediaRecord, finalizeUpload, type UploadInfo } from './client-upload';
 import { fileImageContentProblem } from './image-content';
+import { mediaT } from './media-words';
 
 /** The media library's per-file limit (the upload route refuses larger files). */
 export const LIBRARY_MAX_BYTES = UPLOAD_MAX_BYTES;
@@ -46,7 +47,7 @@ export function uploadProblem(file: Pick<File, 'name' | 'type' | 'size'>): strin
   const refused = unsupportedUploadReason(type, file.name);
   if (refused) return refused;
   if (file.size > LIBRARY_MAX_BYTES)
-    return `This file is ${(file.size / 1024 / 1024).toFixed(0)} MB; the library takes files up to 25 MB.${type.startsWith('video/') ? ' Shorten the video or export it at a lower resolution, then upload it.' : type.startsWith('audio/') ? ' Export the sound at a lower bit rate, then upload it.' : ''}`;
+    return `${mediaT('media.upload.too_large', { size: (file.size / 1024 / 1024).toFixed(0) })}${type.startsWith('video/') ? ` ${mediaT('media.upload.too_large_video')}` : type.startsWith('audio/') ? ` ${mediaT('media.upload.too_large_audio')}` : ''}`;
   return null;
 }
 
@@ -76,7 +77,7 @@ export async function sendToLibrary(siteId: string, file: File, options: { filen
     body: JSON.stringify({ filename: options.filename ?? file.name, contentType, size: file.size }),
   });
   const presignData = await presign.json();
-  if (!presign.ok) throw new Error(presignData.error ?? 'Could not get upload URL');
+  if (!presign.ok) throw new Error(presignData.error ?? mediaT('media.upload.no_address'));
   // XHR, not fetch, for upload progress: a phone on a slow connection needs to see it move.
   await new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -84,8 +85,8 @@ export async function sendToLibrary(siteId: string, file: File, options: { filen
     // The type the upload was granted for (uploadContentType), or storage refuses the PUT.
     xhr.setRequestHeader('Content-Type', contentType);
     xhr.upload.onprogress = (event) => { if (event.lengthComputable) options.onProgress?.((event.loaded / event.total) * 100); };
-    xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`Upload failed: ${xhr.status} ${xhr.statusText}`));
-    xhr.onerror = () => reject(new Error('The upload was interrupted. Check the connection and try again.'));
+    xhr.onload = () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(mediaT('media.upload.failed_status', { status: `${xhr.status} ${xhr.statusText}` })));
+    xhr.onerror = () => reject(new Error(mediaT('media.upload.interrupted')));
     xhr.onabort = () => reject(new DOMException('The upload was stopped.', 'AbortError'));
     if (options.signal?.aborted) return reject(new DOMException('The upload was stopped.', 'AbortError'));
     options.signal?.addEventListener('abort', () => xhr.abort(), { once: true });
@@ -110,5 +111,5 @@ export async function describeLibraryFile(siteId: string, mediaId: string, field
   const response = await fetch(`/api/sites/${encodeURIComponent(siteId)}/media/${encodeURIComponent(mediaId)}`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields),
   });
-  if (!response.ok) throw new Error('The file was uploaded, but its alt text could not be saved. Add it in the media library.');
+  if (!response.ok) throw new Error(mediaT('media.upload.alt_not_saved'));
 }

@@ -9,6 +9,8 @@ import SiteRecordDocument from './SiteRecordDocument';
 import SiteRecordList from './SiteRecordList';
 import { answerAction } from './NotebookQuestions';
 import { appRecordNote, kindCopy, listsNewestFirst, type PageOption, type RecordTypeView } from './site-records-model';
+import { clientTranslator, type Labels } from '../i18n/client';
+import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
 import './SiteRecords.css';
 
 export interface NotebookProps {
@@ -17,9 +19,12 @@ export interface NotebookProps {
   view: RecordTypeView;
   /** Pages, when the kind names a Page. */
   pages?: PageOption[];
+  /** The component's words in the person's interface language; English when left out. */
+  labels?: Labels;
 }
 
-export default function Notebook({ siteId, view, pages }: NotebookProps) {
+export default function Notebook({ siteId, view, pages, labels }: NotebookProps) {
+  const t = clientTranslator(english, labels);
   const { definition } = view;
   const copy = kindCopy(definition);
   const pageHref = (pageId: string) => `/app/sites/${encodeURIComponent(siteId)}/pages/${encodeURIComponent(pageId)}`;
@@ -28,9 +33,9 @@ export default function Notebook({ siteId, view, pages }: NotebookProps) {
     <div className="records records-notebook" data-notebook-kind={definition.type}>
       <p className="records-intro">{copy.intro}</p>
       {definition.app && <p className="records-muted records-note" data-app-records={definition.app.id}>{appRecordNote(definition)}</p>}
-      {!view.writable && !definition.read_only && <p className="records-muted records-note" data-notebook-read-only>You can read {definition.app ? 'these records' : 'the notebook'}. Editors and administrators change {definition.app ? 'them' : 'it'}.</p>}
+      {!view.writable && !definition.read_only && <p className="records-muted records-note" data-notebook-read-only>{definition.app ? t('site.notebook.read_only_records') : t('site.notebook.read_only')}</p>}
       {definition.shape === 'document'
-        ? <SiteRecordDocument siteId={siteId} view={view} />
+        ? <SiteRecordDocument siteId={siteId} view={view} labels={labels} />
         : <SiteRecordList siteId={siteId} view={view} pages={pages} pageHref={pageHref}
           initialFilters={isQuestion ? { status: 'open' } : undefined}
           order={listsNewestFirst(definition) ? 'newest' : 'oldest'}

@@ -9,6 +9,7 @@ import { arrayItemMediaField, arrayItemTitle, arrayLimits, duplicateArrayItem, m
 import { knownMedia, loadMediaRecord, mediaAddressName } from '../lib/media/media-records';
 import { thumbnailSource } from '../lib/media/thumbnail-source';
 import { mediaKind } from '../lib/media/media-search';
+import { useContentLanguage, useContentT } from './content-i18n';
 
 let keySeed = 0;
 const nextKey = () => `item-${++keySeed}`;
@@ -32,6 +33,8 @@ export default function ArrayFieldInput({
   triState?: boolean;
   describedBy?: string;
 }) {
+  const t = useContentT();
+  const language = useContentLanguage();
   const children = (field.fields ?? []).filter(child => child.name !== field.item_key);
   // Stable React keys that follow items through moves, so an open item stays open.
   const [keys, setKeys] = useState<string[]>(() => value.map(nextKey));
@@ -78,9 +81,12 @@ export default function ArrayFieldInput({
     if (item) return mediaKind(item) === 'image' ? thumbnailSource(item, 64) : null;
     return mediaField && field.fields?.find(sub => sub.name === mediaField)?.type === 'image' ? address : null;
   };
-  const limits = arrayLimits(field, value.length);
-  const titleOf = (index: number) => arrayItemTitle(field, value[index], index, mediaLabel);
+  const limits = arrayLimits(field, value.length, t);
+  const titleOf = (index: number) => arrayItemTitle(field, value[index], index, mediaLabel, t);
   const toggleId = (key: string) => `${groupId}-${key}-toggle`;
+
+  // English takes the plural off a label ("Images" adds an "image"); another language keeps the label as written.
+  const addName = language === 'en' ? field.label.toLowerCase().replace(/s$/, '') : language === 'de' ? field.label : field.label.toLowerCase();
 
   if (children.length === 0) return null;
 
@@ -92,13 +98,13 @@ export default function ArrayFieldInput({
   const move = (from: number, to: number, focus?: 'up' | 'down') => {
     if (to < 0 || to >= value.length) return;
     const title = titleOf(from);
-    apply(moveArrayItem(value, from, to), moveArrayItem(keys, from, to), `${title} moved to position ${to + 1} of ${value.length}.`);
+    apply(moveArrayItem(value, from, to), moveArrayItem(keys, from, to), t('content.fields.array.moved', { title, position: to + 1, total: value.length }));
     setRemoved(null);
     if (focus) pendingFocus.current = `${groupId}-${keys[from]}-${focus}`;
   };
   const add = () => {
     const key = nextKey();
-    apply([...value, newArrayItem(field)], [...keys, key], `Item ${value.length + 1} added.`);
+    apply([...value, newArrayItem(field)], [...keys, key], t('content.fields.array.added', { number: value.length + 1 }));
     setOpen(current => new Set(current).add(key));
     setRemoved(null);
     pendingFocus.current = toggleId(key);
@@ -107,14 +113,14 @@ export default function ArrayFieldInput({
     const key = nextKey();
     const nextKeys = keys.slice();
     nextKeys.splice(index + 1, 0, key);
-    apply(duplicateArrayItem(value, index, field), nextKeys, `${titleOf(index)} duplicated.`);
+    apply(duplicateArrayItem(value, index, field), nextKeys, t('content.fields.array.duplicated', { title: titleOf(index) }));
     setOpen(current => new Set(current).add(key));
     setRemoved(null);
   };
   const remove = (index: number) => {
     const title = titleOf(index);
     setRemoved({ item: value[index], index, key: keys[index]!, title });
-    apply(removeArrayItem(value, index), removeArrayItem(keys, index), `${title} removed.`);
+    apply(removeArrayItem(value, index), removeArrayItem(keys, index), t('content.fields.array.removed', { title }));
   };
   const undo = () => {
     if (!removed) return;
@@ -122,7 +128,7 @@ export default function ArrayFieldInput({
     nextValue.splice(Math.min(removed.index, nextValue.length), 0, removed.item);
     const nextKeys = keys.slice();
     nextKeys.splice(Math.min(removed.index, nextKeys.length), 0, removed.key);
-    apply(nextValue, nextKeys, `${removed.title} restored.`);
+    apply(nextValue, nextKeys, t('content.fields.array.restored', { title: removed.title }));
     pendingFocus.current = toggleId(removed.key);
     setRemoved(null);
   };
@@ -137,7 +143,7 @@ export default function ArrayFieldInput({
       <legend className="array-input__legend">{label}</legend>
       {help}
       <p className="array-input__meta">
-        {value.length} {value.length === 1 ? 'item' : 'items'}{limits.hint ? ` · ${limits.hint}` : ''}
+        {t('content.fields.array.count', { count: value.length })}{limits.hint ? ` · ${limits.hint}` : ''}
       </p>
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
         <SortableContext items={keys} strategy={verticalListSortingStrategy}>
@@ -168,14 +174,14 @@ export default function ArrayFieldInput({
       </DndContext>
       {removed && (
         <div className="array-input__undo" role="status">
-          <span>Removed “{removed.title}”.</span>
-          <button type="button" onClick={undo}>Undo</button>
+          <span>{t('content.fields.array.undo_removed', { title: removed.title })}</span>
+          <button type="button" onClick={undo}>{t('content.common.undo')}</button>
         </div>
       )}
       <button type="button" className="array-input__add" disabled={!limits.canAdd} onClick={add}>
-        <Plus size={14} aria-hidden="true" /> Add {field.label.toLowerCase().replace(/s$/, '') || 'item'}
+        <Plus size={14} aria-hidden="true" /> {t('content.fields.array.add', { name: addName || t('content.fields.array.item') })}
       </button>
-      {!limits.canAdd && <p className="array-input__meta">The most this list holds is {field.max_items}.</p>}
+      {!limits.canAdd && <p className="array-input__meta">{t('content.fields.array.max', { max: field.max_items ?? '' })}</p>}
       <p className="visually-hidden" aria-live="polite">{announcement}</p>
       <style>{ARRAY_INPUT_CSS}</style>
     </fieldset>
@@ -188,6 +194,7 @@ function ArrayItem({ id, expanded, title, thumbnail, toggleId, upId, downId, fir
   onToggle: () => void; onUp: () => void; onDown: () => void; onDuplicate: () => void; onRemove: () => void;
   children: React.ReactNode;
 }) {
+  const t = useContentT();
   const sortable = useSortable({ id });
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(sortable.transform),
@@ -197,7 +204,7 @@ function ArrayItem({ id, expanded, title, thumbnail, toggleId, upId, downId, fir
   return (
     <li ref={sortable.setNodeRef} style={style} className="array-input__item" aria-label={title}>
       <div className="array-input__head">
-        <button type="button" className="array-input__handle" aria-label={`Drag ${title} to reorder`} title="Drag to reorder" {...sortable.attributes} {...sortable.listeners}>
+        <button type="button" className="array-input__handle" aria-label={t('content.fields.array.drag_aria', { title })} title={t('content.fields.array.drag')} {...sortable.attributes} {...sortable.listeners}>
           <GripVertical size={14} aria-hidden="true" />
         </button>
         <button id={toggleId} type="button" className="array-input__toggle" aria-expanded={expanded} onClick={onToggle}>
@@ -206,10 +213,10 @@ function ArrayItem({ id, expanded, title, thumbnail, toggleId, upId, downId, fir
           <span>{title}</span>
         </button>
         <span className="array-input__actions">
-          <button id={upId} type="button" aria-label={`Move ${title} up`} title="Move up" disabled={first} onClick={onUp}><ArrowUp size={14} aria-hidden="true" /></button>
-          <button id={downId} type="button" aria-label={`Move ${title} down`} title="Move down" disabled={last} onClick={onDown}><ArrowDown size={14} aria-hidden="true" /></button>
-          <button type="button" aria-label={`Duplicate ${title}`} title="Duplicate" disabled={!canAdd} onClick={onDuplicate}><Copy size={14} aria-hidden="true" /></button>
-          <button type="button" aria-label={`Remove ${title}`} title="Remove" disabled={!canRemove} onClick={onRemove}><Trash2 size={14} aria-hidden="true" /></button>
+          <button id={upId} type="button" aria-label={t('content.fields.array.move_up_aria', { title })} title={t('content.common.move_up')} disabled={first} onClick={onUp}><ArrowUp size={14} aria-hidden="true" /></button>
+          <button id={downId} type="button" aria-label={t('content.fields.array.move_down_aria', { title })} title={t('content.common.move_down')} disabled={last} onClick={onDown}><ArrowDown size={14} aria-hidden="true" /></button>
+          <button type="button" aria-label={t('content.fields.array.duplicate_aria', { title })} title={t('content.common.duplicate')} disabled={!canAdd} onClick={onDuplicate}><Copy size={14} aria-hidden="true" /></button>
+          <button type="button" aria-label={t('content.fields.array.remove_aria', { title })} title={t('content.common.remove')} disabled={!canRemove} onClick={onRemove}><Trash2 size={14} aria-hidden="true" /></button>
         </span>
       </div>
       {expanded && <div className="array-input__body">{children}</div>}

@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Inbox, Trash2, Plus, Mail } from 'lucide-react';
 import { formIdFromName } from '../lib/forms/form-id';
 import { askInPage, dangerConfirmation } from '../lib/confirm-dialog';
+import { formsTranslator, type Labels } from './forms-i18n';
 
 interface FormRow {
   id: string;
@@ -26,11 +27,14 @@ interface Props {
   canDeleteSubmissions?: boolean;
   /** Open the new-form panel at once (`?new=1`, the Form block's "Create form…" link). */
   startCreating?: boolean;
+  /** The component's words in the person's interface language; English when left out. */
+  labels?: Labels;
 }
 
 const ID_RE = /^[a-z][a-z0-9_-]{0,62}$/;
 
-export default function FormsManager({ siteId, initialForms, canWrite, canDeleteSubmissions = false, startCreating = false }: Props) {
+export default function FormsManager({ siteId, initialForms, canWrite, canDeleteSubmissions = false, startCreating = false, labels }: Props) {
+  const t = formsTranslator(labels);
   const [forms, setForms] = useState<FormRow[]>(initialForms);
   const [creating, setCreating] = useState(startCreating && canWrite);
   const [id, setId] = useState('');
@@ -45,7 +49,7 @@ export default function FormsManager({ siteId, initialForms, canWrite, canDelete
     setError(null);
     const fid = id.trim();
     if (!ID_RE.test(fid)) {
-      setError('The ID must start with a letter and use only lowercase letters, digits, "-" and "_" (at most 63 characters).');
+      setError(t('forms.manager.id_invalid'));
       return;
     }
     setBusy(true);
@@ -62,10 +66,10 @@ export default function FormsManager({ siteId, initialForms, canWrite, canDelete
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? `Create failed (${res.status})`);
+      if (!res.ok) throw new Error(data.error ?? t('forms.manager.create_failed_status', { status: res.status }));
       window.location.href = `/app/sites/${siteId}/forms/${fid}`;
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Create failed');
+      setError(e instanceof Error ? e.message : t('forms.manager.create_failed'));
       setBusy(false);
     }
   }
@@ -73,8 +77,9 @@ export default function FormsManager({ siteId, initialForms, canWrite, canDelete
   async function deleteForm(form: FormRow) {
     const formId = form.id;
     const answer = await askInPage({
-      ...dangerConfirmation(`Delete the form “${form.name}”?`, canDeleteSubmissions ? 'Its submissions are kept unless you choose to delete them too.' : 'Its submissions are kept.', 'Delete form'),
-      checkbox: canDeleteSubmissions ? { label: 'Also delete its submissions' } : undefined,
+      ...dangerConfirmation(t('forms.manager.delete_title', { name: form.name }), t(canDeleteSubmissions ? 'forms.manager.delete_body_choice' : 'forms.manager.delete_body_kept'), t('forms.manager.delete_confirm')),
+      cancelLabel: t('forms.common.cancel'),
+      checkbox: canDeleteSubmissions ? { label: t('forms.manager.delete_also_submissions') } : undefined,
     });
     if (!answer) return;
     const alsoSubs = answer.checked;
@@ -86,11 +91,11 @@ export default function FormsManager({ siteId, initialForms, canWrite, canDelete
       );
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.error ?? `Delete failed (${res.status})`);
+        throw new Error(data.error ?? t('forms.common.delete_failed_status', { status: res.status }));
       }
       setForms((f) => f.filter((x) => x.id !== formId));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Delete failed');
+      setError(e instanceof Error ? e.message : t('forms.common.delete_failed'));
     }
   }
 
@@ -98,7 +103,7 @@ export default function FormsManager({ siteId, initialForms, canWrite, canDelete
     <div className="stack">
       {error && <p style={{ color: 'var(--color-danger)' }}>{error}</p>}
 
-      {forms.length === 0 && <p className="muted">No forms yet.</p>}
+      {forms.length === 0 && <p className="muted">{t('forms.manager.empty')}</p>}
 
       <div className="stack" style={{ gap: '0.5rem' }}>
         {forms.map((f) => (
@@ -111,19 +116,19 @@ export default function FormsManager({ siteId, initialForms, canWrite, canDelete
               </div>
               <span className="text-sm muted forms-list__meta">
                 <span>
-                  {f.submission_count} submission{f.submission_count === 1 ? '' : 's'}
-                  {` · ${f.field_count} field${f.field_count === 1 ? '' : 's'}`}
-                  {f.step_count > 1 && ` · ${f.step_count} steps`}
+                  {t('forms.manager.submissions', { count: f.submission_count })}
+                  {` · ${t('forms.manager.fields', { count: f.field_count })}`}
+                  {f.step_count > 1 && ` · ${t('forms.manager.steps', { count: f.step_count })}`}
                 </span>
                 {f.action_count > 0 && (
-                  <span className="forms-list__email-count" title={`${f.action_count} email action(s)`}>
+                  <span className="forms-list__email-count" title={t('forms.manager.action_count', { count: f.action_count })}>
                     <Mail size={14} aria-hidden /> {f.action_count}
                   </span>
                 )}
               </span>
             </div>
             {canWrite && (
-              <button type="button" className="btn-icon" aria-label={`Delete form ${f.name}`} onClick={() => void deleteForm(f)}>
+              <button type="button" className="btn-icon" aria-label={t('forms.manager.delete_aria', { name: f.name })} onClick={() => void deleteForm(f)}>
                 <Trash2 size={16} aria-hidden />
               </button>
             )}
@@ -134,28 +139,28 @@ export default function FormsManager({ siteId, initialForms, canWrite, canDelete
       {canWrite && (
         creating ? (
           <form onSubmit={createForm} className="card stack" style={{ maxWidth: 480 }}>
-            <h2 style={{ fontSize: '1rem' }}>New form</h2>
+            <h2 style={{ fontSize: '1rem' }}>{t('forms.manager.new_form')}</h2>
             <label className="field">
-              <span>Name</span>
-              <input value={name} placeholder="Contact form" autoFocus
+              <span>{t('forms.common.name')}</span>
+              <input value={name} placeholder={t('forms.manager.name_placeholder')} autoFocus
                 onChange={(e) => { setName(e.target.value); if (!idEdited) setId(formIdFromName(e.target.value)); }} />
             </label>
             <label className="field">
-              <span>ID</span>
+              <span>{t('forms.manager.id')}</span>
               <input value={id} placeholder="contact" aria-describedby="new-form-id-help"
                 onChange={(e) => { setId(e.target.value); setIdEdited(e.target.value !== ''); }} />
               <span id="new-form-id-help" className="muted text-sm">
-                Made from the name. Used by the Form block, the API and agents, and cannot be changed later.
+                {t('forms.manager.id_help')}
               </span>
             </label>
             <div className="row" style={{ gap: '0.5rem' }}>
-              <button type="submit" className="btn btn-primary" disabled={busy}>Create</button>
-              <button type="button" className="btn btn--secondary" onClick={() => { setCreating(false); setError(null); setIdEdited(false); }}>Cancel</button>
+              <button type="submit" className="btn btn-primary" disabled={busy}>{t('forms.manager.create')}</button>
+              <button type="button" className="btn btn--secondary" onClick={() => { setCreating(false); setError(null); setIdEdited(false); }}>{t('forms.common.cancel')}</button>
             </div>
           </form>
         ) : (
           <button className="btn" onClick={() => setCreating(true)} style={{ alignSelf: 'flex-start' }}>
-            <Plus size={16} aria-hidden /> New form
+            <Plus size={16} aria-hidden /> {t('forms.manager.new_form')}
           </button>
         )
       )}

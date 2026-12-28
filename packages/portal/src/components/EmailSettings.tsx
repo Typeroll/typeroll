@@ -6,6 +6,11 @@
 // overwritten when the admin retypes it.
 
 import { useEffect, useMemo, useState } from 'react';
+import { clientTranslator, type ClientTranslator, type Labels } from '../i18n/client';
+import english from '../i18n/catalogs/en/core.json' with { type: 'json' };
+import { richLabel } from './rich-label';
+
+type Translate = ClientTranslator<keyof typeof english>;
 
 const MASK = '••••••••';
 
@@ -55,7 +60,12 @@ function valuesFromConnector(p: ProviderDescriptor, c: MaskedConnector): Values 
   return v;
 }
 
-export default function EmailSettings({ siteId, organization = false }: { siteId?: string; organization?: boolean }) {
+export default function EmailSettings({ siteId, organization = false, labels }: {
+  siteId?: string; organization?: boolean;
+  /** The form's words in the person's language (coreLabels(language, 'email_settings')); English without them. */
+  labels?: Labels | null;
+}) {
+  const t = useMemo<Translate>(() => clientTranslator(english, labels), [labels]);
   const endpoint = organization ? '/api/orgs/email' : `/api/sites/${siteId}/integrations/email`;
   const [source, setSource] = useState<'site' | 'organization'>('site');
   const [organizationAvailable, setOrganizationAvailable] = useState(false);
@@ -90,7 +100,7 @@ export default function EmailSettings({ siteId, organization = false }: { siteId
       try {
         const res = await fetch(endpoint);
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error ?? `Load failed (${res.status})`);
+        if (!res.ok) throw new Error(data.error ?? t('core.email_settings.error.load_status', { status: res.status }));
         const provs: ProviderDescriptor[] = data.providers ?? [];
         setProviders(provs);
         setCryptoOk(Boolean(data.crypto_configured));
@@ -123,7 +133,7 @@ export default function EmailSettings({ siteId, organization = false }: { siteId
           setValues(defaultsFor(provs[0]));
         }
       } catch (e) {
-        setError(e instanceof Error ? e.message : 'Load failed');
+        setError(e instanceof Error ? e.message : t('core.email_settings.error.load'));
       } finally {
         setLoading(false);
       }
@@ -154,8 +164,8 @@ export default function EmailSettings({ siteId, organization = false }: { siteId
           : { source, type, from, reply_to: replyTo, config: values, bulk_email: { daily_limit: dailyLimit, minimum_interval_minutes: intervalMinutes } }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? `Save failed (${res.status})`);
-      setMsg('Saved.');
+      if (!res.ok) throw new Error(data.error ?? t('core.email_settings.error.save_status', { status: res.status }));
+      setMsg(t('core.email_settings.saved'));
       setPrepared(data.prepared_email ?? null);
       setConnected(Boolean(data.email));
       if (data.revision) setRevision(data.revision);
@@ -163,7 +173,7 @@ export default function EmailSettings({ siteId, organization = false }: { siteId
       const saved = organization ? data.email : 'site_email' in data ? data.site_email : source === 'site' ? data.email : null;
       if (provider && saved) setValues(valuesFromConnector(provider, saved));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Save failed');
+      setError(e instanceof Error ? e.message : t('core.email_settings.error.save'));
     } finally {
       setSaving(false);
     }
@@ -173,15 +183,15 @@ export default function EmailSettings({ siteId, organization = false }: { siteId
     setSaving(true); setError(null); setMsg(null);
     try {
       const res = await fetch(endpoint, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ discard_prepared: true }) });
-      const data = await res.json(); if (!res.ok) throw new Error(data.error ?? 'The prepared settings could not be removed');
+      const data = await res.json(); if (!res.ok) throw new Error(data.error ?? t('core.email_settings.error.discard'));
       const current: MaskedConnector | null = data.site_email ?? null;
       const target = providers.find((p) => p.type === current?.type) ?? providers[0];
       setPrepared(null);
       setSource(data.source === 'organization' ? 'organization' : 'site');
       setType(target?.type ?? ''); setFrom(current?.from ?? ''); setReplyTo(current?.reply_to ?? '');
       setValues(target ? current ? valuesFromConnector(target, current) : defaultsFor(target) : {});
-      setMsg('The prepared settings were removed. Nothing else changed.');
-    } catch (error) { setError(error instanceof Error ? error.message : 'The prepared settings could not be removed'); }
+      setMsg(t('core.email_settings.discarded'));
+    } catch (error) { setError(error instanceof Error ? error.message : t('core.email_settings.error.discard')); }
     finally { setSaving(false); }
   }
 
@@ -191,10 +201,10 @@ export default function EmailSettings({ siteId, organization = false }: { siteId
       const res = await fetch(endpoint, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(organization
         ? { allowed_site_ids: allowedSites, expected_revision: revision }
         : { bulk_email: { daily_limit: dailyLimit, minimum_interval_minutes: intervalMinutes } }) });
-      const data = await res.json(); if (!res.ok) throw new Error(data.error ?? 'Save failed');
+      const data = await res.json(); if (!res.ok) throw new Error(data.error ?? t('core.email_settings.error.save'));
       if (data.revision) setRevision(data.revision);
-      setMsg(organization ? 'Site access saved. Sites still choose whether to use this account.' : 'Campaign sending limits saved. Transactional emails use a separate allowance.');
-    } catch (error) { setError(error instanceof Error ? error.message : 'Save failed'); }
+      setMsg(organization ? t('core.email_settings.access_saved') : t('core.email_settings.limits_saved'));
+    } catch (error) { setError(error instanceof Error ? error.message : t('core.email_settings.error.save')); }
     finally { setSaving(false); }
   }
 
@@ -202,13 +212,13 @@ export default function EmailSettings({ siteId, organization = false }: { siteId
     setSaving(true); setError(null); setMsg(null);
     try {
       const res = await fetch(endpoint, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, ...(organization ? { body: JSON.stringify({ expected_revision: revision }) } : {}) });
-      const data = await res.json(); if (!res.ok) throw new Error(data.error ?? 'Disconnect failed');
+      const data = await res.json(); if (!res.ok) throw new Error(data.error ?? t('core.email_settings.error.disconnect'));
       if (data.revision) setRevision(data.revision);
       if (organization) setAllowedSites([]);
       setConnected(false);
       if (organization || source === 'site') { setFrom(''); setReplyTo(''); setValues(provider ? defaultsFor(provider) : {}); }
-      setMsg(organization ? 'Organization account disconnected. Sites can no longer use it.' : 'Outgoing email disconnected for this site.');
-    } catch (error) { setError(error instanceof Error ? error.message : 'Disconnect failed'); }
+      setMsg(organization ? t('core.email_settings.disconnected_org') : t('core.email_settings.disconnected_site'));
+    } catch (error) { setError(error instanceof Error ? error.message : t('core.email_settings.error.disconnect')); }
     finally { setSaving(false); }
   }
 
@@ -223,87 +233,90 @@ export default function EmailSettings({ siteId, organization = false }: { siteId
         body: JSON.stringify({ to: testTo }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? `Test failed (${res.status})`);
-      setMsg(`Test email sent to ${testTo}.`);
+      if (!res.ok) throw new Error(data.error ?? t('core.email_settings.error.test_status', { status: res.status }));
+      setMsg(t('core.email_settings.test_sent', { address: testTo }));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Test failed');
+      setError(e instanceof Error ? e.message : t('core.email_settings.error.test'));
     } finally {
       setTesting(false);
     }
   }
 
-  if (loading) return <p className="muted">Loading…</p>;
+  if (loading) return <p className="muted">{t('core.common.loading')}</p>;
 
   return (
     <form onSubmit={save} className="stack">
-      {ownSmtpRequired && <p role="note">During your trial, email requires your own SMTP account. Receiving form submissions and sending webhooks work without email. Typeroll does not send form emails on your behalf.</p>}
+      {ownSmtpRequired && <p role="note">{t('core.email_settings.trial_note')}</p>}
       {!cryptoOk && (
         <div className="card" style={{ borderColor: 'var(--danger, #b91c1c)' }}>
-          <p className="text-sm">Server-side encryption key (<code>INTEGRATIONS_SECRET_KEY</code>) is not configured, so credentials can't be saved.</p>
+          <p className="text-sm">{richLabel(t('core.email_settings.no_key'))}</p>
         </div>
       )}
       {error && <p role="alert" style={{ color: 'var(--danger, #b91c1c)' }}>{error}</p>}
       {msg && <p role="status" style={{ color: 'var(--success, #15803d)' }}>{msg}</p>}
       {prepared && <section className="card stack" aria-labelledby="prepared-email">
-        <h2 id="prepared-email" style={{ fontSize: '1rem' }}>Prepared settings are waiting for you</h2>
-        <p>Someone, or an AI assistant with access to this site, filled in the account below without its {prepared.secrets.map((secret) => secret.label.toLowerCase()).join(' and ')}. Check the provider{prepared.type === 'smtp' ? <>, the server <strong>{String(prepared.config.host ?? '')}</strong></> : null} and the sender, enter what is missing and save. {connected ? 'The current account keeps sending until then.' : 'No email is sent until then.'}</p>
-        <div><button type="button" className="btn btn--secondary" disabled={saving} onClick={discardPrepared}>Remove the prepared settings</button></div>
+        <h2 id="prepared-email" style={{ fontSize: '1rem' }}>{t('core.email_settings.prepared.title')}</h2>
+        <p>{richLabel(t(prepared.type === 'smtp' ? 'core.email_settings.prepared.body_smtp' : 'core.email_settings.prepared.body'), {
+          secrets: prepared.secrets.map((secret) => secret.label.toLowerCase()).reduce((first, last) => first ? t('core.email_settings.list_and', { first, last }) : last, ''),
+          host: String(prepared.config.host ?? ''),
+        })} {connected ? t('core.email_settings.prepared.keeps_sending') : t('core.email_settings.prepared.nothing_sent')}</p>
+        <div><button type="button" className="btn btn--secondary" disabled={saving} onClick={discardPrepared}>{t('core.email_settings.prepared.remove')}</button></div>
       </section>}
-      <p>{connected ? 'An outgoing email account is connected.' : 'Outgoing email is disconnected.'}</p>
+      <p>{connected ? t('core.email_settings.connected') : t('core.email_settings.not_connected')}</p>
 
       {!organization && <div className="card stack">
-        <label className="field"><span>Outgoing email account</span><select value={source} onChange={event => setSource(event.target.value as 'site' | 'organization')}>
-          <option value="site">This site's own account</option><option value="organization" disabled={!organizationAvailable}>Organization account{organizationAvailable ? '' : ' — owner permission required'}</option>
+        <label className="field"><span>{t('core.email_settings.account')}</span><select value={source} onChange={event => setSource(event.target.value as 'site' | 'organization')}>
+          <option value="site">{t('core.email_settings.own')}</option><option value="organization" disabled={!organizationAvailable}>{organizationAvailable ? t('core.email_settings.org') : t('core.email_settings.org_unavailable')}</option>
         </select></label>
-        {source === 'organization' && <p>{organizationAvailable ? `Shared sender: ${organizationFrom}. Credentials are managed by the organization owner.` : 'The organization owner has not allowed this site to use the shared account, or has withdrawn access. Choose a site account to configure another sender.'}</p>}
+        {source === 'organization' && <p>{organizationAvailable ? t('core.email_settings.shared_sender', { from: String(organizationFrom) }) : t('core.email_settings.not_allowed')}</p>}
       </div>}
 
       {(organization || source === 'site') && <div className="card stack">
-        <label className="field"><span>Provider</span>
+        <label className="field"><span>{t('core.email_settings.provider')}</span>
           <select value={type} onChange={(e) => changeProvider(e.target.value)}>
             {providers.map((p) => <option key={p.type} value={p.type}>{p.label}</option>)}
           </select>
         </label>
-        <label className="field"><span>From</span>
+        <label className="field"><span>{t('core.email_settings.from')}</span>
           <input value={from} onChange={(e) => setFrom(e.target.value)} placeholder="Acme &lt;hello@acme.com&gt;" required />
         </label>
-        <label className="field"><span>Reply-To (optional)</span>
+        <label className="field"><span>{t('core.email_settings.reply_to')}</span>
           <input value={replyTo} onChange={(e) => setReplyTo(e.target.value)} placeholder="support@acme.com" />
         </label>
 
-        {provider?.fields.map((f) => <Field key={f.key} field={f} value={values[f.key]} onChange={(v) => setField(f.key, v)} />)}
+        {provider?.fields.map((f) => <Field key={f.key} field={f} value={values[f.key]} onChange={(v) => setField(f.key, v)} t={t} />)}
 
-        <div className="row"><button type="submit" className="btn btn-primary" disabled={saving || !cryptoOk}>{saving ? 'Saving…' : 'Save connector'}</button></div>
+        <div className="row"><button type="submit" className="btn btn-primary" disabled={saving || !cryptoOk}>{saving ? t('core.common.saving') : t('core.email_settings.save_connector')}</button></div>
       </div>}
-      {!organization && source === 'organization' && <button type="submit" className="btn btn-primary" disabled={saving || !organizationAvailable}>Use organization account</button>}
+      {!organization && source === 'organization' && <button type="submit" className="btn btn-primary" disabled={saving || !organizationAvailable}>{t('core.email_settings.use_org')}</button>}
 
       {organization ? <section className="card stack" aria-labelledby="email-site-access">
-        <h2 id="email-site-access">Sites allowed to use this account</h2>
-        <p>New sites are excluded until you choose them here. Withdrawing access stops new sends through this account; a message already in progress may finish.</p>
+        <h2 id="email-site-access">{t('core.email_settings.access.title')}</h2>
+        <p>{t('core.email_settings.access.help')}</p>
         {sites.map(site => <label className="row" key={site.id}><input type="checkbox" checked={allowedSites.includes(site.id)} onChange={event => setAllowedSites(previous => event.target.checked ? [...new Set([...previous, site.id])] : previous.filter(id => id !== site.id))} />{site.name}</label>)}
-        <div><button type="button" className="btn" disabled={saving} onClick={savePolicyOrAccess}>Save site access</button></div>
+        <div><button type="button" className="btn" disabled={saving} onClick={savePolicyOrAccess}>{t('core.email_settings.access.save')}</button></div>
       </section> : <section className="card stack" aria-labelledby="campaign-sending-limits">
-        <h2 id="campaign-sending-limits">Campaign sending limits</h2>
-        <label className="field"><span>Campaign emails per day</span><input type="number" min={0} max={10000} step={1} value={dailyLimit} onChange={event => setDailyLimit(Number(event.target.value))} /></label>
-        <label className="field"><span>Minimum minutes between campaign emails</span><input type="number" min={1} max={1440} step={1} value={intervalMinutes} onChange={event => setIntervalMinutes(Number(event.target.value))} /></label>
-        <p>The daily allowance resets at midnight UTC and is shared by this site's apps. Transactional emails, including confirmations and edit links requested by a user, do not count toward it. A daily limit of 0 stops campaign sending.</p>
-        <div><button type="button" className="btn" disabled={saving} onClick={savePolicyOrAccess}>Save sending limits</button></div>
+        <h2 id="campaign-sending-limits">{t('core.email_settings.limits.title')}</h2>
+        <label className="field"><span>{t('core.email_settings.limits.per_day')}</span><input type="number" min={0} max={10000} step={1} value={dailyLimit} onChange={event => setDailyLimit(Number(event.target.value))} /></label>
+        <label className="field"><span>{t('core.email_settings.limits.interval')}</span><input type="number" min={1} max={1440} step={1} value={intervalMinutes} onChange={event => setIntervalMinutes(Number(event.target.value))} /></label>
+        <p>{t('core.email_settings.limits.help')}</p>
+        <div><button type="button" className="btn" disabled={saving} onClick={savePolicyOrAccess}>{t('core.email_settings.limits.save')}</button></div>
       </section>}
 
       <div className="card stack">
-        <h2 style={{ fontSize: '1rem' }}>Send a test email</h2>
+        <h2 style={{ fontSize: '1rem' }}>{t('core.email_settings.test.title')}</h2>
         <div className="row email-test-row" style={{ gap: '0.5rem', alignItems: 'stretch' }}>
           <input style={{ flex: 1, minWidth: 0 }} value={testTo} onChange={(e) => setTestTo(e.target.value)} placeholder="you@example.com" />
-          <button type="button" className="btn" onClick={sendTest} disabled={testing || !testTo.trim() || !connected}>{testing ? 'Sending…' : 'Send test'}</button>
+          <button type="button" className="btn" onClick={sendTest} disabled={testing || !testTo.trim() || !connected}>{testing ? t('core.email_settings.test.sending') : t('core.email_settings.test.send')}</button>
         </div>
-        <p className="text-sm muted">Save the connector first. The test uses the stored credentials.</p>
+        <p className="text-sm muted">{t('core.email_settings.test.help')}</p>
       </div>
-      <div><button type="button" className="btn" disabled={saving} onClick={disconnect}>{organization ? 'Disconnect account for all allowed sites' : 'Disconnect outgoing email'}</button></div>
+      <div><button type="button" className="btn" disabled={saving} onClick={disconnect}>{organization ? t('core.email_settings.disconnect_org') : t('core.email_settings.disconnect_site')}</button></div>
     </form>
   );
 }
 
-function Field({ field, value, onChange }: { field: ProviderField; value: string | number | boolean | undefined; onChange: (v: string | number | boolean) => void }) {
+function Field({ field, value, onChange, t }: { field: ProviderField; value: string | number | boolean | undefined; onChange: (v: string | number | boolean) => void; t: Translate }) {
   const saved = field.secret && value === MASK;
   if (field.type === 'boolean') {
     return (
@@ -315,7 +328,7 @@ function Field({ field, value, onChange }: { field: ProviderField; value: string
   }
   return (
     <label className="field">
-      <span>{field.label}{field.secret && saved ? ' (saved — retype to change)' : ''}</span>
+      <span>{field.secret && saved ? t('core.email_settings.saved_secret', { label: field.label }) : field.label}</span>
       <input
         type={field.secret ? 'password' : field.type === 'number' ? 'number' : 'text'}
         value={value == null ? '' : String(value)}

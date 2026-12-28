@@ -1,6 +1,9 @@
 // Which content types a person may change: all of them, or only chosen ones
 // (lib/content-limit.ts). Used when inviting and when changing access.
 
+import { clientTranslator, type Labels } from '../i18n/client';
+import english from '../i18n/catalogs/en/core.json' with { type: 'json' };
+
 export interface ContentTypeOption { id: string; label: string }
 
 export const contentTypeLabels = (types: readonly string[], options: readonly ContentTypeOption[]): string =>
@@ -33,24 +36,27 @@ export function ContentTypeChecks({ options, value, onChange, idPrefix, legend, 
 }
 
 /** All content (null) or only chosen types. */
-export function ContentTypeChoice({ options, value, onChange, idPrefix, disabled }: {
+export function ContentTypeChoice({ options, value, onChange, idPrefix, disabled, labels }: {
   options: readonly ContentTypeOption[]; value: readonly string[] | null; onChange: (next: string[] | null) => void; idPrefix: string; disabled?: boolean;
+  /** The choice's words in the person's language (coreLabels(language, 'content_choice')); English without them. */
+  labels?: Labels | null;
 }) {
+  const t = clientTranslator<keyof typeof english>(english, labels);
   return (
     <>
       <fieldset className="content-type-choice" disabled={disabled}>
-        <legend className="text-sm">May change</legend>
+        <legend className="text-sm">{t('core.content_choice.may_change')}</legend>
         <label htmlFor={`${idPrefix}-all`}>
           <input id={`${idPrefix}-all`} type="radio" name={`${idPrefix}-content`} checked={value === null} onChange={() => onChange(null)} />
-          All content
+          {t('core.content_choice.all')}
         </label>
         <label htmlFor={`${idPrefix}-some`}>
           <input id={`${idPrefix}-some`} type="radio" name={`${idPrefix}-content`} checked={value !== null} onChange={() => onChange([])} />
-          Only some content types
+          {t('core.content_choice.some')}
         </label>
         <style dangerouslySetInnerHTML={{ __html: CSS }} />
       </fieldset>
-      {value !== null && <ContentTypeChecks options={options} value={value} onChange={onChange} idPrefix={idPrefix} legend="Content types" disabled={disabled} />}
+      {value !== null && <ContentTypeChecks options={options} value={value} onChange={onChange} idPrefix={idPrefix} legend={t('core.content_choice.types')} disabled={disabled} />}
     </>
   );
 }

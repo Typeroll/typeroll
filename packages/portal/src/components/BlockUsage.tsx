@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { blockUsageCount, describeBlockUsage, type BlockUsage as Usage } from '../lib/block-usage-summary';
+import { useContentT, type ContentKey } from './content-i18n';
 
 interface UsageResponse extends Usage {
   partial_id: string;
@@ -21,6 +22,7 @@ interface Props {
  * the editor that a save here propagates to every listed page.
  */
 export default function BlockUsage({ siteId, partialId, kind }: Props) {
+  const t = useContentT();
   const [data, setData] = useState<UsageResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -33,12 +35,12 @@ export default function BlockUsage({ siteId, partialId, kind }: Props) {
         const j = (await res.json()) as UsageResponse | { error: string };
         if (cancelled) return;
         if (!res.ok || 'error' in j) {
-          setError('error' in j ? j.error : `Lookup failed (${res.status})`);
+          setError('error' in j ? j.error : t('content.partials.usage_panel.lookup_failed_status', { status: res.status }));
           return;
         }
         setData({ ...j, templates: j.templates ?? [], global_blocks: j.global_blocks ?? [] });
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : 'Lookup failed');
+        if (!cancelled) setError(e instanceof Error ? e.message : t('content.partials.usage_panel.lookup_failed'));
       }
     })();
     return () => {
@@ -47,23 +49,24 @@ export default function BlockUsage({ siteId, partialId, kind }: Props) {
   }, [siteId, partialId]);
 
   if (error) {
-    return <div className="block-usage block-usage--err">Couldn't load usage: {error}</div>;
+    return <div className="block-usage block-usage--err">{t('content.partials.usage_panel.load_failed', { error })}</div>;
   }
   if (!data) {
-    return <div className="block-usage block-usage--loading">Counting pages that use this block…</div>;
+    return <div className="block-usage block-usage--loading">{t('content.partials.usage_panel.counting')}</div>;
   }
 
   const auto = data.auto_injected;
   const count = auto ? data.pages.length : blockUsageCount(data);
-  const summary = describeBlockUsage(data);
+  const summary = describeBlockUsage(data, t);
   const label = auto
-    ? `Auto-injected on every page (${count})`
+    ? t('content.partials.usage_panel.auto_injected', { count })
     : summary.charAt(0).toUpperCase() + summary.slice(1);
   const calloutCopy = auto
-    ? `Every page on the site shows this ${kind}. Edits here update them all.`
+    ? t(`content.partials.usage_panel.every_page.${kind}` as ContentKey)
     : count === 0
-    ? `No pages embed this block yet. Add <x-include name="${partialId}" /> to any page to start using it.`
-    : `Edits here change everything listed${data.global_blocks.some(b => b.kind !== 'free') ? ', including every page through the header or footer' : ''}.`;
+    ? t('content.partials.usage_panel.not_embedded', { code: `<x-include name="${partialId}" />` })
+    : t(data.global_blocks.some(b => b.kind !== 'free') ? 'content.partials.usage_panel.edits_listed_layout' : 'content.partials.usage_panel.edits_listed');
+  const statusText = (status: string) => ['draft', 'published', 'scheduled'].includes(status) ? t(`content.partials.status.${status}` as ContentKey) : status;
 
   return (
     <div className="block-usage">
@@ -86,16 +89,16 @@ export default function BlockUsage({ siteId, partialId, kind }: Props) {
                 {p.title || p.slug || p.page_id}
                 <span className="block-usage__slug">/{p.slug}</span>
                 {p.status && p.status !== 'published' && (
-                  <span className="block-usage__status">{p.status}</span>
+                  <span className="block-usage__status">{statusText(p.status)}</span>
                 )}
               </a>
             </li>
           ))}
-          {!auto && data.templates.map((t) => (
-            <li key={`template-${t.template_id}`}>
-              <a href={`/app/sites/${siteId}/templates/${encodeURIComponent(t.template_id)}`} target="_blank" rel="noopener">
-                {t.label || t.template_id}
-                <span className="block-usage__status">Template</span>
+          {!auto && data.templates.map((template) => (
+            <li key={`template-${template.template_id}`}>
+              <a href={`/app/sites/${siteId}/templates/${encodeURIComponent(template.template_id)}`} target="_blank" rel="noopener">
+                {template.label || template.template_id}
+                <span className="block-usage__status">{t('content.partials.usage_panel.template')}</span>
               </a>
             </li>
           ))}
@@ -103,7 +106,7 @@ export default function BlockUsage({ siteId, partialId, kind }: Props) {
             <li key={`partial-${b.partial_id}`}>
               <a href={`/app/sites/${siteId}/partials/${encodeURIComponent(b.partial_id)}`} target="_blank" rel="noopener">
                 {b.name || b.partial_id}
-                <span className="block-usage__status">{b.kind === 'free' ? 'Global block' : `${b.kind === 'header' ? 'Header' : 'Footer'}, every page`}</span>
+                <span className="block-usage__status">{t(`content.partials.usage_panel.kind.${b.kind}` as ContentKey)}</span>
               </a>
             </li>
           ))}

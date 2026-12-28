@@ -1,6 +1,7 @@
 // Pure decisions of the GitHub card: which one sentence and button it shows,
 // and when it checks GitHub again by itself after the person comes back.
 import type { GithubBlocker, GithubConnectionDiagnosis, GithubDiagnosisAction, GithubDiagnosisOutcome } from '../lib/publishing/github-diagnosis';
+import { ENGLISH, type CoreT } from './publishing-text';
 
 /** The person's own GitHub flow, from GET /api/orgs/publishing. Absent on older servers. */
 export type GithubAttempt = {
@@ -52,13 +53,13 @@ export function detailReasons(diagnosis: Pick<GithubConnectionDiagnosis, 'blocke
 }
 
 /** The account switch the button asks about: "Switch to X? N sites keep their repositories in Y." or "Use X instead of Y?" */
-export function switchQuestion(diagnosis: Pick<GithubConnectionDiagnosis, 'installations'>, action: GithubDiagnosisAction | null) {
+export function switchQuestion(diagnosis: Pick<GithubConnectionDiagnosis, 'installations'>, action: GithubDiagnosisAction | null, t: CoreT = ENGLISH) {
   if (action?.kind !== 'confirm_account_change') return null;
   const row = diagnosis.installations.find(item => item.installation_id === action.installation_id);
   const blocker = row?.blockers.find(item => item.code === 'locked_to_account' && item.previous_account);
   if (!row || !blocker?.previous_account) return null;
   const name = (account: { login: string; type?: string }) => account.type === 'User' ? `@${account.login}` : account.login;
-  return { installationId: row.installation_id, question: blocker.message, account: name(row.account), label: blocker.action?.label ?? 'Switch',
+  return { installationId: row.installation_id, question: blocker.message, account: name(row.account), label: blocker.action?.label ?? t('core.github_return.switch'),
     previous: { id: blocker.previous_account.id, name: name(blocker.previous_account) } };
 }
 

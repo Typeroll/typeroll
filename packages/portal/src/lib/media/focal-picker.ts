@@ -1,5 +1,6 @@
 import type { FocalPoint } from '@typeroll/shared';
 import { el } from './dialog-kit';
+import { mediaT } from './media-words';
 
 const CSS = `
 .tr-focal{display:grid;gap:.5rem;justify-items:start;min-width:0}
@@ -40,14 +41,14 @@ export function focalPicker(options: { src?: string; value: FocalPoint; onPick: 
     stage.append(image);
   }
   const dot = el('button', 'tr-focal__dot'); dot.type = 'button';
-  const help = el('p', 'tr-focal__help', 'Click the most important spot, or drag the marker. The arrow keys move it too.');
+  const help = el('p', 'tr-focal__help', mediaT('media.focal.help'));
   help.id = `tr-focal-help-${++pickers}`;
   dot.setAttribute('aria-describedby', help.id);
   stage.append(dot); root.append(stage, help);
 
   const draw = () => {
     dot.style.left = `${point.x}%`; dot.style.top = `${point.y}%`;
-    dot.setAttribute('aria-label', `Focal point: ${point.x}% from the left, ${point.y}% from the top`);
+    dot.setAttribute('aria-label', mediaT('media.focal.position', { x: point.x, y: point.y }));
   };
   const move = (next: FocalPoint) => { point = { x: clamp(next.x), y: clamp(next.y) }; draw(); options.onMove?.(point); };
   const at = (event: MouseEvent) => {

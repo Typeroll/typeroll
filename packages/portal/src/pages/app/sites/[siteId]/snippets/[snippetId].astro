@@ -4,6 +4,7 @@ import SnippetEditor from '../../../../../components/SnippetEditor.tsx';
 import { vstore } from '../../../../../lib/version-store';
 import { loadSiteContext } from '../../../../../lib/access';
 import { siteTimeZone } from '@typeroll/shared';
+import { contentPage } from '../../../../../lib/content-labels';
 
 // One live snippet. The editor loads it from the snippets API; the site's
 // time zone decides which day it is for "By day/date" snippets and the week
@@ -15,7 +16,8 @@ const snippetId = Astro.params.snippetId;
 if (!snippetId) return Astro.redirect(`/app/sites/${site.id}/snippets`);
 const settings = await vstore.settings(orgId, site.id, versionId);
 const timeZone = siteTimeZone(settings ?? undefined);
+const i18n = contentPage(Astro);
 ---
-<AppLayout title={`Snippet — ${site.name}`} siteId={site.id}>
-  <SnippetEditor client:load siteId={site.id} snippetId={snippetId} canEdit={ctx.permission !== 'read'} timeZone={timeZone} />
+<AppLayout title={`${i18n.t('content.snippets.snippet')} — ${site.name}`} siteId={site.id}>
+  <SnippetEditor client:load siteId={site.id} snippetId={snippetId} canEdit={ctx.permission !== 'read'} timeZone={timeZone} labels={i18n.labels('snippets', 'fields', 'site_fields', 'taxonomies')} />
 </AppLayout>

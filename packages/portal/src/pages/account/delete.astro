@@ -10,11 +10,13 @@ import { signInMode } from '../../lib/identity/portal-auth';
 import { ACCOUNT_DELETION_PATH, accountDeletionUrl } from '../../lib/mobile-app';
 import { needsPassword } from '../../lib/password-confirmation';
 import { PASSWORD_INCORRECT } from '../../lib/recent-sign-in';
+import { corePage } from '../../i18n/core-page';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 Astro.response.headers.set('Referrer-Policy', 'same-origin');
 Astro.response.headers.set('Content-Security-Policy', "frame-ancestors 'none'");
 const result = Astro.url.searchParams.get('result');
+const { t } = corePage(Astro);
 const session = await getSession(Astro.cookies);
 const deleted = !session && result === 'deleted';
 if (!session && !deleted) return Astro.redirect(`/login?next=${encodeURIComponent(ACCOUNT_DELETION_PATH)}`);
@@ -25,45 +27,45 @@ const ownAccount = !!session && !managed && session.authSource === 'account';
 // Never a refusal: what the person leaves behind is said before they confirm.
 const left = ownAccount ? await organizationsLeftBehind({ userId: session.userId, orgId: session.orgId }) : { withoutMembers: [], withoutOwner: [] };
 const askPassword = ownAccount && await needsPassword(session);
-const message = result === 'email_mismatch' ? 'That is not your email address.'
-  : result === PASSWORD_INCORRECT ? 'That password is not correct.'
-  : result === 'try_again' ? 'Your account could not be deleted right now. Nothing was changed. Try again.'
+const message = result === 'email_mismatch' ? t('core.account_delete.email_mismatch')
+  : result === PASSWORD_INCORRECT ? t('core.account_delete.password_incorrect')
+  : result === 'try_again' ? t('core.account_delete.try_again')
   : result === 'try_again_signed_out' ? partlyDoneMessage(Astro.url.searchParams)
   : null;
 ---
-<MarketingLayout title="Delete account — Typeroll">
+<MarketingLayout title={t('core.account_delete.title')}>
   <section class="container--narrow" style="padding: 3rem 1.25rem;">
     <div class="card stack">
-      <h1>Delete account</h1>
-      {deleted ? <p role="status">Your account is deleted.</p>
+      <h1>{t('core.account_delete.heading')}</h1>
+      {deleted ? <p role="status">{t('core.account_delete.deleted')}</p>
       : managed ? <>
-        <p>{mode.kind === 'provider_only' ? `Your account is managed in ${mode.name}.` : 'Your account is managed where you sign in.'}</p>
-        {providerUrl && <div><a class="btn" href={providerUrl} rel="noopener">Open {mode.kind === 'provider_only' ? mode.name : 'your account'}</a></div>}
-      </> : !ownAccount ? <p>This development identity has no account.</p>
+        <p>{mode.kind === 'provider_only' ? t('core.account_delete.managed_in', { provider: mode.name }) : t('core.account_delete.managed_elsewhere')}</p>
+        {providerUrl && <div><a class="btn" href={providerUrl} rel="noopener">{t('core.account_delete.open_provider', { provider: mode.kind === 'provider_only' ? mode.name : t('core.account_delete.your_account') })}</a></div>}
+      </> : !ownAccount ? <p>{t('core.account_delete.dev_identity')}</p>
       : <>
         <p><strong style="overflow-wrap: anywhere;">{session!.email}</strong></p>
-        <p class="muted">Your sign-ins, devices, API tokens and AI connections end, and you leave every Organization and Site. This cannot be undone.</p>
+        <p class="muted">{t('core.account_delete.consequences')}</p>
         {left.withoutMembers.length > 0 && <div role="alert">
-          <p><strong>Left without any member.</strong> Published Sites stay online.</p>
-          <ul>{left.withoutMembers.map(organization => <li style="overflow-wrap: anywhere;">{organization.name || organization.id}{organization.sites.length > 0 && `: ${organization.sites.join(', ')}`}{organization.apiKeys > 0 && ` · ${organization.apiKeys} ${organization.apiKeys === 1 ? 'API key keeps' : 'API keys keep'} working`}</li>)}</ul>
+          <p><strong>{t('core.account_delete.without_members_title')}</strong> {t('core.account_delete.without_members_note')}</p>
+          <ul>{left.withoutMembers.map(organization => <li style="overflow-wrap: anywhere;">{organization.name || organization.id}{organization.sites.length > 0 && `: ${organization.sites.join(', ')}`}{organization.apiKeys > 0 && ` · ${t('core.account_delete.api_keys', { count: organization.apiKeys })}`}</li>)}</ul>
         </div>}
         {left.withoutOwner.length > 0 && <div role="alert">
-          <p><strong>Left without an owner.</strong> Make someone else an owner first, or continue.</p>
-          <ul>{left.withoutOwner.map(organization => <li style="overflow-wrap: anywhere;">{organization.name || organization.id} · {organization.members} {organization.members === 1 ? 'member remains' : 'members remain'} · <a href={organization.membersUrl}>Members</a></li>)}</ul>
+          <p><strong>{t('core.account_delete.without_owner_title')}</strong> {t('core.account_delete.without_owner_note')}</p>
+          <ul>{left.withoutOwner.map(organization => <li style="overflow-wrap: anywhere;">{organization.name || organization.id} · {t('core.account_delete.members_remain', { count: organization.members })} · <a href={organization.membersUrl}>{t('core.account_delete.members_link')}</a></li>)}</ul>
         </div>}
         {message && <p role="alert" style="color: var(--color-danger)">{message}</p>}
         <form method="POST" action="/api/account/delete" class="stack">
           <div class="field">
-            <label for="delete-email">Type your email address</label>
+            <label for="delete-email">{t('core.account_delete.type_email')}</label>
             <input id="delete-email" type="email" name="confirm_email" autocomplete="off" required />
           </div>
           {askPassword && <div class="field">
-            <label for="delete-password">Confirm your password</label>
+            <label for="delete-password">{t('core.account_delete.confirm_password')}</label>
             <input id="delete-password" type="password" name="password" autocomplete="current-password" maxlength="128" required />
           </div>}
           <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
-            <button type="submit" class="btn btn--danger">Delete account</button>
-            <a class="btn btn--ghost" href="/app/settings/account">Cancel</a>
+            <button type="submit" class="btn btn--danger">{t('core.account_delete.heading')}</button>
+            <a class="btn btn--ghost" href="/app/settings/account">{t('core.common.cancel')}</a>
           </div>
         </form>
       </>}

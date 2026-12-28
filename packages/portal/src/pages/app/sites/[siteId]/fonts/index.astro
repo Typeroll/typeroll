@@ -4,6 +4,8 @@ import FontLibrary from '../../../../../components/FontLibrary.tsx';
 import { loadSiteContext } from '../../../../../lib/access';
 import { vstore } from '../../../../../lib/version-store';
 import { defaultSiteSettings, isArchivedSite } from '@typeroll/shared';
+import { labelsFor, translator } from '../../../../../i18n';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../lib/interface-language';
 
 // The site's Fonts library. Everyone with access sees it; uploading, editing
 // and deleting need the same permission as the site settings (a site admin,
@@ -13,7 +15,8 @@ if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
 const { site, versionId, owner_org_id: orgId } = ctx;
 const settings = (await vstore.settings(orgId, site.id, versionId)) ?? defaultSiteSettings;
 const canEdit = ctx.design && !isArchivedSite(site);
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
 ---
-<AppLayout title={`Fonts — ${site.name}`} siteId={site.id}>
-  <FontLibrary client:load siteId={site.id} canEdit={canEdit} language={settings.language} />
+<AppLayout title={translator(language)('media.fonts.page_title', { site: site.name })} siteId={site.id}>
+  <FontLibrary client:load siteId={site.id} canEdit={canEdit} language={settings.language} labels={labelsFor(language, 'media.')} />
 </AppLayout>

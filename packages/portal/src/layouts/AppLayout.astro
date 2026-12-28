@@ -29,7 +29,7 @@ import { canUseAiChat, AI_SETTINGS_PATH } from '../lib/ai/organization-ai';
 import { siteDesignAccess } from '../lib/member-role';
 import { INTERFACE_LANGUAGES, INTERFACE_LANGUAGE_NAMES } from '@typeroll/shared';
 import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../lib/interface-language';
-import { translator } from '../i18n';
+import { labelsFor, translator } from '../i18n';
 
 interface Props {
   title?: string;
@@ -60,6 +60,9 @@ if (!session) return Astro.redirect('/login');
 // The person's own interface language; a Site's language is for its visitors.
 const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
 const t = translator(language);
+// The words of the sidebar's menus and of the notice after a save, for their client components.
+const switcherLabels = labelsFor(language, 'core.switcher.', 'core.common.', 'nav.');
+const savedLabels = labelsFor(language, 'core.saved.', 'core.publish.', 'core.common.', 'system.visibility.');
 // A person without an organization reaches the app only as a site member
 // (middleware lets them through to /app and their sites). They never see the
 // owning organization's navigation, members, keys or settings.
@@ -249,7 +252,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
     <link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/fonts/fonts.css" />
   </head>
-  <body class:list={[bare && 'app-body--bare']}>
+  <body class:list={[bare && 'app-body--bare']} data-session-ended-text={t('core.layout.session_ended')} data-session-sign-in={t('core.layout.session_sign_in')}>
     {sharedNavigation && <div class="app-shared-nav"><Fragment set:html={sharedNavigation} /></div>}
     {bare ? (
       <main class="app-main app-main--bare">{serviceAccess && !activeSiteMember && <OrganizationAccessNotice access={serviceAccess} siteId={siteId ?? accessSiteId} />}<slot /></main>
@@ -284,24 +287,25 @@ const initials = (session.displayName ?? session.email ?? 'U')
 
           {/* Two choices at most. With workspaces the Organization only ties them together: it is changed in the
               bar above the portal, and the menu names the workspace and the Site. */}
-          {!siteOnly && !accessGroup && <OrganizationSwitcher client:load organizations={organizations} currentOrgId={session.orgId!} managed={externalAccessActive()} label={t('switcher.organization')} />}
+          {!siteOnly && !accessGroup && <OrganizationSwitcher client:load organizations={organizations} currentOrgId={session.orgId!} managed={externalAccessActive()} label={t('switcher.organization')} text={switcherLabels} />}
           {/* The portal translates the level it has a word for (the shared term "workspace"); another provider word reads as given. */}
           {!siteOnly && accessGroup && <AccessGroupSwitcher client:load orgId={session.orgId!} currentId={accessGroup.current.id!} words={accessGroup.words}
             translated={accessGroup.words.singular.toLowerCase() === 'workspace' ? t('switcher.workspace') : undefined}
+            translatedPlural={accessGroup.words.plural.toLowerCase() === 'workspaces' ? t('core.switcher.workspaces') : undefined}
             groups={accessGroup.groups.map(group => ({ id: group.id!, name: group.name }))} />}
-          <SiteSwitcher client:load sites={sites} currentSiteId={siteId} labels={{ site: t('switcher.site'), allSites: t('switcher.all_sites') }} />
+          <SiteSwitcher client:load sites={sites} currentSiteId={siteId} labels={{ site: t('switcher.site'), allSites: t('switcher.all_sites') }} text={switcherLabels} />
           {siteId && activeSiteMember && activeContext?.site_member && (
-            <div class={`shared-badge shared-badge--${activePermission}`} title="You were invited to this site. The organization that owns it decides who has access.">
-              <Icon name="UserCheck" /> Invited · {activeContext.site_member.role}
+            <div class={`shared-badge shared-badge--${activePermission}`} title={t('core.layout.invited_title')}>
+              <Icon name="UserCheck" /> {t('core.layout.invited', { role: activeContext.site_member.role })}
             </div>
           )}
           {siteId && !activeSiteMember && activePermission !== 'admin' && (
-            <div class={`shared-badge shared-badge--${activePermission}`} title={`Shared with you (${activePermission}). The owning organization controls this site.`}>
-              <Icon name="Share2" /> Shared · {activePermission}
+            <div class={`shared-badge shared-badge--${activePermission}`} title={t('core.layout.shared_title', { permission: activePermission })}>
+              <Icon name="Share2" /> {t('core.layout.shared', { permission: activePermission })}
             </div>
           )}
           {siteId && <VersionPicker client:load siteId={siteId} versions={siteVersions} currentVersionId={currentVersionId} canManage={!!activeContext && requirePermission(activeContext, 'admin').ok}
-            labels={{ version: t('switcher.version'), main: t('switcher.main_version') }} />}
+            labels={{ version: t('switcher.version'), main: t('switcher.main_version') }} text={switcherLabels} />}
         </div>
 
         <nav class="app-sidebar__nav" aria-label={t('nav.main')} data-scroll-fade>
@@ -1296,7 +1300,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
       }
     </style>
 
-    {siteId && <SavedNotice client:load siteId={siteId} canPublish={canPublish} version={currentVersionId === MAIN_VERSION_ID ? undefined : siteVersions.find(version => version.id === currentVersionId)?.name ?? currentVersionId} />}
+    {siteId && <SavedNotice client:load siteId={siteId} canPublish={canPublish} version={currentVersionId === MAIN_VERSION_ID ? undefined : siteVersions.find(version => version.id === currentVersionId)?.name ?? currentVersionId} labels={savedLabels} />}
 
     <script>
       // A session that ended while a page is open: say so wherever the page was, keep what is typed, and sign in
@@ -1313,12 +1317,12 @@ const initials = (session.displayName ?? session.email ?? 'U')
               notice.dataset.sessionEnded = '';
               notice.setAttribute('role', 'alert');
               const text = document.createElement('span');
-              text.textContent = 'Your session has ended. What you typed stays here.';
+              text.textContent = document.body.dataset.sessionEndedText ?? 'Your session has ended. What you typed stays here.';
               const link = document.createElement('a');
               link.href = '/login?next=/app';
               link.target = '_blank';
               link.rel = 'noopener';
-              link.textContent = 'Sign in in a new tab';
+              link.textContent = document.body.dataset.sessionSignIn ?? 'Sign in in a new tab';
               link.addEventListener('click', () => notice.remove());
               notice.append(text, link);
               document.body.append(notice);

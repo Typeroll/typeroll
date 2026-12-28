@@ -2,6 +2,8 @@
 import AppLayout from '../../../../../layouts/AppLayout.astro';
 import { loadSiteContext } from '../../../../../lib/access';
 import AppsSettings from '../../../../../components/AppsSettings.tsx';
+import { labelsFor, translator } from '../../../../../i18n';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../lib/interface-language';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -10,24 +12,24 @@ const siteId = site.id;
 
 // Core-module enablement can ship scripts to the live site + hold credentials — admins only.
 if (permission !== 'admin') return Astro.redirect(`/app/sites/${siteId}/settings`);
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
+const escaped = (text: string) => text.replace(/[&<>"']/g, character => `&#${character.charCodeAt(0)};`);
 ---
-<AppLayout title={`Core modules — ${site.name}`} siteId={siteId}>
+<AppLayout title={`${t('site.apps.title')} — ${site.name}`} siteId={siteId}>
   <div class="app-header">
     <div>
-      <h1>Core modules</h1>
-      <p class="muted text-sm" style="max-width: 720px;">
-        Optional features you can turn on for <strong>{site.name}</strong>. Everything here is
-        <strong>off by default</strong> — enable only what this site needs. Some modules add code to
-        your published site and take effect on the next deploy.
-      </p>
+      <h1>{t('site.apps.title')}</h1>
+      {/* The catalog's own markup; the Site's name is escaped. */}
+      <p class="muted text-sm" style="max-width: 720px;" set:html={t('site.apps.intro', { site: escaped(site.name) })} />
     </div>
   </div>
 
   <div style="max-width: 720px;">
-    <AppsSettings client:load siteId={siteId} />
+    <AppsSettings client:load siteId={siteId} labels={labelsFor(language, 'site.apps.', 'site.common.')} />
   </div>
 
   <p class="text-sm muted" style="margin-top: 1.5rem;">
-    <a href={`/app/sites/${siteId}/settings?section=integrations`}>← Back to site settings</a>
+    <a href={`/app/sites/${siteId}/settings?section=integrations`}>← {t('site.apps.back_to_settings')}</a>
   </p>
 </AppLayout>

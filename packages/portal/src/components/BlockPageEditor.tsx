@@ -72,6 +72,7 @@ import { defaultPlacementKey, placementOptions, slotNames, takesChildren, type I
 import { askInPage, confirmInPage, type ConfirmationQuestion } from '../lib/confirm-dialog';
 import { useUnsavedGuard } from './use-unsaved-guard';
 import RecordAppearancesPanel from './RecordAppearancesPanel';
+import { englishContent, useContentLanguage, useContentT, withContentLabels, type ContentKey, type ContentT } from './content-i18n';
 
 interface Props {
   responsiveBreakpoints?: ResponsiveBreakpoints | null;
@@ -130,22 +131,22 @@ const LEFT_TAB_STORAGE_KEY = 'typeroll.block-editor.left-tab';
 // carries the exact min-width that breakpoint actually triggers at.
 interface DevicePreset {
   bp: Breakpoint;
-  label: string;
+  label: ContentKey;
   icon: IconCmp;
   /** Render the icon rotated 90° to read as a landscape orientation. */
   landscape?: boolean;
   /** Preview frame width. '100%' fills the panel (widest preset). */
   width: number | '100%';
   /** Name in the phone's compact preview-width choice. */
-  short: string;
+  short: ContentKey;
 }
 
 const DEVICES: DevicePreset[] = [
-  { bp: 'mobile', label: 'Phone', short: 'Phone', icon: Smartphone as IconCmp, width: 390 },
-  { bp: 'tablet', label: 'Phone — landscape', short: 'Phone wide', icon: Smartphone as IconCmp, landscape: true, width: 740 },
-  { bp: 'laptop', label: 'Tablet', short: 'Tablet', icon: Tablet as IconCmp, width: 1024 },
-  { bp: 'desktop', label: 'Tablet — landscape', short: 'Tablet wide', icon: Tablet as IconCmp, landscape: true, width: 1280 },
-  { bp: 'wide', label: 'Desktop', short: 'Desktop', icon: Monitor as IconCmp, width: '100%' },
+  { bp: 'mobile', label: 'content.editor.device.phone', short: 'content.editor.device.phone', icon: Smartphone as IconCmp, width: 390 },
+  { bp: 'tablet', label: 'content.editor.device.phone_landscape', short: 'content.editor.device.phone_wide', icon: Smartphone as IconCmp, landscape: true, width: 740 },
+  { bp: 'laptop', label: 'content.editor.device.tablet', short: 'content.editor.device.tablet', icon: Tablet as IconCmp, width: 1024 },
+  { bp: 'desktop', label: 'content.editor.device.tablet_landscape', short: 'content.editor.device.tablet_wide', icon: Tablet as IconCmp, landscape: true, width: 1280 },
+  { bp: 'wide', label: 'content.editor.device.desktop', short: 'content.editor.device.desktop', icon: Monitor as IconCmp, width: '100%' },
 ];
 
 export const DEFAULT_BP: Breakpoint = 'desktop';
@@ -183,17 +184,22 @@ export const ICONS: Record<string, IconCmp> = {
 
 // ─── Top-level component ────────────────────────────────────────────────
 
-export default function BlockPageEditor(props: Props) {
+function BlockPageEditor(props: Props) {
   return <PageDraftRecovery siteId={props.siteId} pageId={props.page.id} workingCopy={props.workingCopy}>
     {copy => <BlockPageEditorSession {...props} workingCopy={copy} />}
   </PageDraftRecovery>;
 }
+
+/** The page passes `labels` (the interface language's words); without them the editor is English. */
+export default withContentLabels(BlockPageEditor);
 
 function stableBlocks(blocks: readonly Block[] | undefined): string {
   return stableJson(blocks ?? []);
 }
 
 function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, visibility: initialVisibility = null, contentType, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, globalBlocks: initialGlobalBlocks = [], blockTemplates: initialTemplates = [], canManageBlockTypes = false, structureLocked = false, address = null, canWrite = true, permission }: Props) {
+  const t = useContentT();
+  const lockedNote = t('content.editor.structure_locked');
   const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
   const { visibility, setVisibility, retry: retryVisibility, retrying } = useVisibility(siteId, page.id, initialVisibility);
   // A record without a page of its own (its content type has no URL pattern,
@@ -337,7 +343,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   /** Selection, empty-block states, Extension context, scroll and a geometry report for a frame that just loaded. */
   function prepareCanvasFrame(frame: HTMLIFrameElement | null | undefined): void {
     postCanvasCommandTo(frame, { action: 'highlight', selected_id: selectedIdRef.current, hover_id: hoverIdRef.current });
-    postCanvasCommandTo(frame, { action: 'placeholders', ...canvasEmptyStates(draftRef.current.blocks ?? [], registryRef.current) });
+    postCanvasCommandTo(frame, { action: 'placeholders', ...canvasEmptyStates(draftRef.current.blocks ?? [], registryRef.current, t) });
     postCanvasCommandTo(frame, { action: 'extension_context', context: extensionPreviewContextRef.current });
     if (canvasScrollRef.current > 0) postCanvasCommandTo(frame, { action: 'scroll', scroll_y: canvasScrollRef.current });
     postCanvasCommandTo(frame, { action: 'geometry' });
@@ -520,7 +526,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         });
         if (!res.ok) {
           const j = await res.json().catch(() => ({})) as { error?: string };
-          throw new Error(j.error ?? `${args.method} failed (${res.status})`);
+          throw new Error(j.error ?? t('content.editor.error.method_failed', { method: args.method, status: res.status }));
         }
         const result = await res.json() as { blocks?: Block[]; added_id?: string };
         if (result.blocks) {
@@ -556,7 +562,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     // person adding it approves it and says why (lib/page-body-policy.ts).
     let approval: { reason: string } | undefined;
     if (typeId === HTML_BLOCK_TYPE_ID) {
-      const answer = await askInPage(HTML_BLOCK_QUESTION);
+      const answer = await askInPage(htmlBlockQuestion(t));
       if (!answer) return;
       approval = { reason: answer.text };
     }
@@ -585,8 +591,8 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   function offerButtonRow(after: Block[], buttonId: string): void {
     const run = buttonRuns(after).find(item => item.ids.includes(buttonId));
     if (!run) return;
-    showClipNotice(run.ids.length === 2 ? 'The two buttons stand under each other.' : `The ${run.ids.length} buttons stand under each other.`, false, {
-      label: 'Put them side by side',
+    showClipNotice(run.ids.length === 2 ? t('content.editor.notice.buttons_two') : t('content.editor.notice.buttons_many', { count: run.ids.length }), false, {
+      label: t('content.editor.notice.buttons_row'),
       run: () => {
         setClipNotice(null);
         void replaceTree(blocks => putButtonsInRow(blocks, buttonId, newBlockId()));
@@ -605,7 +611,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       setError(null);
       try {
         const res = await fetch(workingCopyUrl, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fields: { blocks: next } }) });
-        if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `The change failed (${res.status})`);
+        if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? t('content.editor.error.change_failed', { status: res.status }));
         setDraft((d) => ({ ...d, blocks: next }));
         draftRef.current = { ...draftRef.current, blocks: next };
         markWorkingCopy();
@@ -636,11 +642,11 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     setSelectedId((current) => current && findBlock(after, current) ? current : null);
     const fullLabel = blockLabel(removed, registryRef.current.get(removed.type));
     const label = fullLabel.length > 60 ? `${fullLabel.slice(0, 59)}…` : fullLabel;
-    showClipNotice(`Deleted ${label}.`, false, {
-      label: 'Undo',
+    showClipNotice(t('content.editor.notice.deleted', { label }), false, {
+      label: t('content.common.undo'),
       run: () => {
         if (draftRef.current.blocks !== after) {
-          showClipNotice('The page changed after the deletion. Use Undo (⌘Z) to step back.', true);
+          showClipNotice(t('content.editor.notice.changed_after_delete'), true);
           return;
         }
         setClipNotice(null);
@@ -665,7 +671,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     return enqueueWrite(async () => {
       const res = await fetch(`${resourceUrl}/blocks/reusable`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       const result = await res.json().catch(() => ({})) as { blocks?: Block[]; added_ids?: string[]; reference_id?: string; global_block?: GlobalBlockSummary; error?: string };
-      if (!res.ok || !result.blocks) throw new Error(result.error ?? `Request failed (${res.status})`);
+      if (!res.ok || !result.blocks) throw new Error(result.error ?? t('content.editor.error.request_failed', { status: res.status }));
       setDraft((d) => ({ ...d, blocks: result.blocks }));
       markWorkingCopy();
       historyRef.current?.record(result.blocks, `reusable:${String(body.action)}:${Date.now()}`);
@@ -683,8 +689,8 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   // Another selection starts from its own default.
   useEffect(() => { setPlacementChoice(null); setSlotTarget(null); }, [selectedId]);
   const placements = useMemo(
-    () => placementOptions(draft.blocks ?? [], selectedId, registry, (block) => blockLabel(block, registry.get(block.type)), slotTarget),
-    [draft.blocks, selectedId, registry, slotTarget],
+    () => placementOptions(draft.blocks ?? [], selectedId, registry, (block) => blockLabel(block, registry.get(block.type)), slotTarget, { t }),
+    [draft.blocks, selectedId, registry, slotTarget, t],
   );
   const placementKey = placementChoice && placements.some(option => option.key === placementChoice)
     ? placementChoice : defaultPlacementKey(placements, draft.blocks ?? [], selectedId);
@@ -715,7 +721,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   // the selected block by default, else at the end); the server writes it into
   // the working copy, so reload the draft from there.
   async function insertFromCollection(entry: CollectionEntryView): Promise<CollectionInsertResult> {
-    if (structureLocked) throw new Error(STRUCTURE_LOCKED_NOTE);
+    if (structureLocked) throw new Error(lockedNote);
     await blockWrite.current.catch(() => {});
     await fieldFlush.current?.();
     const target = takeInsertTarget();
@@ -750,7 +756,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   /** While the structure is locked: say so and refuse the action. */
   function lockedNotice(): boolean {
     if (!structureLocked) return false;
-    showClipNotice(STRUCTURE_LOCKED_NOTE, true);
+    showClipNotice(lockedNote, true);
     return true;
   }
 
@@ -761,14 +767,14 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       await fieldFlush.current?.();
       await blockWrite.current.catch(() => {});
       await editorWrites.current.catch(() => {});
-      const result = await copyBlocksToClipboard(siteId, page.id, [blockId]);
+      const result = await copyBlocksToClipboard(siteId, page.id, [blockId], undefined, t);
       if (cut) {
         await callMutation({ method: 'DELETE', query: { block_id: blockId } });
         if (selectedIdRef.current === blockId) setSelectedId(null);
       }
-      showClipNotice(copiedLine(result.count.top, cut));
+      showClipNotice(copiedLine(result.count.top, cut, t));
     } catch (e) {
-      showClipNotice((e as Error).message || 'Copying failed', true);
+      showClipNotice((e as Error).message || t('content.editor.notice.copy_failed'), true);
     }
   }
 
@@ -787,7 +793,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       try {
         const blocks = change(draftRef.current.blocks ?? []);
         const res = await fetch(workingCopyUrl, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ fields: { blocks } }) });
-        if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Saving failed (${res.status})`);
+        if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? t('content.editor.error.saving_failed', { status: res.status }));
         setDraft((d) => ({ ...d, blocks }));
         markWorkingCopy();
         historyRef.current?.record(blocks, `${sig}:${Date.now()}`);
@@ -812,7 +818,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       setError(null);
       try {
         const after = afterBlockId && findBlock(draftRef.current.blocks ?? [], afterBlockId) ? afterBlockId : null;
-        const result = await pasteClipboardText(siteId, page.id, text, after);
+        const result = await pasteClipboardText(siteId, page.id, text, after, { t });
         const res = await fetch(`${resourceUrl}/blocks`, { headers: { accept: 'application/json' } });
         const body = res.ok ? await res.json().catch(() => ({})) as { blocks?: Block[] } : {};
         const blocks = body.blocks ?? result.page.blocks;
@@ -824,10 +830,10 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         if (result.page.added_ids[0]) selectBlock(result.page.added_ids[0]);
         setStatus('saved');
         window.setTimeout(() => setStatus('idle'), 1200);
-        showClipNotice(pastedLine(result));
+        showClipNotice(pastedLine(result, t));
       } catch (e) {
         setStatus('idle');
-        showClipNotice((e as Error).message || 'Pasting failed', true);
+        showClipNotice((e as Error).message || t('content.editor.notice.paste_failed'), true);
       }
     });
   }
@@ -835,11 +841,11 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   /** A Paste button, or ⌘V in the canvas (quiet: other clipboard content is ignored there, as in the editor). */
   async function pasteFromButton(afterBlockId: string | null, quiet = false): Promise<void> {
     try {
-      const text = await readBlockClipboard();
-      if (!text) { if (!quiet) showClipNotice('The clipboard holds no copied blocks. Copy a block with ⌘C / Ctrl+C first.', true); return; }
+      const text = await readBlockClipboard(undefined, t);
+      if (!text) { if (!quiet) showClipNotice(t('content.editor.notice.clipboard_empty'), true); return; }
       await pasteText(text, afterBlockId);
     } catch (e) {
-      showClipNotice((e as Error).message || 'Pasting failed', true);
+      showClipNotice((e as Error).message || t('content.editor.notice.paste_failed'), true);
     }
   }
 
@@ -848,7 +854,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     await blockWrite.current.catch(() => {});
     const res = await fetch(`/api/sites/${siteId}/block-templates`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, ...(description ? { description } : {}), from: { page_id: page.id, block_id: block.id } }) });
     const body = await res.json().catch(() => ({})) as { block_template?: BlockTemplate; design_findings?: TemplateDesignFindingView[]; error?: string };
-    if (!res.ok || !body.block_template) throw new Error(body.error ?? `Could not save the template (${res.status})`);
+    if (!res.ok || !body.block_template) throw new Error(body.error ?? t('content.editor.error.template_save_failed', { status: res.status }));
     setBlockTemplates(list => [...list, body.block_template!].sort((a, b) => a.name.localeCompare(b.name)));
     return { template: body.block_template, findings: body.design_findings ?? [] };
   }
@@ -899,14 +905,14 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
           const body = await res.json().catch(() => ({})) as { block_type?: BlockType; error?: string; problems?: Array<{ severity: string; message: string }> };
           if (!res.ok || !body.block_type) {
             const problems = (body.problems ?? []).filter(problem => problem.severity === 'error').map(problem => problem.message);
-            throw new Error(problems.length ? problems.join(' ') : body.error ?? `Could not create the block type (${res.status})`);
+            throw new Error(problems.length ? problems.join(' ') : body.error ?? t('content.editor.error.type_create_failed', { status: res.status }));
           }
           const created = body.block_type;
           setCustomTypes(list => [...list.filter(type => type.id !== created.id), created]);
           const instance: Block = { id: newBlockId(), type: created.id, data, ...(current.name ? { name: current.name } : {}) };
           await writeTree(replaceBlockIn(draftRef.current.blocks ?? [], current.id, [instance]), `turn-into:${created.id}`);
           selectBlock(instance.id);
-          setInspectorNotice({ blockId: instance.id, text: `Created the block type “${created.label}”. This block is now one, and the block library offers it on every page.` });
+          setInspectorNotice({ blockId: instance.id, text: t('content.editor.notice.type_created', { label: created.label }) });
         },
       } satisfies TurnIntoBlockTypeAction,
     } : {}),
@@ -920,7 +926,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         const blocks = detachComposedInstance(current, type, (pageId) => pages.find(candidate => candidate.id === pageId)?.url || undefined);
         await writeTree(replaceBlockIn(draftRef.current.blocks ?? [], current.id, blocks), `detach-composed:${current.id}`);
         selectBlock(blocks[0]?.id ?? null);
-        if (blocks[0]) setInspectorNotice({ blockId: blocks[0].id, text: `Detached: the blocks of “${type.label}” are now on this page.` });
+        if (blocks[0]) setInspectorNotice({ blockId: blocks[0].id, text: t('content.editor.notice.composed_detached', { label: type.label }) });
       },
     } : {}),
   });
@@ -937,8 +943,8 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       if (!res.ok) {
         const j = await res.json().catch(() => ({})) as { error?: string };
         setStatus('error');
-        setError(j.error ?? `Could not save the page draft (${res.status})`);
-        throw new Error(j.error ?? `Could not save the page draft (${res.status})`);
+        setError(j.error ?? t('content.editor.error.page_draft_failed', { status: res.status }));
+        throw new Error(j.error ?? t('content.editor.error.page_draft_failed', { status: res.status }));
       }
       setDraft((d) => ({ ...d, blocks }));
       markWorkingCopy();
@@ -953,7 +959,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   function handleUpdateOverrides(blockId: string, overrides: Block['style_overrides']): Promise<void> {
     const write = blockWrite.current.catch(() => {}).then(async () => {
       const result = await callMutation({ method: 'PATCH', body: { block_id: blockId, style_overrides: overrides ?? {} }, histSig: `overrides:${blockId}` });
-      if (!result) throw new Error('Could not save the block draft. Retry the edit before saving.');
+      if (!result) throw new Error(t('content.editor.error.block_draft_failed'));
     });
     blockWrite.current = write;
     return write;
@@ -971,7 +977,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       const patch = build ? build() : data;
       if (!patch) return;
       const result = await callMutation({ method: 'PATCH', body: { block_id: blockId, data: patch }, histSig: sig });
-      if (!result) throw new Error('Could not save the block draft. Retry the edit before saving.');
+      if (!result) throw new Error(t('content.editor.error.block_draft_failed'));
     });
     blockWrite.current = write;
     return write;
@@ -1006,7 +1012,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         });
         if (!res.ok) {
           const j = await res.json().catch(() => ({})) as { error?: string };
-          throw new Error(j.error ?? `${direction} failed (${res.status})`);
+          throw new Error(j.error ?? t(direction === 'undo' ? 'content.editor.error.undo_failed' : 'content.editor.error.redo_failed', { status: res.status }));
         }
         setDraft((d) => ({ ...d, blocks: snap }));
         draftRef.current = { ...draftRef.current, blocks: snap };
@@ -1152,7 +1158,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       sendCommand: postCanvasCommand,
     },
   });
-  const dndAnnouncements = useMemo(() => blockDndAnnouncements(draft.blocks ?? [], registry), [draft.blocks, registry]);
+  const dndAnnouncements = useMemo(() => blockDndAnnouncements(draft.blocks ?? [], registry, t), [draft.blocks, registry, t]);
 
   // ─── Page meta (title + SEO) ──────────────────────────────────────────
   // Block content autosaves through the /blocks endpoint (working-copy
@@ -1170,7 +1176,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   // is edited and redraw the canvas so it shows the saved text again.
   const inlineRefusedRef = useRef<(lock: unknown, refused: boolean) => void>(() => {});
   inlineRefusedRef.current = (lock, refused) => {
-    showClipNotice(canvasEditLockedNote(lock), refused);
+    showClipNotice(canvasEditLockedNote(lock, t), refused);
     if (refused) reloadPreview();
   };
 
@@ -1286,7 +1292,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({})) as { error?: string };
-        throw new Error(j.error ?? `Autosave failed (${res.status})`);
+        throw new Error(j.error ?? t('content.editor.error.autosave_failed', { status: res.status }));
       }
       markWorkingCopy();
       setStatus('saved');
@@ -1349,7 +1355,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       const res = await fetch(wcUrl, { method: 'POST' });
       if (!res.ok) {
         const j = await res.json().catch(() => ({})) as { error?: string };
-        throw new Error(j.error ?? `Save failed (${res.status})`);
+        throw new Error(j.error ?? t('content.editor.error.save_failed', { status: res.status }));
       }
       const saved = await res.json();
       setVisibility(saved.visibility);
@@ -1385,7 +1391,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       await flushPendingDraft();
       await enqueueWrite(async () => {
         const res = await fetch(workingCopyUrl, { method: 'DELETE' });
-        if (!res.ok) throw new Error('Could not discard the draft. Please try again.');
+        if (!res.ok) throw new Error(t('content.editor.error.discard_failed'));
         window.location.reload();
       });
     } catch (e) {
@@ -1405,7 +1411,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({})) as { error?: string };
-        throw new Error(j.error ?? `Scheduling failed (${res.status})`);
+        throw new Error(j.error ?? t('content.editor.error.scheduling_failed', { status: res.status }));
       }
       setVisibility(((await res.json().catch(() => ({}))) as { visibility?: Visibility }).visibility);
       setDraft((d) => ({ ...d, [field]: iso }));
@@ -1431,7 +1437,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({})) as { error?: string };
-        throw new Error(j.error ?? `Status change failed (${res.status})`);
+        throw new Error(j.error ?? t('content.editor.error.status_failed', { status: res.status }));
       }
       setDraft((d) => ({ ...d, status: next as Page['status'], date_updated: new Date().toISOString() }));
       const { visibility: seen } = await res.json().catch(() => ({})) as { visibility?: Visibility };
@@ -1468,13 +1474,13 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     disabled: !hasWc || committing,
     'data-unsaved': hasWc ? '' : undefined,
     onClick: () => { void saveAll(); },
-    title: hasWc ? `${saveText.full} (⌘S)` : 'All changes are saved',
+    title: hasWc ? `${saveText.full} (⌘S)` : t('content.editor.bar.all_saved'),
     'aria-label': hasWc && !committing ? saveText.full : undefined,
     'aria-keyshortcuts': 'Meta+S Control+S',
   };
   const saveButtonContent = <>
     {hasWc || committing ? <Save size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
-    <span className="save-text">{committing ? 'Saving…' : hasWc ? saveText.full : 'Saved'}</span>{!committing && hasWc && <span className="save-text--short">{saveText.short}</span>}
+    <span className="save-text">{committing ? t('content.common.saving') : hasWc ? saveText.full : t('content.common.saved')}</span>{!committing && hasWc && <span className="save-text--short">{saveText.short}</span>}
   </>;
 
   /** URL values for the Extension preview. Kept in this tab only, never in block data. */
@@ -1488,8 +1494,8 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     <div ref={editorFocusRef} tabIndex={-1} className="block-editor block-editor--page block-editor--record" data-record-form="">
       <header className="block-editor__topbar">
         <div className="block-editor__identity">
-          <a href={`/app/sites/${siteId}/pages`} style={exitBtn} className="block-editor__exit" title="Exit editor">
-            <ArrowLeft size={14} aria-hidden="true" /> <span className="block-editor__exit-label">Exit editor</span>
+          <a href={`/app/sites/${siteId}/pages`} style={exitBtn} className="block-editor__exit" title={t('content.editor.bar.exit')}>
+            <ArrowLeft size={14} aria-hidden="true" /> <span className="block-editor__exit-label">{t('content.editor.bar.exit')}</span>
           </a>
           <strong className="block-editor__title" title={draft.title}>{draft.title}</strong>
           <div className="block-editor__status" role="status" data-error={status === 'error' ? 'true' : undefined}><DocStatus
@@ -1562,8 +1568,8 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
     <div ref={editorFocusRef} tabIndex={-1} className="block-editor block-editor--page" data-mobile-pane={mobilePane}>
       <header className="block-editor__topbar">
         <div className="block-editor__identity">
-          <a href={`/app/sites/${siteId}/pages`} style={exitBtn} className="block-editor__exit" title="Exit editor">
-            <ArrowLeft size={14} aria-hidden="true" /> <span className="block-editor__exit-label">Exit editor</span>
+          <a href={`/app/sites/${siteId}/pages`} style={exitBtn} className="block-editor__exit" title={t('content.editor.bar.exit')}>
+            <ArrowLeft size={14} aria-hidden="true" /> <span className="block-editor__exit-label">{t('content.editor.bar.exit')}</span>
           </a>
           <strong className="block-editor__title" title={draft.title}>{draft.title}</strong>
           <span className="block-editor__slug">{address && draft.slug === page.slug && draft.path === page.path ? address : draft.slug.startsWith('/') ? draft.slug : `/${draft.slug}`}</span>
@@ -1590,13 +1596,13 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
               style={histBtn(!historyRef.current?.canUndo())}
               disabled={!historyRef.current?.canUndo()}
               onClick={() => void applyHistory('undo')}
-              title="Undo (⌘Z)"
-              aria-label="Undo"
+              title={t('content.editor.bar.undo_title')}
+              aria-label={t('content.common.undo')}
             >
               <Undo2 size={14} aria-hidden="true" />
             </button>
             {/* On a phone the actions below collapse into a "More actions" menu, so the bar is one row. */}
-            <button type="button" className="block-editor__more-toggle" aria-label="More actions" aria-expanded={moreOpen} data-unsaved={hasWc ? '' : undefined}
+            <button type="button" className="block-editor__more-toggle" aria-label={t('content.editor.bar.more_actions')} aria-expanded={moreOpen} data-unsaved={hasWc ? '' : undefined}
               aria-controls="block-editor-more" onClick={() => setMoreOpen((open) => !open)}>
               <MoreHorizontal size={16} aria-hidden="true" />
             </button>
@@ -1610,18 +1616,18 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
                 style={histBtn(!historyRef.current?.canRedo())}
                 disabled={!historyRef.current?.canRedo()}
                 onClick={() => void applyHistory('redo')}
-                title="Redo (⇧⌘Z)"
-                aria-label="Redo"
+                title={t('content.editor.bar.redo_title')}
+                aria-label={t('content.common.redo')}
               >
-                <Redo2 size={14} aria-hidden="true" /><span className="block-editor__menu-label">Redo</span>
+                <Redo2 size={14} aria-hidden="true" /><span className="block-editor__menu-label">{t('content.common.redo')}</span>
               </button>
               <button
                 type="button"
                 style={metaBtn(!selectedId)}
                 onClick={showPageSettings}
-                title="Title, fields, search and sharing, address"
+                title={t('content.editor.bar.page_settings_title')}
               >
-                <SlidersHorizontal size={14} aria-hidden="true" /> Page settings
+                <SlidersHorizontal size={14} aria-hidden="true" /> {t('content.editor.bar.page_settings')}
               </button>
             </div>
           </div>
@@ -1663,21 +1669,21 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
         </div>
       </header>
       {layoutWarnings.length > 0 && <div role="status" data-layout-warnings style={{ flexShrink: 0, padding: '.75rem 1rem', background: '#422006', color: '#fef3c7', maxHeight: '25vh', overflow: 'auto', fontSize: '.85rem' }}>
-        <strong>Saved. Check this:</strong>
+        <strong>{t('content.editor.bar.saved_check')}</strong>
         {layoutWarnings.map((message, i) => <p key={i} style={{ margin: '.4rem 0', overflowWrap: 'anywhere' }}>{message}</p>)}
-        <button type="button" onClick={() => setLayoutWarnings([])}>Dismiss</button>
+        <button type="button" onClick={() => setLayoutWarnings([])}>{t('content.editor.bar.dismiss')}</button>
       </div>}
 
-      <nav className="block-editor__mobile-nav" aria-label="Editor panels">
+      <nav className="block-editor__mobile-nav" aria-label={t('content.editor.panes.label')}>
         {(['blocks', 'preview', 'fields'] as const).map((pane) => (
           <button type="button" key={pane} aria-pressed={mobilePane === pane}
             aria-controls={`block-editor-${pane}`} onClick={() => setMobilePane(pane)}>
-            {pane === 'blocks' ? 'Content' : pane === 'preview' ? 'Preview' : selectedId ? 'Edit block' : 'Details'}
+            {t(pane === 'blocks' ? 'content.editor.panes.content' : pane === 'preview' ? 'content.common.preview' : selectedId ? 'content.editor.panes.edit_block' : 'content.editor.panes.details')}
           </button>
         ))}
         {/* Phones: the preview width as a compact choice in this row instead of a bar of its own. */}
-        <select className="block-editor__nav-device" aria-label="Preview width" value={activeBp} onChange={(event) => setActiveBp(event.target.value as Breakpoint)}>
-          {DEVICES.map((device) => <option key={device.bp} value={device.bp}>{device.short}</option>)}
+        <select className="block-editor__nav-device" aria-label={t('content.editor.panes.preview_width')} value={activeBp} onChange={(event) => setActiveBp(event.target.value as Breakpoint)}>
+          {DEVICES.map((device) => <option key={device.bp} value={device.bp}>{t(device.short)}</option>)}
         </select>
       </nav>
       <DndContext {...dnd.contextProps} accessibility={{ announcements: dndAnnouncements }}>
@@ -1690,23 +1696,23 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
               style={tabBtn(leftTab === 'add')}
               onClick={() => setLeftTab('add')}
             >
-              <Plus size={14} /> Add
+              <Plus size={14} /> {t('content.common.add')}
             </button>}
             <button
               type="button"
               style={tabBtn(leftTab === 'structure')}
               onClick={() => setLeftTab('structure')}
             >
-              <GripVertical size={14} /> Structure
+              <GripVertical size={14} /> {t('content.editor.tabs.structure')}
             </button>
           </div>
           <div className="block-editor__block-list">
-            {structureLocked && <p role="note" className="block-editor__locked-note" data-structure-locked>{STRUCTURE_LOCKED_NOTE}</p>}
+            {structureLocked && <p role="note" className="block-editor__locked-note" data-structure-locked>{lockedNote}</p>}
             {leftTab === 'add' && !structureLocked && <>
               <div className="block-editor__placement">
-                <label htmlFor="block-editor-placement">Insert</label>
+                <label htmlFor="block-editor-placement">{t('content.editor.insert.label')}</label>
                 <select id="block-editor-placement" value={placementKey} onChange={(event) => setPlacementChoice(event.target.value)}
-                  title="Where blocks you add from the library go">
+                  title={t('content.editor.insert.title')}>
                   {placements.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
                 </select>
               </div>
@@ -1723,7 +1729,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
             {(leftTab === 'structure' || structureLocked) && (
               <button type="button" className="block-editor__details-row" data-selected={selectedId ? undefined : ''} onClick={showPageSettings}>
                 <FileText size={14} aria-hidden="true" />
-                <span><strong>{typedItem ? contentType!.label_singular : 'Page'}</strong><small>{detailsSummary(typedItem ? contentType : undefined)}</small></span>
+                <span><strong>{typedItem ? contentType!.label_singular : t('content.editor.page')}</strong><small>{detailsSummary(typedItem ? contentType : undefined, t)}</small></span>
                 <ChevronRight size={14} aria-hidden="true" />
               </button>
             )}
@@ -1753,7 +1759,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
           <div ref={centerRef} className="block-editor__canvas">
           {/* The frame on screen stays while the next one loads; this says that it is being updated. */}
           {canvasId && (canvasFrames.pending !== null || (canvasLoading && !canvasStalled)) && <p className="block-editor__canvas-status" aria-hidden="true">
-            {canvasLoading ? 'Loading preview…' : 'Updating preview…'}
+            {t(canvasLoading ? 'content.editor.canvas.loading' : 'content.editor.canvas.updating')}
           </p>}
           <div style={frameOuter}>
             <div style={{
@@ -1781,7 +1787,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
                     }
                   }}
                   src={previewUrl + (previewUrl.includes('?') ? '&' : '?') + `embed=1&interactive=1&canvas=${encodeURIComponent(canvasId)}`}
-                  title={onScreen ? 'Preview' : 'Preview (updating)'}
+                  title={onScreen ? t('content.common.preview') : t('content.editor.canvas.frame_updating', { title: t('content.common.preview') })}
                   sandbox={editorCanvasSandbox(previewOrigin)}
                   aria-busy={onScreen ? canvasLoading || canvasFrames.pending !== null : true}
                   aria-hidden={onScreen ? undefined : true}
@@ -1803,13 +1809,13 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
             </div>
           </div>
           </div>
-          {selected && <div className="block-editor__canvas-selection" role="group" aria-label="Selected block">
+          {selected && <div className="block-editor__canvas-selection" role="group" aria-label={t('content.editor.canvas.selected_block')}>
             <span className="block-editor__canvas-selection-label">
               <strong>{blockLabel(selected.block, registry.get(selected.block.type))}</strong>
-              {inlineEditableTextFields(selected.block, registry).length > 0 && <small>Tap its text again to edit it here.</small>}
+              {inlineEditableTextFields(selected.block, registry).length > 0 && <small>{t('content.editor.canvas.tap_to_edit')}</small>}
             </span>
-            <button type="button" onClick={() => setMobilePane('fields')}>Edit block</button>
-            {!structureLocked && <button type="button" onClick={() => void handleRemove(selected.block.id)} aria-label={`Delete ${blockLabel(selected.block, registry.get(selected.block.type))}`} title="Delete">
+            <button type="button" onClick={() => setMobilePane('fields')}>{t('content.editor.panes.edit_block')}</button>
+            {!structureLocked && <button type="button" onClick={() => void handleRemove(selected.block.id)} aria-label={t('content.editor.delete_named', { name: blockLabel(selected.block, registry.get(selected.block.type)) })} title={t('content.common.delete')}>
               <Trash2 size={16} aria-hidden="true" />
             </button>}
           </div>}
@@ -1931,6 +1937,24 @@ export const BLOCK_LIBRARY_NOTES: Record<string, string> = {
   'core/navigation_menu': 'A menu built from blocks',
 };
 
+/** The same notes in the interface language. */
+const BLOCK_LIBRARY_NOTE_KEYS: Record<string, ContentKey> = {
+  'core/testimonial': 'content.editor.library.note.one_quote',
+  'core/testimonials': 'content.editor.library.note.several_quotes',
+  'core/team_member': 'content.editor.library.note.one_person',
+  'core/team_grid': 'content.editor.library.note.several_people',
+  'core/pricing_plan': 'content.editor.library.note.one_plan',
+  'core/pricing_table': 'content.editor.library.note.several_plans',
+  'core/show_if': 'content.editor.library.note.show_if',
+  'template/show_if': 'content.editor.library.note.show_if_same',
+  'core/navigation': 'content.editor.library.note.menu_links',
+  'core/navigation_menu': 'content.editor.library.note.menu_blocks',
+};
+
+const LIBRARY_CATEGORY_KEYS = {
+  layout: 'content.editor.library.cat.layout', content: 'content.editor.library.cat.content', media: 'content.editor.library.cat.media', custom: 'content.editor.library.cat.custom',
+} as const satisfies Record<string, ContentKey>;
+
 /** Whether a block type matches the library search: its name or the words people use for it. */
 export function blockMatchesSearch(bt: BlockType, query: string): boolean {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -1940,38 +1964,38 @@ export function blockMatchesSearch(bt: BlockType, query: string): boolean {
 }
 
 /** What the screen reader hears while a block is dragged: block names and places, never internal ids. */
-export function blockDndAnnouncements(blocks: Block[], registry: ReadonlyMap<string, BlockType>): Announcements {
+export function blockDndAnnouncements(blocks: Block[], registry: ReadonlyMap<string, BlockType>, t: ContentT = englishContent): Announcements {
   const named = (block: Block) => `“${blockLabel(block, registry.get(block.type))}”`;
   const dragged = (id: UniqueIdentifier): string => {
     const key = String(id);
     if (key.startsWith('lib:')) {
       const type = registry.get(key.slice(4));
-      return `New ${type?.label ?? 'block'} block`;
+      return t('content.editor.dnd.new_block', { type: type?.label ?? t('content.editor.dnd.block_word') });
     }
     const found = findBlock(blocks, key);
-    return found ? named(found.block) : 'Block';
+    return found ? named(found.block) : t('content.editor.dnd.block');
   };
   const place = (id: UniqueIdentifier): string => {
     const key = String(id);
-    if (key === 'root') return 'on the page';
+    if (key === 'root') return t('content.editor.dnd.on_page');
     const slot = key.match(/^block:(.+):slot:(\d+)$/);
     const children = key.match(/^block:(.+):children$/);
     const parent = slot ?? children;
     if (parent) {
       const found = findBlock(blocks, parent[1]!);
-      if (!found) return 'in a container';
-      if (!slot) return `inside ${named(found.block)}`;
-      const slotLabel = slotNames(found.block, registry.get(found.block.type))[Number(slot[2])] ?? `Column ${Number(slot[2]) + 1}`;
-      return `in ${slotLabel} of ${named(found.block)}`;
+      if (!found) return t('content.editor.dnd.in_container');
+      if (!slot) return t('content.editor.dnd.inside', { name: named(found.block) });
+      const slotLabel = slotNames(found.block, registry.get(found.block.type), t)[Number(slot[2])] ?? t('content.editor.column_n', { n: Number(slot[2]) + 1 });
+      return t('content.editor.dnd.in_slot', { slot: slotLabel, name: named(found.block) });
     }
     const found = findBlock(blocks, key);
-    return found ? `at ${named(found.block)}` : 'in the page';
+    return found ? t('content.editor.dnd.at', { name: named(found.block) }) : t('content.editor.dnd.in_page');
   };
   return {
-    onDragStart: ({ active }) => `Picked up ${dragged(active.id)}.`,
-    onDragOver: ({ active, over }) => over ? `${dragged(active.id)} is ${place(over.id)}.` : `${dragged(active.id)} is not over a place it can go.`,
-    onDragEnd: ({ active, over }) => over ? `${dragged(active.id)} was dropped ${place(over.id)}.` : `${dragged(active.id)} was put back.`,
-    onDragCancel: ({ active }) => `Moving ${dragged(active.id)} was cancelled.`,
+    onDragStart: ({ active }) => t('content.editor.dnd.picked_up', { block: dragged(active.id) }),
+    onDragOver: ({ active, over }) => over ? t('content.editor.dnd.is_over', { block: dragged(active.id), place: place(over.id) }) : t('content.editor.dnd.not_over', { block: dragged(active.id) }),
+    onDragEnd: ({ active, over }) => over ? t('content.editor.dnd.dropped', { block: dragged(active.id), place: place(over.id) }) : t('content.editor.dnd.put_back', { block: dragged(active.id) }),
+    onDragCancel: ({ active }) => t('content.editor.dnd.cancelled', { block: dragged(active.id) }),
   };
 }
 
@@ -1994,6 +2018,7 @@ export function BlockLibrary({
     collection?: { siteId: string; entries: CollectionEntryView[] | null; onInsert: (entry: CollectionEntryView) => Promise<CollectionInsertResult> };
   };
 }) {
+  const t = useContentT();
   const [filter, setFilter] = useState('');
   const matches = (text: string) => !filter || text.toLowerCase().includes(filter.toLowerCase());
   const grouped = useMemo(() => {
@@ -2026,20 +2051,20 @@ export function BlockLibrary({
     <div>
       <input
         type="search"
-        placeholder="Search blocks…"
-        aria-label="Search blocks"
+        placeholder={t('content.editor.library.search_placeholder')}
+        aria-label={t('content.editor.library.search')}
         value={filter}
         onChange={(e) => setFilter(e.target.value)}
         style={searchInput}
       />
-      {nothingFound && <p className="block-library__empty" role="status">No blocks match “{query}”.</p>}
+      {nothingFound && <p className="block-library__empty" role="status">{t('content.editor.library.none', { query })}</p>}
       {/* Order (F008): the blocks first, then the site's own templates and global blocks, the organization's Collection last. */}
       {(['layout', 'content', 'media', 'custom'] as const).map((cat) => {
         const items = grouped[cat] ?? [];
         if (!items.length) return null;
         return (
           <div key={cat} style={{ marginTop: '1rem' }} data-library-group={cat}>
-            <h4 style={catHeading}>{cat}</h4>
+            <h4 style={catHeading}>{t(LIBRARY_CATEGORY_KEYS[cat])}</h4>
             <div style={libraryGrid}>
               {items.map((bt) => (
                 <LibraryCard key={bt.id} bt={bt} onAdd={onAdd} />
@@ -2053,8 +2078,8 @@ export function BlockLibrary({
         const globals = reusable.globalBlocks.filter(block => block.content_mode === 'blocks' && matches(block.name));
         return <>
           {templates.length > 0 && <div style={{ marginTop: '1rem' }} data-library-group="templates">
-            <h4 style={catHeading}>Templates</h4>
-            <p className="block-library__hint">Inserts a copy you can change on this page.</p>
+            <h4 style={catHeading}>{t('content.editor.library.templates')}</h4>
+            <p className="block-library__hint">{t('content.editor.library.templates_hint')}</p>
             {groupBlockTemplates(templates).map(group => <div key={group.category ?? ''} className="block-library__reusable">
               {group.category && <span className="block-library__category">{group.category}</span>}
               {group.templates.map(template => <button key={template.id} type="button" className="block-library__item" onClick={() => reusable.onInsertTemplate(template.id)} title={template.description}>
@@ -2062,17 +2087,17 @@ export function BlockLibrary({
                 <strong>{template.name}{templateKindLabel(template) && <em className="block-library__kind">{templateKindLabel(template)}</em>}</strong>
                 {template.description && <span>{template.description}</span>}
                 {importedFromLabel(template) && <span>{importedFromLabel(template)}</span>}
-                {alsoInCollection(twins.templates, template.name) && <span className="block-library__twin">Also in Collection</span>}
+                {alsoInCollection(twins.templates, template.name) && <span className="block-library__twin">{t('content.editor.library.also_in_collection')}</span>}
               </button>)}
             </div>)}
           </div>}
           {globals.length > 0 && <div style={{ marginTop: '1rem' }} data-library-group="global-blocks">
-            <h4 style={catHeading}>Global blocks</h4>
-            <p className="block-library__hint">Shared: the same content on every page that uses it.</p>
+            <h4 style={catHeading}>{t('content.editor.library.global_blocks')}</h4>
+            <p className="block-library__hint">{t('content.editor.library.global_hint')}</p>
             <div className="block-library__reusable">
               {globals.map(block => <button key={block.id} type="button" className="block-library__item" onClick={() => reusable.onAddGlobal(block.id)}>
-                <strong>{block.name}</strong>{block.status === 'draft' && <span>Draft, not shown on pages</span>}
-                {alsoInCollection(twins.globalBlocks, block.name) && <span className="block-library__twin">Also in Collection</span>}
+                <strong>{block.name}</strong>{block.status === 'draft' && <span>{t('content.editor.library.global_draft')}</span>}
+                {alsoInCollection(twins.globalBlocks, block.name) && <span className="block-library__twin">{t('content.editor.library.also_in_collection')}</span>}
               </button>)}
             </div>
           </div>}
@@ -2086,6 +2111,9 @@ export function BlockLibrary({
 // A library entry: click to append, or drag onto the tree to place it at a
 // precise spot (the shared DndContext + drop-line handle the positioning).
 function LibraryCard({ bt, onAdd }: { bt: BlockType; onAdd: (typeId: string) => void }) {
+  const t = useContentT();
+  const noteKey = BLOCK_LIBRARY_NOTE_KEYS[bt.id];
+  const note = noteKey ? t(noteKey) : '';
   const Icon = ICONS[bt.name] ?? Square;
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: `lib:${bt.id}`,
@@ -2097,7 +2125,7 @@ function LibraryCard({ bt, onAdd }: { bt: BlockType; onAdd: (typeId: string) => 
       type="button"
       onClick={() => onAdd(bt.id)}
       style={{ ...libraryCard, opacity: isDragging ? 0.4 : 1, touchAction: 'pan-y' }}
-      title={`Add ${bt.label}${BLOCK_LIBRARY_NOTES[bt.id] ? `: ${BLOCK_LIBRARY_NOTES[bt.id]}` : ''} — or drag it where you want it`}
+      title={note ? t('content.editor.library.card_title_note', { label: bt.label, note }) : t('content.editor.library.card_title', { label: bt.label })}
       {...attributes}
       {...listeners}
       className="block-editor__library-card"
@@ -2109,7 +2137,7 @@ function LibraryCard({ bt, onAdd }: { bt: BlockType; onAdd: (typeId: string) => 
     >
       <Icon size={20} />
       <span style={{ fontSize: '.8rem' }}>{bt.label}</span>
-      {BLOCK_LIBRARY_NOTES[bt.id] && <small className="block-library__note">{BLOCK_LIBRARY_NOTES[bt.id]}</small>}
+      {note && <small className="block-library__note">{note}</small>}
     </button>
   );
 }
@@ -2166,20 +2194,22 @@ export function BlockTree({
   /** Makes each empty list's "Drop block here" a button that chooses it for the next added block. */
   onInsertAt?: (target: SlotTarget) => void;
 }) {
+  const t = useContentT();
   const ctx: TreeCtx = { selectedId, onSelect, onRemove, onDuplicate, onCopy, onPaste: locked ? undefined : onPaste, onRename, registry, dropTarget, locked, onInsertAt: locked ? undefined : onInsertAt };
 
   // Empty page: still render the (droppable) root list so a block dragged
   // from the library has a landing zone, with a hint above it.
   if (!blocks.length) {
+    const [hintBefore, hintAfter = ''] = t('content.editor.tree.empty_hint', { add: '\u0001' }).split('\u0001');
     return (
       <div>
         <div style={emptyHint}>
-          <p style={{ marginTop: 0 }}>This page is empty.</p>
+          <p style={{ marginTop: 0 }}>{t('content.editor.tree.empty_page')}</p>
           <p style={{ fontSize: '.85rem', opacity: 0.7 }}>
-            Drag a block here from <strong>Add</strong> — or click one to append it.
+            {hintBefore}<strong>{t('content.common.add')}</strong>{hintAfter}
           </p>
         </div>
-        <SortableList containerId="root" blocks={[]} depth={0} ctx={ctx} insertAt={{ parentId: null, label: 'At the end of the page' }} />
+        <SortableList containerId="root" blocks={[]} depth={0} ctx={ctx} insertAt={{ parentId: null, label: t('content.editor.insert.end') }} />
       </div>
     );
   }
@@ -2197,6 +2227,7 @@ function SortableList({
   /** The place this list is, for its "Add block here" button while it is empty. */
   insertAt?: SlotTarget;
 }) {
+  const t = useContentT();
   const droppable = useDroppable({ id: containerId, data: { containerId } });
   // Include the containerId in items so the empty area is droppable
   // (SortableContext only treats listed items as drop targets).
@@ -2224,12 +2255,12 @@ function SortableList({
         {blocks.length === 0 && gap === null && (ctx.onInsertAt && insertAt
           ? <li style={{ listStyle: 'none' }}>
             <button type="button" className="block-editor__slot-add" onClick={() => ctx.onInsertAt!(insertAt)}
-              aria-label={`Add block here: ${insertAt.label}`} title="Choose a block to add here, or drag one here">
-              <Plus size={12} aria-hidden="true" /> Add block here
+              aria-label={t('content.editor.tree.add_here_named', { place: insertAt.label })} title={t('content.editor.tree.add_here_title')}>
+              <Plus size={12} aria-hidden="true" /> {t('content.editor.tree.add_here')}
             </button>
           </li>
           : <li style={emptyDropHint}>
-            Drop block here
+            {t('content.editor.tree.drop_here')}
           </li>)}
         {blocks.map((b, i) => (
           <Fragment key={b.id}>
@@ -2289,6 +2320,7 @@ function BlockNodeInner({
   ctx: TreeCtx;
   dragHandleProps?: React.HTMLAttributes<HTMLElement>;
 }) {
+  const t = useContentT();
   const { selectedId, onSelect, onRemove, onDuplicate, onCopy, onPaste, onRename, registry, locked } = ctx;
   const [open, setOpen] = useState(true);
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -2333,7 +2365,7 @@ function BlockNodeInner({
         style={treeRow(depth)}
         onClick={() => onSelect(block.id)}
       >
-        {locked ? <span style={{ width: 12 }} /> : <span {...dragHandleProps} style={{ ...dragHandle, touchAction: 'none' }} title="Drag to move">
+        {locked ? <span style={{ width: 12 }} /> : <span {...dragHandleProps} style={{ ...dragHandle, touchAction: 'none' }} title={t('content.editor.tree.drag')}>
           <GripVertical size={12} />
         </span>}
         {expandable ? (
@@ -2357,7 +2389,7 @@ function BlockNodeInner({
             style={renameInput}
           />
         ) : (
-          <button type="button" className="block-editor__block-name" aria-label={`Edit ${rowLabel}`}
+          <button type="button" className="block-editor__block-name" aria-label={t('content.editor.tree.edit_named', { name: rowLabel })}
             title={rowLabel}
             onDoubleClick={(e) => { e.stopPropagation(); startRename(); }}
             style={{
@@ -2367,9 +2399,9 @@ function BlockNodeInner({
             {rowLabel}
           </button>
         )}
-        {empty && !renaming && <span className="block-editor__empty-badge" title="Nothing to show yet: select it to add content">Empty</span>}
+        {empty && !renaming && <span className="block-editor__empty-badge" title={t('content.editor.tree.empty_title')}>{t('content.editor.tree.empty')}</span>}
         {/* Phones and tablets: the actions open on a line of their own, so the name gets the row's width. */}
-        <button type="button" className="block-editor__row-more" aria-label={`Actions for ${rowLabel}`} aria-expanded={actionsOpen}
+        <button type="button" className="block-editor__row-more" aria-label={t('content.editor.tree.actions_named', { name: rowLabel })} aria-expanded={actionsOpen}
           onClick={(e) => { e.stopPropagation(); setActionsOpen((shown) => !shown); }}>
           <MoreHorizontal size={16} aria-hidden="true" />
         </button>
@@ -2378,40 +2410,40 @@ function BlockNodeInner({
           {!locked && <button
             type="button"
             style={iconBtn}
-            data-label="Duplicate"
+            data-label={t('content.common.duplicate')}
             onClick={(e) => { e.stopPropagation(); onDuplicate(block.id); }}
-            title="Duplicate (⌘D)"
-            aria-label={`Duplicate ${rowLabel}`}
+            title={t('content.editor.tree.duplicate_title')}
+            aria-label={t('content.editor.tree.duplicate_named', { name: rowLabel })}
           >
             <Copy size={12} />
           </button>}
           {onCopy && <button
             type="button"
             style={iconBtn}
-            data-label="Copy"
+            data-label={t('content.common.copy')}
             onClick={(e) => { e.stopPropagation(); onCopy(block.id); }}
-            title="Copy (⌘C) — paste on any page or site"
-            aria-label={`Copy ${rowLabel}`}
+            title={t('content.editor.tree.copy_title')}
+            aria-label={t('content.editor.tree.copy_named', { name: rowLabel })}
           >
             <ClipboardCopy size={12} />
           </button>}
           {onPaste && <button
             type="button"
             style={iconBtn}
-            data-label="Paste after"
+            data-label={t('content.editor.tree.paste_after')}
             onClick={(e) => { e.stopPropagation(); onPaste(block.id); }}
-            title="Paste after this block (⌘V)"
-            aria-label={`Paste after ${rowLabel}`}
+            title={t('content.editor.tree.paste_title')}
+            aria-label={t('content.editor.tree.paste_named', { name: rowLabel })}
           >
             <ClipboardPaste size={12} />
           </button>}
           {!locked && <button
             type="button"
             style={iconBtn}
-            data-label="Delete"
+            data-label={t('content.common.delete')}
             onClick={(e) => { e.stopPropagation(); onRemove(block.id); }}
-            title="Delete"
-            aria-label={`Delete ${rowLabel}`}
+            title={t('content.common.delete')}
+            aria-label={t('content.editor.delete_named', { name: rowLabel })}
           >
             <Trash2 size={12} />
           </button>}
@@ -2423,20 +2455,20 @@ function BlockNodeInner({
           blocks={block.children ?? []}
           depth={depth + 1}
           ctx={ctx}
-          insertAt={{ parentId: block.id, label: `Inside “${shortLabel}”` }}
+          insertAt={{ parentId: block.id, label: t('content.editor.insert.inside', { name: `“${shortLabel}”` }) }}
         />
       )}
       {open && isSlotContainer && (
         <div style={{ marginLeft: 8 }}>
           {(block.slots ?? Array.from({ length: bt?.slot_count ?? 0 }, () => [])).map((slot, slotIdx) => (
             <div key={slotIdx} style={{ marginTop: 4 }}>
-              <div style={slotLabel}>{bt?.slot_labels?.[slotIdx] ?? `Slot ${slotIdx + 1}`}</div>
+              <div style={slotLabel}>{bt?.slot_labels?.[slotIdx] ?? t('content.editor.slot_n', { n: slotIdx + 1 })}</div>
               <SortableList
                 containerId={`block:${block.id}:slot:${slotIdx}`}
                 blocks={slot}
                 depth={depth + 1}
                 ctx={ctx}
-                insertAt={{ parentId: block.id, slotIndex: slotIdx, label: `In ${bt?.slot_labels?.[slotIdx] ?? `Slot ${slotIdx + 1}`} of “${shortLabel}”` }}
+                insertAt={{ parentId: block.id, slotIndex: slotIdx, label: t('content.editor.insert.in_slot', { slot: bt?.slot_labels?.[slotIdx] ?? t('content.editor.slot_n', { n: slotIdx + 1 }), name: `“${shortLabel}”` }) }}
               />
             </div>
           ))}
@@ -2471,11 +2503,13 @@ export function templateRows(blocks: readonly Block[]): { before: Array<{ block:
 
 /** The template around the page's own blocks: one closed line, since a page is edited without it. Read-only, with a link for those who may edit it. */
 function TemplateOutline({ siteId, template, registry, canEdit }: { siteId: string; template: PageTemplate; registry: Map<string, BlockType>; canEdit: boolean }) {
+  const t = useContentT();
+  const language = useContentLanguage();
   const rows = templateRows(template.blocks ?? []);
   const name = template.label || template.name || template.id;
   const list = (items: typeof rows.before, label: string) => items.length > 0 && <>
     <p className="block-editor__template-part">{label}</p>
-    <ul className="block-editor__template-rows" aria-label={`Template blocks: ${label.toLowerCase()}`}>
+    <ul className="block-editor__template-rows" aria-label={t('content.editor.outline.blocks_label', { part: language === 'de' ? label : label.toLowerCase() })}>
       {items.map(({ block, depth }, index) => {
         const bt = registry.get(block.type);
         const Icon = bt ? (ICONS[bt.name] ?? Square) : Square;
@@ -2488,10 +2522,10 @@ function TemplateOutline({ siteId, template, registry, canEdit }: { siteId: stri
   </>;
   return (
     <details className="block-editor__template">
-      <summary>Template “{name}”{template.status !== 'published' && ' (draft)'}</summary>
-      {list(rows.before, rows.hasSlot ? 'Above this page’s content' : 'Before this page’s content')}
-      {list(rows.after, 'Below this page’s content')}
-      {canEdit && <a href={`/app/sites/${siteId}/templates/${encodeURIComponent(template.id)}`}>Edit template</a>}
+      <summary>{t(template.status !== 'published' ? 'content.editor.outline.title_draft' : 'content.editor.outline.title', { name })}</summary>
+      {list(rows.before, t(rows.hasSlot ? 'content.editor.outline.above' : 'content.editor.outline.before'))}
+      {list(rows.after, t('content.editor.outline.below'))}
+      {canEdit && <a href={`/app/sites/${siteId}/templates/${encodeURIComponent(template.id)}`}>{t('content.editor.outline.edit')}</a>}
     </details>
   );
 }
@@ -2502,15 +2536,15 @@ function isTypedItem(contentType: ContentType | null | undefined): boolean {
 }
 
 /** What the Excerpt is for on this page: lists always, and the page itself when its template shows it. */
-export function excerptHelp(template: Pick<PageTemplate, 'blocks'> | null | undefined): string {
+export function excerptHelp(template: Pick<PageTemplate, 'blocks'> | null | undefined, t: ContentT = englishContent): string {
   const onPage = /"template\/page_excerpt"|\{\{\{?\s*page\.(?:fields\.)?excerpt\b/.test(JSON.stringify(template?.blocks ?? []));
-  return `A short summary for lists and cards, such as the latest news on the start page. ${onPage ? 'The page’s template shows it on the page too.' : 'It is not shown on the page itself, so write the intro in the text as well.'}`;
+  return t(onPage ? 'content.editor.meta.excerpt_help_shown' : 'content.editor.meta.excerpt_help_hidden');
 }
 
 /** What the details form holds, for its row in Structure. */
-export function detailsSummary(contentType: Pick<ContentType, 'fields'> | null | undefined): string {
+export function detailsSummary(contentType: Pick<ContentType, 'fields'> | null | undefined, t: ContentT = englishContent): string {
   const names = (contentType?.fields ?? []).map(field => field.label);
-  return contentType ? ['Title', ...names.slice(0, 3), ...(names.length > 3 ? ['…'] : [])].join(', ') : 'Title, search and sharing, address';
+  return contentType ? [t('content.common.title'), ...names.slice(0, 3), ...(names.length > 3 ? ['…'] : [])].join(', ') : t('content.editor.meta.summary_page');
 }
 
 // ─── Field form ─────────────────────────────────────────────────────────
@@ -2560,6 +2594,24 @@ export const HTML_BLOCK_QUESTION: ConfirmationQuestion = {
   confirmLabel: 'Add HTML block',
 };
 
+/** The same question in the interface language. */
+function htmlBlockQuestion(t: ContentT): ConfirmationQuestion {
+  return {
+    title: t('content.editor.html_block.title'),
+    body: [t('content.editor.html_block.body_1'), t('content.editor.html_block.body_2')],
+    field: { label: t('content.editor.html_block.field'), required: true, maxLength: 1000 },
+    confirmLabel: t('content.editor.html_block.confirm'),
+    cancelLabel: t('content.common.cancel'),
+  };
+}
+
+/** “Content type: <link>”, with the link where the language puts it. */
+function ContentTypeLine({ siteId, contentType }: { siteId: string; contentType: Pick<ContentType, 'name' | 'label_singular'> }) {
+  const t = useContentT();
+  const [before, after = ''] = t('content.editor.meta.content_type', { type: '\u0001' }).split('\u0001');
+  return <p>{before}<a style={{ color: '#a5b4fc' }} href={`/app/sites/${siteId}/content-types/${contentType.name}`}>{contentType.label_singular}</a>{after}</p>;
+}
+
 export function countAllBlocks(blocks: readonly Block[]): number {
   return blocks.reduce((n, block) => n + 1 + countAllBlocks(block.children ?? []) + (block.slots ?? []).reduce((m, slot) => m + countAllBlocks(slot), 0), 0);
 }
@@ -2585,20 +2637,22 @@ function MetaPanel({
   structureLocked?: boolean;
   onChange: <K extends keyof Page>(key: K, value: Page[K]) => void;
 }) {
+  const t = useContentT();
+  const cssHelp = t('content.editor.meta.page_css_help', { code: '\u0001' }).split('\u0001');
   const siteStyles = useContext(SiteStylesContext);
   const imageGuides = useImageGuides(siteId, contentType, draft.template);
   return (
     <div>
-      <h3 style={{ margin: '0 0 1rem', fontSize: '0.95rem', color: '#fafafa' }}>{isTypedItem(contentType) ? contentType!.label_singular : 'Page'}</h3>
+      <h3 style={{ margin: '0 0 1rem', fontSize: '0.95rem', color: '#fafafa' }}>{isTypedItem(contentType) ? contentType!.label_singular : t('content.editor.page')}</h3>
 
       {/* What the page says comes first: its title, its type's own fields and the intro text. */}
       <div style={fieldGroup}>
-        <label htmlFor="block-page-title" style={fieldLabel}>Page title</label>
+        <label htmlFor="block-page-title" style={fieldLabel}>{t('content.editor.meta.page_title')}</label>
         <input id="block-page-title"
           style={textInput}
           value={draft.title ?? ''}
           onChange={(e) => onChange('title', e.target.value)}
-          placeholder="Page name"
+          placeholder={t('content.editor.meta.page_name')}
         />
       </div>
 
@@ -2607,27 +2661,27 @@ function MetaPanel({
 
       {!contentType?.fields.some(field => field.name === 'excerpt') && (
         <div style={fieldGroup}>
-          <label htmlFor="block-excerpt" style={fieldLabel}>Excerpt</label>
-          <p id="block-excerpt-help" className="field-help" style={{ margin: '0 0 6px', fontSize: '.78rem', lineHeight: 1.45, color: '#a1a1aa' }}>{excerptHelp(pageTemplate)}</p>
-          <textarea id="block-excerpt" aria-describedby="block-excerpt-help" style={{ ...textInput, minHeight: 64, resize: 'vertical' }} maxLength={1000} value={draft.excerpt ?? ''} onChange={(e) => onChange('excerpt', e.target.value)} placeholder="Short summary for templates and listings" />
+          <label htmlFor="block-excerpt" style={fieldLabel}>{t('content.editor.meta.excerpt')}</label>
+          <p id="block-excerpt-help" className="field-help" style={{ margin: '0 0 6px', fontSize: '.78rem', lineHeight: 1.45, color: '#a1a1aa' }}>{excerptHelp(pageTemplate, t)}</p>
+          <textarea id="block-excerpt" aria-describedby="block-excerpt-help" style={{ ...textInput, minHeight: 64, resize: 'vertical' }} maxLength={1000} value={draft.excerpt ?? ''} onChange={(e) => onChange('excerpt', e.target.value)} placeholder={t('content.editor.meta.excerpt_placeholder')} />
         </div>
       )}
 
       {/* The Page's notes and open questions from the Site's notebook: read them before editing. */}
       <details className="block-field-settings block-page-notes" open>
-        <summary>Notes and questions</summary>
+        <summary>{t('content.editor.meta.notes')}</summary>
         <PageNotesPanel siteId={siteId} pageId={page.id} permission={permission} dark />
       </details>
 
       <details className="block-field-settings">
-        <summary>Search and sharing</summary>
+        <summary>{t('content.editor.meta.search_sharing')}</summary>
         <div style={fieldGroup}>
-          <label htmlFor="block-seo-title" style={fieldLabel}>SEO title</label>
+          <label htmlFor="block-seo-title" style={fieldLabel}>{t('content.editor.meta.seo_title')}</label>
           <input id="block-seo-title"
             style={textInput}
             value={draft.seo_title ?? ''}
             onChange={(e) => onChange('seo_title', e.target.value)}
-            placeholder={draft.title || 'Falls back to the page title'}
+            placeholder={draft.title || t('content.editor.meta.seo_title_placeholder')}
           />
         </div>
 
@@ -2637,50 +2691,50 @@ function MetaPanel({
             checked={draft.append_seo_suffix !== false}
             onChange={(e) => onChange('append_seo_suffix', e.target.checked)}
           />
-          Append the site SEO suffix
+          {t('content.editor.meta.seo_suffix')}
         </label>
 
         <div style={fieldGroup}>
-          <label htmlFor="block-meta-description" style={fieldLabel}>Meta description</label>
+          <label htmlFor="block-meta-description" style={fieldLabel}>{t('content.editor.meta.description')}</label>
           <textarea id="block-meta-description"
             style={{ ...textareaInput, minHeight: '4.5rem' }}
             value={draft.seo_description ?? ''}
             onChange={(e) => onChange('seo_description', e.target.value)}
-            placeholder="Short description for search results & sharing"
+            placeholder={t('content.editor.meta.description_placeholder')}
           />
         </div>
 
         <div style={fieldGroup}>
-          <label htmlFor="block-og-title" style={fieldLabel}>Sharing title</label>
+          <label htmlFor="block-og-title" style={fieldLabel}>{t('content.editor.meta.og_title')}</label>
           <input id="block-og-title" style={textInput} value={draft.og_title ?? ''}
-            onChange={(e) => onChange('og_title', e.target.value)} placeholder="Uses the SEO title when empty" />
+            onChange={(e) => onChange('og_title', e.target.value)} placeholder={t('content.editor.meta.og_title_placeholder')} />
         </div>
         <div style={fieldGroup}>
-          <label htmlFor="block-og-description" style={fieldLabel}>Sharing description</label>
+          <label htmlFor="block-og-description" style={fieldLabel}>{t('content.editor.meta.og_description')}</label>
           <textarea id="block-og-description" style={textareaInput} value={draft.og_description ?? ''}
-            onChange={(e) => onChange('og_description', e.target.value)} placeholder="Uses the meta description when empty" />
+            onChange={(e) => onChange('og_description', e.target.value)} placeholder={t('content.editor.meta.og_description_placeholder')} />
         </div>
 
         <SharingImageField id="block-og-image" siteId={siteId} theme="dark" groupStyle={fieldGroup} labelStyle={fieldLabel}
           value={draft.og_image} onChange={(value) => onChange('og_image', value)} />
 
         <div style={fieldGroup}>
-          <label htmlFor="block-og-alt" style={fieldLabel}>Sharing image alt text</label>
+          <label htmlFor="block-og-alt" style={fieldLabel}>{t('content.editor.meta.og_alt')}</label>
           <input id="block-og-alt"
             style={textInput}
             value={draft.seo_image_alt ?? ''}
             onChange={(e) => onChange('seo_image_alt', e.target.value)}
-            placeholder="Description of the sharing image"
+            placeholder={t('content.editor.meta.og_alt_placeholder')}
           />
         </div>
 
         <div style={fieldGroup}>
-          <label htmlFor="block-canonical" style={fieldLabel}>Canonical URL</label>
+          <label htmlFor="block-canonical" style={fieldLabel}>{t('content.editor.meta.canonical')}</label>
           <input id="block-canonical"
             style={textInput}
             value={draft.canonical_url ?? ''}
             onChange={(e) => onChange('canonical_url', e.target.value)}
-            placeholder="Leave empty for the default"
+            placeholder={t('content.editor.meta.canonical_placeholder')}
           />
         </div>
 
@@ -2690,45 +2744,45 @@ function MetaPanel({
             checked={!!draft.noindex}
             onChange={(e) => onChange('noindex', e.target.checked)}
           />
-          Hide from search engines (noindex)
+          {t('content.editor.meta.noindex')}
         </label>
         <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginBottom: '1rem', color: '#d4d4d8', fontSize: '.85rem' }}>
           <input type="checkbox" checked={!!draft.nofollow} onChange={(e) => onChange('nofollow', e.target.checked)} />
-          Ask search engines not to follow links (nofollow)
+          {t('content.editor.meta.nofollow')}
         </label>
       </details>
 
       <details className="block-field-settings">
-        <summary>Address, date and template</summary>
+        <summary>{t('content.editor.meta.address_section')}</summary>
         <PageContentTypePicker siteId={siteId} page={page} disabled={hasUnsaved || structureLocked} />
         {!structureLocked && canWrite && <PageSettingsActions siteId={siteId} page={{ ...page, title: draft.title, status: draft.status, date_published: draft.date_published }} hasUnsaved={hasUnsaved} beforeLeave={beforeLeave} />}
         {contentType ? <>
-          <p>Content type: <a style={{ color: '#a5b4fc' }} href={`/app/sites/${siteId}/content-types/${contentType.name}`}>{contentType.label_singular}</a></p>
+          <ContentTypeLine siteId={siteId} contentType={contentType} />
           {contentType.id !== 'page' && contentType.route_template && <OwnPageField value={draft.own_page} onChange={value => onChange('own_page', value)} />}
-          {contentType.template && <a style={{ color: '#a5b4fc' }} href={`/app/sites/${siteId}/templates/${contentType.template}`}>Edit default template</a>}
+          {contentType.template && <a style={{ color: '#a5b4fc' }} href={`/app/sites/${siteId}/templates/${contentType.template}`}>{t('content.editor.meta.edit_default_template')}</a>}
         </> : null}
-        <label style={fieldLabel} htmlFor="page-sort-order">Page order</label>
+        <label style={fieldLabel} htmlFor="page-sort-order">{t('content.editor.meta.page_order')}</label>
         <input id="page-sort-order" type="number" step="any" style={textInput} value={draft.sort_order ?? ''} onChange={e => onChange('sort_order', e.target.value === '' ? null : Number(e.target.value))} />
-        <p style={{ color: '#a1a1aa', fontSize: '.85rem' }}>Lower numbers come first when sorting by page order. Empty values come last.</p>
+        <p style={{ color: '#a1a1aa', fontSize: '.85rem' }}>{t('content.editor.meta.page_order_help')}</p>
         {!structureLocked && <TemplatePicker siteId={siteId} pageId={page.id} currentTemplate={draft.template} contentType={page.content_type} defaultTemplate={contentType?.template} onChange={value => onChange('template', value)} blocks={draft.blocks ?? []} pageTitle={draft.title ?? page.title} onFixHeadings={onFixHeadings} />}
         <div style={fieldGroup}>
-          <label htmlFor="block-breadcrumb-label" style={fieldLabel}>Breadcrumb label</label>
-          <input id="block-breadcrumb-label" style={textInput} maxLength={200} value={draft.breadcrumb_label ?? ''} onChange={(e) => onChange('breadcrumb_label', e.target.value)} placeholder={draft.title || 'Uses the page title'} />
+          <label htmlFor="block-breadcrumb-label" style={fieldLabel}>{t('content.editor.meta.breadcrumb')}</label>
+          <input id="block-breadcrumb-label" style={textInput} maxLength={200} value={draft.breadcrumb_label ?? ''} onChange={(e) => onChange('breadcrumb_label', e.target.value)} placeholder={draft.title || t('content.editor.meta.breadcrumb_placeholder')} />
         </div>
         <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', margin: '0 0 1rem', color: '#d4d4d8', fontSize: '.85rem', cursor: 'pointer' }}>
           <input type="checkbox" checked={draft.footer_spacing === 'none'} onChange={e => onChange('footer_spacing', e.target.checked ? 'none' : 'auto')} />
-          Meet the footer edge to edge
+          {t('content.editor.meta.footer_edge')}
         </label>
       </details>
 
       <details className="block-field-settings" open={!!draft.custom_css}>
-        <summary>Page CSS</summary>
+        <summary>{t('content.editor.meta.page_css')}</summary>
         <CustomCssEditor
-          label="CSS for this page only"
+          label={t('content.editor.meta.page_css_label')}
           value={draft.custom_css ?? ''}
           onValid={css => onChange('custom_css', css.trim() ? css : '')}
-          classHints={cssClassHints(siteStyles, draft.blocks ?? [])}
-          help={<>Loaded after the site CSS. Target named styles (<code>.s-…</code>) or a block's CSS class from its Advanced settings. Changes save with the page draft.</>}
+          classHints={cssClassHints(siteStyles, draft.blocks ?? [], t)}
+          help={<>{cssHelp[0]}<code>.s-…</code>{cssHelp[1]}</>}
         />
       </details>
     </div>
@@ -2761,38 +2815,41 @@ function RecordForm({ siteId, page, draft, contentType, hasUnsaved, onChange, be
   onRetry: () => void;
   retrying: boolean;
 }) {
-  const kind = contentType.label_singular.toLowerCase();
+  const t = useContentT();
+  const language = useContentLanguage();
+  // German writes nouns with a capital letter, also inside a sentence.
+  const kind = language === 'de' ? contentType.label_singular : contentType.label_singular.toLowerCase();
+  const [noteBefore, noteAfter = ''] = t('content.editor.record.note', { kind, link: '\u0001' }).split('\u0001');
   const imageGuides = useImageGuides(siteId, contentType, draft.template);
   return (
     <div className="block-editor__record-form">
       <h2 className="block-editor__record-heading">{contentType.label_singular}</h2>
       <p className="block-editor__record-note" role="note">
-        This {kind} has no page of its own. It appears in lists on other pages, so it has no preview, address,
-        template or SEO settings. The pages are listed under <a href="#record-appearances-heading">Where it is shown</a>.
+        {noteBefore}<a href="#record-appearances-heading">{t('content.editor.appearances.heading')}</a>{noteAfter}
       </p>
       <RecordVisibility status={draft.status} visibility={visibility} hasUnsaved={hasUnsaved} busy={busy} canWrite={canWrite} onChange={onStatusChange} onRetry={onRetry} retrying={retrying} />
       <div style={fieldGroup}>
-        <label htmlFor="block-page-title" style={fieldLabel}>Title</label>
+        <label htmlFor="block-page-title" style={fieldLabel}>{t('content.common.title')}</label>
         <input id="block-page-title" style={textInput} value={draft.title ?? ''} onChange={(e) => onChange('title', e.target.value)} placeholder={contentType.label_singular} />
       </div>
       {!contentType.fields.some(field => field.name === 'excerpt') && (
         <div style={fieldGroup}>
-          <label htmlFor="block-excerpt" style={fieldLabel}>Excerpt</label>
-          <p id="block-excerpt-help" className="field-help" style={{ margin: '0 0 6px', fontSize: '.78rem', lineHeight: 1.45, color: '#a1a1aa' }}>A short summary for lists and cards. Lists never take it from the text itself.</p>
-          <textarea id="block-excerpt" aria-describedby="block-excerpt-help" style={{ ...textInput, minHeight: 64, resize: 'vertical' }} maxLength={1000} value={draft.excerpt ?? ''} onChange={(e) => onChange('excerpt', e.target.value)} placeholder="Short summary for listings" />
+          <label htmlFor="block-excerpt" style={fieldLabel}>{t('content.editor.meta.excerpt')}</label>
+          <p id="block-excerpt-help" className="field-help" style={{ margin: '0 0 6px', fontSize: '.78rem', lineHeight: 1.45, color: '#a1a1aa' }}>{t('content.editor.record.excerpt_help')}</p>
+          <textarea id="block-excerpt" aria-describedby="block-excerpt-help" style={{ ...textInput, minHeight: 64, resize: 'vertical' }} maxLength={1000} value={draft.excerpt ?? ''} onChange={(e) => onChange('excerpt', e.target.value)} placeholder={t('content.editor.record.excerpt_placeholder')} />
         </div>
       )}
       {contentType.fields.map(field =>
         <FieldInput key={field.name} siteId={siteId} triState field={field} imageGuide={imageGuides?.[field.name]} value={(draft.fields ?? {})[field.name]} onChange={value => onChange('fields', { ...draft.fields, [field.name]: value })} />)}
       {/* own_page is off on a type with a URL pattern: the record can get its page back. */}
       {contentType.route_template && <OwnPageField value={draft.own_page} onChange={value => onChange('own_page', value)} />}
-      <label style={fieldLabel} htmlFor="page-sort-order">Order in lists</label>
+      <label style={fieldLabel} htmlFor="page-sort-order">{t('content.editor.record.order')}</label>
       <input id="page-sort-order" type="number" step="any" style={textInput} value={draft.sort_order ?? ''} onChange={e => onChange('sort_order', e.target.value === '' ? null : Number(e.target.value))} />
-      <p style={{ color: '#a1a1aa', fontSize: '.85rem' }}>Lower numbers come first when a list sorts by page order. Empty values come last.</p>
+      <p style={{ color: '#a1a1aa', fontSize: '.85rem' }}>{t('content.editor.record.order_help')}</p>
       <RecordAppearancesPanel siteId={siteId} pageId={page.id} kind={kind} savedAt={draft.date_updated} />
       <div style={{ borderTop: '1px solid #2a2a30', paddingTop: '0.85rem' }}>
         {!structureLocked && canWrite && <PageSettingsActions siteId={siteId} page={{ ...page, title: draft.title, status: draft.status, date_published: draft.date_published, visibility }} hasUnsaved={hasUnsaved} beforeLeave={beforeLeave} />}
-        <p>Content type: <a style={{ color: '#a5b4fc' }} href={`/app/sites/${siteId}/content-types/${contentType.name}`}>{contentType.label_singular}</a></p>
+        <ContentTypeLine siteId={siteId} contentType={contentType} />
       </div>
     </div>
   );
@@ -2800,22 +2857,23 @@ function RecordForm({ siteId, page, draft, contentType, hasUnsaved, onChange, be
 
 /** Whether the record has a page of its own or only appears in lists. */
 function OwnPageField({ value, onChange }: { value: boolean | undefined; onChange: (value: boolean) => void }) {
+  const t = useContentT();
   return <div style={{ marginBottom: '1rem' }}>
     <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', color: '#d4d4d8', fontSize: '.85rem' }}>
       <input type="checkbox" checked={value !== false} onChange={e => onChange(e.target.checked)} />
-      Has its own page
+      {t('content.editor.record.own_page')}
     </label>
-    <p style={{ margin: '.25rem 0 0', color: '#a1a1aa', fontSize: '.8rem' }}>Turn off to show this only in lists. With its own page, the link works once the site is published.</p>
+    <p style={{ margin: '.25rem 0 0', color: '#a1a1aa', fontSize: '.8rem' }}>{t('content.editor.record.own_page_help')}</p>
   </div>;
 }
 
 /** Classes worth targeting from custom CSS: named styles and classes set on blocks. */
-function cssClassHints(styles: SiteStyle[] | null, blocks: Block[]): Array<{ className: string; label: string }> {
+function cssClassHints(styles: SiteStyle[] | null, blocks: Block[], t: ContentT = englishContent): Array<{ className: string; label: string }> {
   const hints = new Map<string, string>();
-  for (const style of styles ?? []) if (!['body', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'link'].includes(style.role ?? '')) hints.set(`s-${style.id}`, `Style: ${style.name}`);
+  for (const style of styles ?? []) if (!['body', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'link'].includes(style.role ?? '')) hints.set(`s-${style.id}`, t('content.editor.meta.hint_style', { name: style.name }));
   const visit = (list: Block[]) => {
     for (const block of list) {
-      for (const token of (block.style_overrides?.custom_class ?? '').split(/\s+/)) if (token) hints.set(token, `Class on ${block.name ?? block.type}`);
+      for (const token of (block.style_overrides?.custom_class ?? '').split(/\s+/)) if (token) hints.set(token, t('content.editor.meta.hint_class', { name: block.name ?? block.type }));
       visit(block.children ?? []);
       for (const slot of block.slots ?? []) visit(slot);
     }
@@ -2851,6 +2909,7 @@ export function BlockFieldForm({
   flushRef?: React.MutableRefObject<(() => Promise<void>) | null>;
   onDirty?: () => void;
 }) {
+  const t = useContentT();
   const [local, setLocal] = useState<Record<string, unknown>>(() => quoteBlockData(block.type, block.data ?? {}));
   const renderVersion = useContext(RenderVersionContext);
   const saveTimer = useRef<number | null>(null);
@@ -2915,7 +2974,7 @@ export function BlockFieldForm({
       <div>
         <h3 style={{ marginTop: 0 }}>{block.type}</h3>
         <p style={{ fontSize: '.85rem', opacity: 0.7 }}>
-          Unknown block type — install the package or create it as a custom block.
+          {t('content.editor.form.unknown_type')}
         </p>
       </div>
     );
@@ -2944,14 +3003,14 @@ export function BlockFieldForm({
     const perScreen = settings.filter(field => isResponsiveValue(local[field.name]));
     const controls = settings.length ? <>
       {settings.map(field => renderField(field, 'picture'))}
-      {perScreen.length > 0 && <button type="button" className="image-crop__clear" onClick={() => { for (const field of perScreen) commit(field.name, fieldValue(field)); }}>Use this shape on all screen sizes</button>}
+      {perScreen.length > 0 && <button type="button" className="image-crop__clear" onClick={() => { for (const field of perScreen) commit(field.name, fieldValue(field)); }}>{t('content.editor.form.shape_all_screens')}</button>}
     </> : undefined;
     const focalFields = layout?.focal?.map(named);
     const [focalX, focalY] = focalFields ?? [];
     const blockFocal = focalX && focalY ? {
       value: { x: Number(fieldValue(focalX) ?? 50), y: Number(fieldValue(focalY) ?? 50) },
       own: hasOwnFocal(local, blockType),
-      ...(focalX.responsive ? { screen: activeBp === 'mobile' ? 'from phones up' : `from ${resolveBreakpointWidths(responsiveBreakpoints)[activeBp]} px` } : {}),
+      ...(focalX.responsive ? { screen: activeBp === 'mobile' ? t('content.editor.form.from_phones') : t('content.editor.form.from_width', { width: resolveBreakpointWidths(responsiveBreakpoints)[activeBp] }) } : {}),
       onChange: (point: { x: number; y: number } | null) => {
         for (const [field, at] of [[focalX, point?.x], [focalY, point?.y]] as const) {
           if (at === undefined) commit(field.name, field.default); else set(field.name, at, !!field.responsive, field.default);
@@ -2981,25 +3040,26 @@ export function BlockFieldForm({
     return (
       <div key={f.name}>
         {fieldDecorator ? fieldDecorator(f, raw, (v) => commit(f.name, v), control) : control}
-        {group !== 'content' && raw != null && (group !== 'picture' || (!responsive && raw !== fieldDefaultAt(f, renderVersion))) && <button type="button" className="block-field-reset" onClick={() => commit(f.name, f.default)}>Reset {f.label.toLowerCase()}</button>}
+        {group !== 'content' && raw != null && (group !== 'picture' || (!responsive && raw !== fieldDefaultAt(f, renderVersion))) && <button type="button" className="block-field-reset" onClick={() => commit(f.name, f.default)}>{t('content.editor.form.reset', { field: f.label.toLowerCase() })}</button>}
         {layout && f.type !== 'image' && <ImageCropPanel siteId={siteId} guide={guide} controls={controls} block={blockFocal} />}
       </div>
     );
   }
 
   const composedCount = blockType.composition?.length ? countBlocks(blockType.composition) : 0;
+  const typeIdLine = t('content.editor.form.type_id', { id: '\u0001' }).split('\u0001');
   return (
     <div>
       <div className="block-editor__inspector-head" style={{ marginBottom: '1rem' }}>
         <h3 style={{ margin: 0, fontSize: '0.95rem' }}>{blockType.label}</h3>
-        {onRemove && <button type="button" className="block-editor__inspector-delete" onClick={onRemove} title="Delete this block (Delete key)">
-          <Trash2 size={14} aria-hidden="true" /> Delete
+        {onRemove && <button type="button" className="block-editor__inspector-delete" onClick={onRemove} title={t('content.editor.form.delete_title')}>
+          <Trash2 size={14} aria-hidden="true" /> {t('content.common.delete')}
         </button>}
       </div>
       {blockType.description && <p className="block-type-description">{blockType.description}</p>}
       {composedCount > 0 && <p className="block-composed-note">
-        Built from {composedCount} {composedCount === 1 ? 'block' : 'blocks'}. Edit its fields here; its layout is set in the block type.
-        {blockTypeHref && <> <a href={blockTypeHref}>Edit the block type</a></>}
+        {t('content.editor.form.composed', { count: composedCount })}
+        {blockTypeHref && <> <a href={blockTypeHref}>{t('content.editor.form.edit_type')}</a></>}
       </p>}
       <EditedBlockDataContext.Provider value={local}>
       <EditedBlockTypeContext.Provider value={blockType}>
@@ -3013,11 +3073,11 @@ export function BlockFieldForm({
           if (!fields.length && !classAndAnchor && group !== 'advanced') return null;
           const inputs = fields.map(f => renderField(f, group));
           return group === 'content' ? <div key={group}>{inputs}</div> : <details key={group} className="block-field-settings">
-            <summary>{group === 'appearance' ? 'Appearance' : 'Advanced settings'}</summary>
-            <p>{group === 'appearance' ? 'Defaults follow the block and Site theme.' : 'Exact measurements and component-specific overrides.'}</p>
+            <summary>{t(group === 'appearance' ? 'content.editor.form.appearance' : 'content.editor.form.advanced')}</summary>
+            <p>{t(group === 'appearance' ? 'content.editor.form.appearance_note' : 'content.editor.form.advanced_note')}</p>
             {inputs}
             {classAndAnchor}
-            {group === 'advanced' && <p className="block-editor__type-id">Block type id: <code>{blockType.id}</code></p>}
+            {group === 'advanced' && <p className="block-editor__type-id">{typeIdLine[0]}<code>{blockType.id}</code>{typeIdLine[1]}</p>}
           </details>;
         })}
       </form>
@@ -3055,6 +3115,7 @@ export interface ReuseActions {
  * content) or as a template (a starting point copied into pages).
  */
 function ReusePanel({ block, actions, siteId }: { block: Block; actions: ReuseActions; siteId?: string }) {
+  const t = useContentT();
   const [saved, setSaved] = useState<SavedTemplate | null>(null);
   const [mode, setMode] = useState<'global' | 'template' | 'collection' | 'block_type' | null>(null);
   const [name, setName] = useState(block.name ?? '');
@@ -3073,54 +3134,54 @@ function ReusePanel({ block, actions, siteId }: { block: Block; actions: ReuseAc
   const isReference = block.type === GLOBAL_BLOCK_TYPE_ID;
   return (
     <details className="block-field-settings block-reuse">
-      <summary>Reuse</summary>
+      <summary>{t('content.editor.reuse.title')}</summary>
       {isReference ? <>
-        <p>This is a global block: its content is shared. Edit the global block to change it everywhere, or detach it to change it on this page only.</p>
+        <p>{t('content.editor.reuse.is_global')}</p>
         <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => {
-          void confirmInPage({ title: 'Replace the global block with a copy on this page?', body: ['The copy matches what the editor shows, including an unsaved draft of the global block. Later changes to the global block will not reach this page.'], confirmLabel: 'Replace with a copy' })
-            .then(yes => { if (yes) run(() => actions.detach(), 'Detached: this page now has its own copy.'); });
-        }}>Detach (edit on this page only)</button>
+          void confirmInPage({ title: t('content.editor.reuse.detach_title'), body: [t('content.editor.reuse.detach_body')], confirmLabel: t('content.editor.reuse.detach_confirm'), cancelLabel: t('content.common.cancel') })
+            .then(yes => { if (yes) run(() => actions.detach(), t('content.editor.reuse.detached')); });
+        }}>{t('content.editor.reuse.detach')}</button>
       </> : <>
-        <p><strong>Global block:</strong> one shared source; every page using it shows the same content. <strong>Template:</strong> a starting point; each insert is a copy.{actions.turnIntoBlockType && <> <strong>Block type:</strong> a new kind of block whose chosen fields people fill in on any page.</>}</p>
+        <p><strong>{t('content.editor.reuse.global_term')}</strong> {t('content.editor.reuse.global_text')} <strong>{t('content.editor.reuse.template_term')}</strong> {t('content.editor.reuse.template_text')}{actions.turnIntoBlockType && <> <strong>{t('content.editor.reuse.type_term')}</strong> {t('content.editor.reuse.type_text')}</>}</p>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn--secondary" aria-pressed={mode === 'global'} onClick={() => setMode(mode === 'global' ? null : 'global')}>Make global block…</button>
-          <button type="button" className="btn btn--secondary" aria-pressed={mode === 'template'} onClick={() => setMode(mode === 'template' ? null : 'template')}>Save as template…</button>
-          {actions.saveToCollection && <button type="button" className="btn btn--secondary" aria-pressed={mode === 'collection'} onClick={() => setMode(mode === 'collection' ? null : 'collection')}>Save to collection…</button>}
-          {actions.turnIntoBlockType && <button type="button" className="btn btn--secondary" aria-pressed={mode === 'block_type'} onClick={() => setMode(mode === 'block_type' ? null : 'block_type')}>Turn into block type…</button>}
+          <button type="button" className="btn btn--secondary" aria-pressed={mode === 'global'} onClick={() => setMode(mode === 'global' ? null : 'global')}>{t('content.editor.reuse.make_global_open')}</button>
+          <button type="button" className="btn btn--secondary" aria-pressed={mode === 'template'} onClick={() => setMode(mode === 'template' ? null : 'template')}>{t('content.editor.reuse.save_template_open')}</button>
+          {actions.saveToCollection && <button type="button" className="btn btn--secondary" aria-pressed={mode === 'collection'} onClick={() => setMode(mode === 'collection' ? null : 'collection')}>{t('content.editor.reuse.save_collection_open')}</button>}
+          {actions.turnIntoBlockType && <button type="button" className="btn btn--secondary" aria-pressed={mode === 'block_type'} onClick={() => setMode(mode === 'block_type' ? null : 'block_type')}>{t('content.editor.reuse.turn_into_open')}</button>}
         </div>
         {actions.detachComposed && <>
-          <p>This block is built from other blocks. Detach it to edit those blocks on this page; it stops following changes to its block type.</p>
+          <p>{t('content.editor.reuse.is_composed')}</p>
           <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => {
-            void confirmInPage({ title: 'Replace this block with the blocks it is made of?', body: ['Its current field values are kept.'], confirmLabel: 'Replace with its blocks' })
-              .then(yes => { if (yes) run(() => actions.detachComposed!(), 'Detached: the blocks are now on this page.'); });
-          }}>Detach into blocks</button>
+            void confirmInPage({ title: t('content.editor.reuse.composed_title'), body: [t('content.editor.reuse.composed_body')], confirmLabel: t('content.editor.reuse.composed_confirm'), cancelLabel: t('content.common.cancel') })
+              .then(yes => { if (yes) run(() => actions.detachComposed!(), t('content.editor.reuse.composed_detached')); });
+          }}>{t('content.editor.reuse.detach_into_blocks')}</button>
         </>}
         {mode === 'block_type' && actions.turnIntoBlockType && <TurnIntoBlockType block={block} action={actions.turnIntoBlockType}
-          onDone={(label) => { setMode(null); setMessage(`Created the block type “${label}”. This block is now one, and it is in the block library.`); }} />}
+          onDone={(label) => { setMode(null); setMessage(t('content.editor.reuse.type_created', { label })); }} />}
         {(mode === 'global' || mode === 'template' || mode === 'collection') && <form className="block-reuse__form" onSubmit={e => {
           e.preventDefault();
           if (!name.trim()) return;
-          if (mode === 'global') run(() => actions.makeGlobal(name.trim()), 'Now a global block. Other pages can add it from the block library.');
-          else if (mode === 'collection' && actions.saveToCollection) run(() => actions.saveToCollection!(name.trim(), description.trim(), category.trim()), 'Saved to the organization’s collection, and as a template on this site. Insert it into any of the organization’s sites.');
-          else run(async () => { setSaved(await actions.saveTemplate(name.trim(), description.trim())); }, 'Saved as a template. Insert it from the block library.');
+          if (mode === 'global') run(() => actions.makeGlobal(name.trim()), t('content.editor.reuse.done_global'));
+          else if (mode === 'collection' && actions.saveToCollection) run(() => actions.saveToCollection!(name.trim(), description.trim(), category.trim()), t('content.editor.reuse.done_collection'));
+          else run(async () => { setSaved(await actions.saveTemplate(name.trim(), description.trim())); }, t('content.editor.reuse.done_template'));
         }}>
-          {mode === 'collection' && <p>Saves this block as a template on this site and a copy, with the styles it uses, in the organization’s collection.</p>}
-          <label htmlFor={nameId} style={fieldLabel}>{mode === 'global' ? 'Global block name' : 'Template name'}</label>
+          {mode === 'collection' && <p>{t('content.editor.reuse.collection_note')}</p>}
+          <label htmlFor={nameId} style={fieldLabel}>{t(mode === 'global' ? 'content.editor.reuse.global_name' : 'content.editor.reuse.template_name')}</label>
           <input id={nameId} style={textInput} value={name} required onChange={e => setName(e.target.value)} />
           {mode !== 'global' && <>
-            <label htmlFor={descriptionId} style={fieldLabel}>When to use it</label>
-            <input id={descriptionId} style={textInput} value={description} onChange={e => setDescription(e.target.value)} placeholder="e.g. Pricing row with three plans" />
+            <label htmlFor={descriptionId} style={fieldLabel}>{t('content.editor.reuse.when')}</label>
+            <input id={descriptionId} style={textInput} value={description} onChange={e => setDescription(e.target.value)} placeholder={t('content.editor.reuse.when_placeholder')} />
           </>}
           {mode === 'collection' && <>
-            <label htmlFor={categoryId} style={fieldLabel}>Category (optional)</label>
-            <input id={categoryId} style={textInput} value={category} onChange={e => setCategory(e.target.value)} placeholder="e.g. Heroes or Pricing" />
+            <label htmlFor={categoryId} style={fieldLabel}>{t('content.editor.reuse.category')}</label>
+            <input id={categoryId} style={textInput} value={category} onChange={e => setCategory(e.target.value)} placeholder={t('content.editor.reuse.category_placeholder')} />
           </>}
-          <button type="submit" className="btn" disabled={busy || !name.trim()}>{mode === 'global' ? 'Make global block' : mode === 'collection' ? 'Save to collection' : 'Save template'}</button>
+          <button type="submit" className="btn" disabled={busy || !name.trim()}>{t(mode === 'global' ? 'content.editor.reuse.make_global' : mode === 'collection' ? 'content.editor.reuse.save_collection' : 'content.editor.reuse.save_template')}</button>
         </form>}
       </>}
       {message && <p role="status">{message}</p>}
       {saved && siteId && <TemplateDesignFindings siteId={siteId} template={saved.template} findings={saved.findings}
-        onSaved={(result) => { setSaved(result); actions.templateSaved?.(result.template); setMessage(result.findings.length ? 'Template saved with the token.' : 'Template saved: it now follows the site’s design.'); }} />}
+        onSaved={(result) => { setSaved(result); actions.templateSaved?.(result.template); setMessage(t(result.findings.length ? 'content.editor.reuse.saved_with_token' : 'content.editor.reuse.saved_follows_design')); }} />}
     </details>
   );
 }
@@ -3134,6 +3195,7 @@ const ANCHOR_ID = /^[A-Za-z][\w-]*$/;
  * that recurs.
  */
 function ClassAndAnchor({ block, onSave, onElement, showAnchor }: { block: Block; onSave: (overrides: Block['style_overrides']) => Promise<void>; onElement: boolean; showAnchor: boolean }) {
+  const t = useContentT();
   const [cls, setCls] = useState(block.style_overrides?.custom_class ?? '');
   const [anchor, setAnchor] = useState(block.style_overrides?.html_id ?? '');
   const [error, setError] = useState<string | null>(null);
@@ -3143,8 +3205,8 @@ function ClassAndAnchor({ block, onSave, onElement, showAnchor }: { block: Block
   async function save(nextClass: string, nextAnchor: string) {
     const classValue = nextClass.trim().split(/\s+/).filter(Boolean).join(' ');
     const anchorValue = nextAnchor.trim().replace(/^#/, '');
-    if (classValue && !classValue.split(' ').every(token => CLASS_TOKEN.test(token))) { setError('Classes are words of letters, digits, - and _, separated by spaces.'); return; }
-    if (anchorValue && !ANCHOR_ID.test(anchorValue)) { setError('An anchor starts with a letter and contains letters, digits, - and _.'); return; }
+    if (classValue && !classValue.split(' ').every(token => CLASS_TOKEN.test(token))) { setError(t('content.editor.class.class_invalid')); return; }
+    if (anchorValue && !ANCHOR_ID.test(anchorValue)) { setError(t('content.editor.class.anchor_invalid')); return; }
     setError(null);
     const current = block.style_overrides ?? {};
     if ((current.custom_class ?? '') === classValue && (current.html_id ?? '') === anchorValue) return;
@@ -3154,19 +3216,20 @@ function ClassAndAnchor({ block, onSave, onElement, showAnchor }: { block: Block
     try { await onSave(next); } catch (e) { setError((e as Error).message); }
   }
 
+  const anchorHelp = t('content.editor.class.anchor_help', { anchor: '\u0001' }).split('\u0001');
   return (
     <div className="block-class-anchor">
       <div style={fieldGroup}>
-        <label htmlFor={classId} style={fieldLabel}>CSS class</label>
-        <input id={classId} style={textInput} value={cls} placeholder="e.g. pricing-note" spellCheck={false}
+        <label htmlFor={classId} style={fieldLabel}>{t('content.editor.class.css_class')}</label>
+        <input id={classId} style={textInput} value={cls} placeholder={t('content.editor.class.class_placeholder')} spellCheck={false}
           onChange={e => setCls(e.target.value)} onBlur={() => void save(cls, anchor)} />
-        <p className="block-field-help">{onElement ? 'Added to the heading or link element itself.' : 'Added to the block’s outer element.'} Use it in site or page custom CSS. For a look that recurs, create a named style instead.</p>
+        <p className="block-field-help">{t(onElement ? 'content.editor.class.help_element' : 'content.editor.class.help_outer')}</p>
       </div>
       {(showAnchor || anchor) && <div style={fieldGroup}>
-        <label htmlFor={anchorId} style={fieldLabel}>{showAnchor ? 'Anchor id' : 'Block anchor id'}</label>
-        <input id={anchorId} style={textInput} value={anchor} placeholder="e.g. pricing" spellCheck={false}
+        <label htmlFor={anchorId} style={fieldLabel}>{t(showAnchor ? 'content.editor.class.anchor' : 'content.editor.class.block_anchor')}</label>
+        <input id={anchorId} style={textInput} value={anchor} placeholder={t('content.editor.class.anchor_placeholder')} spellCheck={false}
           onChange={e => setAnchor(e.target.value)} onBlur={() => void save(cls, anchor)} />
-        <p className="block-field-help">Link to this block with <code>#{anchor || 'id'}</code>.</p>
+        <p className="block-field-help">{anchorHelp[0]}<code>#{anchor || 'id'}</code>{anchorHelp[1]}</p>
       </div>}
       {error && <p role="alert" className="block-field-error">{error}</p>}
       <BlockCssWarnings block={block} />
@@ -3180,6 +3243,7 @@ function ClassAndAnchor({ block, onSave, onElement, showAnchor }: { block: Block
 // drives the preview width AND the active editing breakpoint for responsive
 // fields (e.g. grid columns).
 export function DeviceToggle({ activeBp, onChange, responsiveBreakpoints }: { activeBp: Breakpoint; onChange: (bp: Breakpoint) => void; responsiveBreakpoints?: ResponsiveBreakpoints | null }) {
+  const t = useContentT();
   return (
     <div style={{ display: 'flex', gap: 4, border: '1px solid #2a2a30', borderRadius: 6, padding: 2 }}>
       {DEVICES.map((d) => {
@@ -3190,7 +3254,7 @@ export function DeviceToggle({ activeBp, onChange, responsiveBreakpoints }: { ac
             type="button"
             onClick={() => onChange(d.bp)}
             style={deviceBtn(activeBp === d.bp)}
-            title={`${d.label} — ${d.bp} starts at ${resolveBreakpointWidths(responsiveBreakpoints)[d.bp]}px`}
+            title={t('content.editor.device.title', { label: t(d.label), bp: d.bp, width: resolveBreakpointWidths(responsiveBreakpoints)[d.bp] })}
           >
             <span style={{ display: 'inline-flex', transform: d.landscape ? 'rotate(90deg)' : undefined }}>
               <Icon size={14} />
@@ -3350,30 +3414,30 @@ export function placeholderLabelFor(block: Block, bt: BlockType | undefined): st
 }
 
 // What an empty block in the canvas asks for, under its name (F040).
-const EMPTY_STATE_ACTIONS: Record<string, string> = {
-  'core/video': 'Add a video', 'core/audio': 'Choose an audio file', 'core/image': 'Choose an image',
-  'core/gallery': 'Choose images', 'core/logo_item': 'Choose a logo', 'core/logo_cloud': 'Add logos',
-  'core/before_after': 'Choose the two images', 'core/accordion': 'Add questions and answers',
-  'core/testimonials': 'Add testimonials', 'core/testimonial': 'Add a quote', 'core/timeline': 'Add events',
-  'core/team_grid': 'Add people', 'core/team_member': 'Add a person', 'core/stats': 'Add key figures',
-  'core/list': 'Add list items', 'core/pricing_table': 'Add plans', 'core/feature_grid': 'Add features',
-  'core/scroll_steps': 'Add steps', 'core/table': 'Add rows', 'core/form': 'Choose a form',
-  'core/columns': 'Add blocks to its columns', 'core/heading': 'Add a heading', 'core/prose': 'Add text',
-  'core/text': 'Add text', 'core/button': 'Add a button label',
+const EMPTY_STATE_ACTIONS: Record<string, ContentKey> = {
+  'core/video': 'content.editor.empty.add_video', 'core/audio': 'content.editor.empty.choose_audio', 'core/image': 'content.editor.empty.choose_image',
+  'core/gallery': 'content.editor.empty.choose_images', 'core/logo_item': 'content.editor.empty.choose_logo', 'core/logo_cloud': 'content.editor.empty.add_logos',
+  'core/before_after': 'content.editor.empty.choose_two_images', 'core/accordion': 'content.editor.empty.add_questions',
+  'core/testimonials': 'content.editor.empty.add_testimonials', 'core/testimonial': 'content.editor.empty.add_quote', 'core/timeline': 'content.editor.empty.add_events',
+  'core/team_grid': 'content.editor.empty.add_people', 'core/team_member': 'content.editor.empty.add_person', 'core/stats': 'content.editor.empty.add_figures',
+  'core/list': 'content.editor.empty.add_list_items', 'core/pricing_table': 'content.editor.empty.add_plans', 'core/feature_grid': 'content.editor.empty.add_features',
+  'core/scroll_steps': 'content.editor.empty.add_steps', 'core/table': 'content.editor.empty.add_rows', 'core/form': 'content.editor.empty.choose_form',
+  'core/columns': 'content.editor.empty.add_to_columns', 'core/heading': 'content.editor.empty.add_heading', 'core/prose': 'content.editor.empty.add_text',
+  'core/text': 'content.editor.empty.add_text', 'core/button': 'content.editor.empty.add_button_label',
 };
 // Blocks whose empty markup looks like content (an audio player at 0:00):
 // the canvas shows only the empty state for them.
 const EMPTY_STATE_HIDES_CONTENT = new Set(['core/audio', 'core/video', 'core/image', 'core/before_after', 'core/logo_item']);
 
 /** The empty state's call to action for a block placeholderLabelFor flags. */
-export function emptyStateAction(block: Block, bt: BlockType): string {
+export function emptyStateAction(block: Block, bt: BlockType, t: ContentT = englishContent): string {
   const known = EMPTY_STATE_ACTIONS[bt.id];
-  if (known) return known;
-  if (bt.container === true || bt.container === 'slots') return 'Add blocks inside';
+  if (known) return t(known);
+  if (bt.container === true || bt.container === 'slots') return t('content.editor.empty.add_blocks_inside');
   const first = (bt.schema ?? []).find(field => CONTENT_FIELD_TYPES.has(field.type));
-  if (first?.type === 'image') return 'Choose an image';
-  if (first?.type === 'array' || first?.type === 'list_simple') return 'Add items';
-  return 'Add content';
+  if (first?.type === 'image') return t('content.editor.empty.choose_image');
+  if (first?.type === 'array' || first?.type === 'list_simple') return t('content.editor.empty.add_items');
+  return t('content.editor.empty.add_content');
 }
 
 /**
@@ -3381,7 +3445,7 @@ export function emptyStateAction(block: Block, bt: BlockType): string {
  * action, the blocks to show only as their empty state, and the empty columns
  * of a slot container that has content elsewhere ("Right" of Two columns).
  */
-export function canvasEmptyStates(blocks: Block[], registry: Map<string, BlockType>): {
+export function canvasEmptyStates(blocks: Block[], registry: Map<string, BlockType>, t: ContentT = englishContent): {
   labels: Record<string, string>;
   actions: Record<string, string>;
   hide: Record<string, true>;
@@ -3397,13 +3461,13 @@ export function canvasEmptyStates(blocks: Block[], registry: Map<string, BlockTy
     const label = placeholderLabelFor(block, bt);
     if (label) {
       labels[block.id] = label;
-      actions[block.id] = emptyStateAction(block, bt);
+      actions[block.id] = emptyStateAction(block, bt, t);
       if (EMPTY_STATE_HIDES_CONTENT.has(bt.id)) hide[block.id] = true;
       return;
     }
     if (bt.container === 'slots' && block.slots?.length) {
-      const names = slotNames(block, bt);
-      const empty = block.slots.map((slot, index) => ({ index, count: block.slots!.length, label: names[index] ?? `Column ${index + 1}` }))
+      const names = slotNames(block, bt, t);
+      const empty = block.slots.map((slot, index) => ({ index, count: block.slots!.length, label: names[index] ?? t('content.editor.column_n', { n: index + 1 }) }))
         .filter(({ index }) => block.slots![index]!.length === 0);
       if (empty.length) slots[block.id] = empty;
     }

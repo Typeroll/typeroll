@@ -3,6 +3,7 @@ import type { SiteVersion } from '@typeroll/shared';
 import { confirmInPage, dangerConfirmation, type ConfirmationText } from '../lib/confirm-dialog';
 import { withReturn } from '../lib/site-return-path';
 import { rememberVersion } from './site-version-cookie';
+import { ENGLISH, coreT, type CoreT, type Labels } from './publishing-text';
 
 interface Props {
   siteId: string;
@@ -12,6 +13,8 @@ interface Props {
   canManage?: boolean;
   /** The picker's own words in the person's interface language; English when left out. */
   labels?: { version: string; main: string };
+  /** The words of the open menu and its questions (`core.switcher.`, `core.common.`, `nav.`); English when left out. */
+  text?: Labels;
 }
 
 interface ChangeSet { added: string[]; modified: string[]; deleted: string[] }
@@ -43,38 +46,40 @@ function changeCount(c: ChangeSet): number {
 }
 
 /** "Pages: 2 added, 1 changed", one line for each kind of content that differs. */
-export function diffLines(diff: VersionDiff): string[] {
+export function diffLines(diff: VersionDiff, t: CoreT = ENGLISH): string[] {
   const sets: Array<[string, ChangeSet | undefined]> = [
-    ['Pages', diff.pages], ['Global blocks', diff.partials], ['Redirects', diff.redirects], ['Content types', diff.contentTypes],
-    ['Page templates', diff.pageTemplates], ['Block types', diff.blockTypes], ['Menus', diff.menus],
+    [t('nav.pages'), diff.pages], [t('nav.partials'), diff.partials], [t('nav.redirects'), diff.redirects], [t('core.switcher.diff.content_types'), diff.contentTypes],
+    [t('nav.templates'), diff.pageTemplates], [t('nav.blocks'), diff.blockTypes], [t('nav.menus'), diff.menus],
   ];
   const lines = sets.filter((entry): entry is [string, ChangeSet] => !!entry[1] && changeCount(entry[1]) > 0).map(([label, set]) =>
-    `${label}: ${[[set.added, 'added'], [set.modified, 'changed'], [set.deleted, 'deleted']].filter(([list]) => list!.length).map(([list, word]) => `${list!.length} ${word as string}`).join(', ')}`);
-  if (diff.settings === 'modified') lines.push('Site settings: changed');
-  if (diff.siteFields === 'modified') lines.push('Site fields: changed');
+    t('core.switcher.diff.line', { label, changes: ([[set.added, 'added'], [set.modified, 'changed'], [set.deleted, 'deleted']] as const).filter(([list]) => list.length).map(([list, word]) => t(`core.switcher.diff.${word}`, { count: list.length })).join(', ') }));
+  if (diff.settings === 'modified') lines.push(t('core.switcher.diff.settings'));
+  if (diff.siteFields === 'modified') lines.push(t('core.switcher.diff.site_fields'));
   return lines;
 }
 
+/** Cancel in the reader's language; the dialog's own English word without one. */
+const cancelIn = (t: CoreT): { cancelLabel?: string } => (t === ENGLISH ? {} : { cancelLabel: t('core.common.cancel') });
+
 /** What promoting or resetting a branch does, with what differs from Main. */
-export function syncConfirmation(action: SyncAction, name: string, diff: VersionDiff): ConfirmationText {
-  const changes = `${diff.totalChanges} change${diff.totalChanges === 1 ? '' : 's'}`;
+export function syncConfirmation(action: SyncAction, name: string, diff: VersionDiff, t: CoreT = ENGLISH): ConfirmationText {
   return action === 'promote'
     ? {
-      title: `Promote “${name}” to Main?`,
-      body: ['Everything changed or deleted on this branch is applied to Main, and the next publication of Main includes it. Records in lists that update at once are visible to visitors right away. The branch stays, so you can keep working on it.'],
-      items: diffLines(diff), confirmLabel: `Promote ${changes}`, live: true,
+      title: t('core.switcher.promote.title', { name }),
+      body: [t('core.switcher.promote.body')],
+      items: diffLines(diff, t), confirmLabel: t('core.switcher.promote.confirm', { count: diff.totalChanges }), live: true, ...cancelIn(t),
     }
     : {
-      title: `Reset “${name}” from Main?`,
-      body: ['Everything changed or deleted on this branch is discarded, and the branch shows the content of Main again. Its revision history is kept.'],
-      items: diffLines(diff), confirmLabel: `Discard ${changes}`, danger: true,
+      title: t('core.switcher.reset.title', { name }),
+      body: [t('core.switcher.reset.body')],
+      items: diffLines(diff, t), confirmLabel: t('core.switcher.reset.confirm', { count: diff.totalChanges }), danger: true, ...cancelIn(t),
     };
 }
 
 /** What the menu says under a version's name. */
-export function versionMeta(version: Pick<SiteVersion, 'kind' | 'robots_blocked' | 'last_merged_at'>): string {
-  if (version.kind === 'main') return 'production';
-  return ['branch', ...(version.last_merged_at ? ['merged'] : []), ...(version.robots_blocked ? ['robots-blocked'] : [])].join(' · ');
+export function versionMeta(version: Pick<SiteVersion, 'kind' | 'robots_blocked' | 'last_merged_at'>, t: CoreT = ENGLISH): string {
+  if (version.kind === 'main') return t('core.switcher.meta.production');
+  return [t('core.switcher.meta.branch'), ...(version.last_merged_at ? [t('core.switcher.meta.merged')] : []), ...(version.robots_blocked ? [t('core.switcher.meta.robots_blocked')] : [])].join(' · ');
 }
 
 /** The Site's versions as the versions API lists them now; null when they cannot be read. */
@@ -86,7 +91,8 @@ export async function currentVersions(siteId: string, fetchImpl: typeof fetch = 
   } catch { return null; }
 }
 
-export default function VersionPicker({ siteId, versions: loaded, currentVersionId, canManage = false, labels = { version: 'Version', main: 'Main' } }: Props) {
+export default function VersionPicker({ siteId, versions: loaded, currentVersionId, canManage = false, labels = { version: 'Version', main: 'Main' }, text }: Props) {
+  const t = coreT(text);
   // The main version has no name of its own: it reads in the person's language. A branch keeps the name it was given.
   const nameOf = (version: SiteVersion | undefined): string => !version || version.kind === 'main' ? labels.main : version.name;
   // The list the page was rendered with, replaced by the versions API's when the menu opens: a branch made, merged
@@ -130,7 +136,7 @@ export default function VersionPicker({ siteId, versions: loaded, currentVersion
     setBusy(step); setError(null);
     let left = false;
     try { left = await work(); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Failed'); }
+    catch (e) { setError(e instanceof Error ? e.message : t('core.switcher.error.failed')); }
     if (!left) setBusy(null);
   }
   async function call<T>(path: string, method: string, fallback: string): Promise<T> {
@@ -140,22 +146,22 @@ export default function VersionPicker({ siteId, versions: loaded, currentVersion
     return data;
   }
 
-  const sync = (action: SyncAction) => run('Comparing with Main…', async () => {
-    const diff = await call<VersionDiff>('/diff', 'GET', 'Could not compare the branch with Main.');
-    if (!diff.totalChanges) throw new Error('This branch has no changes compared with Main.');
-    if (!await confirmInPage(syncConfirmation(action, current!.name, diff), trigger.current)) return false;
-    setBusy(action === 'promote' ? 'Promoting…' : 'Resetting…');
-    await call(`/${action}`, 'POST', action === 'promote' ? 'Could not promote the branch.' : 'Could not reset the branch.');
+  const sync = (action: SyncAction) => run(t('core.switcher.busy.comparing'), async () => {
+    const diff = await call<VersionDiff>('/diff', 'GET', t('core.switcher.error.compare'));
+    if (!diff.totalChanges) throw new Error(t('core.switcher.error.no_changes'));
+    if (!await confirmInPage(syncConfirmation(action, current!.name, diff, t), trigger.current)) return false;
+    setBusy(action === 'promote' ? t('core.switcher.busy.promoting') : t('core.switcher.busy.resetting'));
+    await call(`/${action}`, 'POST', action === 'promote' ? t('core.switcher.error.promote') : t('core.switcher.error.reset'));
     // The page shows the branch as it is now.
     window.location.reload();
     return true;
   });
 
-  const deleteCurrent = () => run('Waiting for your answer…', async () => {
+  const deleteCurrent = () => run(t('core.switcher.busy.waiting'), async () => {
     if (!current || current.kind === 'main') return false;
-    if (!await confirmInPage(dangerConfirmation(`Delete the branch “${current.name}”?`, 'All its content is removed permanently. Main is not affected.', 'Delete branch'), trigger.current)) return false;
-    setBusy('Deleting…');
-    await call('', 'DELETE', 'Could not delete the branch.');
+    if (!await confirmInPage({ ...dangerConfirmation(t('core.switcher.delete.title', { name: current.name }), t('core.switcher.delete.body'), t('core.switcher.delete.confirm')), ...cancelIn(t) }, trigger.current)) return false;
+    setBusy(t('core.switcher.busy.deleting'));
+    await call('', 'DELETE', t('core.switcher.error.delete'));
     openVersion('main');
     return true;
   });
@@ -179,13 +185,13 @@ export default function VersionPicker({ siteId, versions: loaded, currentVersion
             </svg>
           </span>
           {current?.kind === 'branch' && current.robots_blocked && (
-            <span className="vp__meta">🔒 robots-blocked</span>
+            <span className="vp__meta">🔒 {t('core.switcher.meta.robots_blocked')}</span>
           )}
         </button>
 
         {open && (
-          <div className="vp__menu" role="listbox" aria-label="Switch version">
-            <div className="vp__menu-label">Versions</div>
+          <div className="vp__menu" role="listbox" aria-label={t('core.switcher.switch_version')}>
+            <div className="vp__menu-label">{t('core.switcher.versions')}</div>
             {versions.map((v) => (
               <button
                 key={v.id}
@@ -199,7 +205,7 @@ export default function VersionPicker({ siteId, versions: loaded, currentVersion
                 <span className="vp__item-body">
                   <span className="vp__item-name">{nameOf(v)}</span>
                   <span className="vp__item-meta">
-                    {versionMeta(v)}
+                    {versionMeta(v, t)}
                   </span>
                 </span>
                 {v.id === currentVersionId && (
@@ -212,22 +218,22 @@ export default function VersionPicker({ siteId, versions: loaded, currentVersion
             {canManage && (
               <a className="vp__new" href={withReturn(`/app/sites/${siteId}/branches/new`, returnHere(siteId))}>
                 <span className="vp__new-icon" aria-hidden>+</span>
-                New branch
+                {t('core.switcher.new_branch')}
               </a>
             )}
             {canManage && current?.kind === 'branch' && (
               <>
                 <button type="button" className="vp__action" disabled={!!busy} onClick={() => void sync('promote')}>
                   <span className="vp__action-icon" aria-hidden>↑</span>
-                  Promote to main…
+                  {t('core.switcher.promote')}
                 </button>
                 <button type="button" className="vp__action" disabled={!!busy} onClick={() => void sync('reset')}>
                   <span className="vp__action-icon" aria-hidden>↺</span>
-                  Reset from main…
+                  {t('core.switcher.reset')}
                 </button>
                 <button type="button" className="vp__delete" disabled={!!busy} onClick={() => void deleteCurrent()}>
                   <span className="vp__delete-icon" aria-hidden>🗑</span>
-                  Delete this branch…
+                  {t('core.switcher.delete_branch')}
                 </button>
               </>
             )}

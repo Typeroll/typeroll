@@ -4,11 +4,11 @@ import { mediaReadiness } from '../lib/media/readiness';
 import { thumbnailSource } from '../lib/media/thumbnail-source';
 import { mediaKind, mediaMatches, searchWords, type MediaKind } from '../lib/media/media-search';
 import type { MediaCounts } from '../lib/media/library-status';
+import { englishMediaWords, knownText, type MediaTranslator } from '../lib/media/media-words';
 
 export { mediaKind, type MediaKind } from '../lib/media/media-search';
 export type MediaFilter = 'all' | MediaKind;
 
-const LABELS: Record<MediaFilter, string> = { all: 'All', image: 'Images', video: 'Videos', pdf: 'PDFs', document: 'Documents', audio: 'Audio', other: 'Other files' };
 
 export { thumbnailSource } from '../lib/media/thumbnail-source';
 
@@ -30,7 +30,7 @@ const AUDIO_ICON = (
  * (which plays, muted, while pointed at or focused), or an icon with the
  * file type for documents, audio and other files.
  */
-export function MediaThumb({ item, size = 160 }: { item: Media; size?: number }) {
+export function MediaThumb({ item, size = 160, t = englishMediaWords }: { item: Media; size?: number; t?: MediaTranslator }) {
   const video = useRef<HTMLVideoElement>(null);
   const image = useRef<HTMLImageElement>(null);
   const kind = mediaKind(item);
@@ -44,13 +44,13 @@ export function MediaThumb({ item, size = 160 }: { item: Media; size?: number })
     const node = image.current;
     if (node?.complete && node.naturalWidth > 0 && source) setLoaded(source);
   }, [source]);
-  if (!readiness.selectable) return <span className="mthumb mthumb--file" role="img" aria-label={readiness.state === 'failed' ? 'File unavailable' : 'File awaiting verification'} title={readiness.message ?? undefined}>
-    {DOCUMENT_ICON}<span className="mthumb__type">{readiness.state === 'failed' ? 'Unavailable' : 'Pending'}</span>
+  if (!readiness.selectable) return <span className="mthumb mthumb--file" role="img" aria-label={readiness.state === 'failed' ? t('media.thumb.unavailable_label') : t('media.thumb.pending_label')} title={knownText(readiness.message, t) ?? undefined}>
+    {DOCUMENT_ICON}<span className="mthumb__type">{readiness.state === 'failed' ? t('media.thumb.unavailable') : t('media.thumb.pending')}</span>
   </span>;
   // Logos and graphics (often transparent) show whole on a light ground; photos fill the square.
   const graphic = /\.(png|svg|gif|ico)$/i.test(item.filename) || /svg|png|gif|icon/.test(item.mime_type ?? '');
-  if (kind === 'image' && failed === source) return <span className="mthumb mthumb--file" role="img" aria-label="No preview" title="This browser cannot show this picture.">
-    {DOCUMENT_ICON}<span className="mthumb__type">{extension(item)}</span><span className="mthumb__note">No preview</span>
+  if (kind === 'image' && failed === source) return <span className="mthumb mthumb--file" role="img" aria-label={t('media.thumb.no_preview')} title={t('media.thumb.cannot_show')}>
+    {DOCUMENT_ICON}<span className="mthumb__type">{extension(item)}</span><span className="mthumb__note">{t('media.thumb.no_preview')}</span>
   </span>;
   if (kind === 'image') return <img ref={image} className={`mthumb mthumb--image${graphic ? ' mthumb--graphic' : ''}${loaded === source ? '' : ' mthumb--loading'}`} src={source} alt="" loading="lazy" decoding="async"
     onLoad={() => setLoaded(source)} onError={() => setFailed(source)} />;
@@ -74,14 +74,14 @@ export function MediaThumb({ item, size = 160 }: { item: Media; size?: number })
 }
 
 /** Buttons that narrow a media list to one kind, with how many of each there are. */
-export function MediaKindFilter({ counts: { total, kinds: counts }, value, onChange, kinds }: { counts: MediaCounts; value: MediaFilter; onChange: (next: MediaFilter) => void; kinds?: MediaKind[] }) {
+export function MediaKindFilter({ counts: { total, kinds: counts }, value, onChange, kinds, t = englishMediaWords }: { counts: MediaCounts; value: MediaFilter; onChange: (next: MediaFilter) => void; kinds?: MediaKind[]; t?: MediaTranslator }) {
   const offered: MediaFilter[] = kinds && kinds.length === 1 ? [] : ['all', ...(kinds ?? (['image', 'video', 'pdf', 'document', 'audio', 'other'] as MediaKind[])).filter((kind) => counts[kind])];
   if (offered.length <= 2) return null;
   return (
-    <div className="mfilter" role="group" aria-label="Show">
+    <div className="mfilter" role="group" aria-label={t('media.filter.show')}>
       {offered.map((kind) => (
         <button key={kind} type="button" className="mfilter__btn" aria-pressed={value === kind} onClick={() => onChange(kind)}>
-          {LABELS[kind]} <span className="mfilter__count">{kind === 'all' ? total : counts[kind]}</span>
+          {t(`media.kind.${kind}`)} <span className="mfilter__count">{kind === 'all' ? total : counts[kind]}</span>
         </button>
       ))}
     </div>

@@ -10,17 +10,22 @@ import { useEffect, useId, useState } from 'react';
 import { splitMarkdownSections } from '@typeroll/shared';
 import RecordHistory from './RecordHistory';
 import { formatWhen, recordRequest, recordsApi, type RecordTypeView } from './site-records-model';
+import { clientTranslator, type Labels } from '../i18n/client';
+import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
 
 interface DocumentView { markdown: string; exists: boolean; headings: string[]; updated_at: string; updated_by: string }
 
 export interface SiteRecordDocumentProps {
   siteId: string;
   view: RecordTypeView;
+  /** The component's words in the person's interface language; English when left out. */
+  labels?: Labels;
 }
 
 const DOCUMENT_ID = 'default';
 
-export default function SiteRecordDocument({ siteId, view }: SiteRecordDocumentProps) {
+export default function SiteRecordDocument({ siteId, view, labels }: SiteRecordDocumentProps) {
+  const t = clientTranslator(english, labels);
   const { definition } = view;
   const baseId = useId();
   const [document, setDocument] = useState<DocumentView | null>(null);
@@ -34,13 +39,13 @@ export default function SiteRecordDocument({ siteId, view }: SiteRecordDocumentP
 
   async function load() {
     const result = await recordRequest<{ document: DocumentView }>(recordsApi(siteId, definition, DOCUMENT_ID));
-    if (!result.ok) { setError(result.body.error ?? 'The document could not be loaded.'); return; }
+    if (!result.ok) { setError(result.body.error ?? t('site.notebook.document.load_failed')); return; }
     setDocument(result.body.document); setError(null);
   }
   useEffect(() => { void load(); }, [siteId, definition.namespace, definition.type]);
 
   if (error) return <p className="records-error" role="alert">{error}</p>;
-  if (!document) return <p className="records-muted" role="status">Loading…</p>;
+  if (!document) return <p className="records-muted" role="status">{t('site.common.loading')}</p>;
 
   const parsed = splitMarkdownSections(document.markdown);
   const content = (heading: string) => parsed.sections.find(section => section.heading.toLowerCase() === heading.toLowerCase())?.content ?? '';
@@ -54,19 +59,21 @@ export default function SiteRecordDocument({ siteId, view }: SiteRecordDocumentP
     setBusy(false);
     if (!result.ok) {
       setSaveError(result.body.code === 'record_changed'
-        ? 'Someone changed this document after you opened it. Copy your text, reload the page and apply it again.'
-        : result.body.error ?? 'Saving failed.');
+        ? t('site.notebook.document.changed')
+        : result.body.error ?? t('site.notebook.document.save_failed'));
       return;
     }
     setDocument(result.body.document);
     setEditing(null);
-    setStatus(`${heading} saved.`);
+    setStatus(t('site.notebook.document.section_saved', { heading }));
   }
 
   return (
     <div className="records-document" data-record-document={definition.type}>
       <p className="records-muted records-document__meta">
-        {document.exists ? <>Last changed {formatWhen(document.updated_at)}{document.updated_by ? ` by ${document.updated_by}` : ''}</> : view.writable ? 'Nothing written yet. Fill in a section to start.' : 'Nothing written yet.'}
+        {document.exists
+          ? document.updated_by ? t('site.notebook.document.last_changed_by', { when: formatWhen(document.updated_at), who: document.updated_by }) : t('site.notebook.document.last_changed', { when: formatWhen(document.updated_at) })
+          : view.writable ? t('site.notebook.document.nothing_yet_writable') : t('site.notebook.document.nothing_yet')}
       </p>
       {status && <p className="records-status" role="status">{status}</p>}
       {parsed.preamble && <div className="records-document__section"><div className="records-document__text">{parsed.preamble}</div></div>}
@@ -79,8 +86,8 @@ export default function SiteRecordDocument({ siteId, view }: SiteRecordDocumentP
             <div className="records-document__head">
               <h3 id={sectionId}>{heading}</h3>
               {view.writable && !isEditing && (
-                <button type="button" className="btn btn--secondary btn--sm" disabled={editing !== null} aria-label={`Edit ${heading}`}
-                  onClick={() => { setEditing(heading); setDraft(text); setSaveError(null); setStatus(null); }}>Edit</button>
+                <button type="button" className="btn btn--secondary btn--sm" disabled={editing !== null} aria-label={t('site.notebook.document.edit_section', { heading })}
+                  onClick={() => { setEditing(heading); setDraft(text); setSaveError(null); setStatus(null); }}>{t('site.common.edit')}</button>
               )}
             </div>
             {isEditing ? (
@@ -89,22 +96,22 @@ export default function SiteRecordDocument({ siteId, view }: SiteRecordDocumentP
                 <textarea id={`${sectionId}-text`} className="records-document__editor" rows={10} value={draft} autoFocus
                   aria-describedby={`${sectionId}-hint${saveError ? ` ${sectionId}-error` : ''}`} aria-invalid={saveError ? true : undefined}
                   onChange={event => setDraft(event.target.value)} />
-                <p className="records-field__hint" id={`${sectionId}-hint`}>Markdown. Use ### for subheadings; the section headings are fixed.</p>
+                <p className="records-field__hint" id={`${sectionId}-hint`}>{t('site.notebook.document.markdown_hint')}</p>
                 {saveError && <p className="records-form__error" role="alert" id={`${sectionId}-error`}>{saveError}</p>}
                 <div className="records-form__actions">
-                  <button type="submit" className="btn btn--sm" disabled={busy}>{busy ? 'Saving…' : 'Save section'}</button>
-                  <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => { setEditing(null); setSaveError(null); }}>Cancel</button>
+                  <button type="submit" className="btn btn--sm" disabled={busy}>{busy ? t('site.common.saving') : t('site.notebook.document.save_section')}</button>
+                  <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => { setEditing(null); setSaveError(null); }}>{t('site.common.cancel')}</button>
                 </div>
               </form>
             ) : text
               ? <div className="records-document__text">{text}</div>
-              : <p className="records-muted records-document__empty">Empty.</p>}
+              : <p className="records-muted records-document__empty">{t('site.notebook.document.empty')}</p>}
           </section>
         );
       })}
       {document.exists && (
         <div className="records-document__history">
-          <button type="button" className="btn btn--ghost btn--sm" aria-expanded={history} onClick={() => setHistory(open => !open)}>{history ? 'Hide history' : 'History'}</button>
+          <button type="button" className="btn btn--ghost btn--sm" aria-expanded={history} onClick={() => setHistory(open => !open)}>{history ? t('site.notebook.document.hide_history') : t('site.notebook.document.history')}</button>
           {history && <RecordHistory siteId={siteId} view={view} recordId={DOCUMENT_ID} onRestored={() => { setEditing(null); void load(); }} />}
         </div>
       )}

@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react';
 import type { ContentType, FieldDefinition } from '@typeroll/shared';
 import { taxonomiesUrl } from './taxonomy-ui';
+import { englishContent, useContentT, type ContentT } from './content-i18n';
 
 type TypeOption = Pick<ContentType, 'id' | 'label_plural' | 'fields'>;
 interface TaxonomyName { id: string; label: string }
@@ -42,16 +43,17 @@ function useTaxonomyNames(siteId: string, needed: boolean): Map<string, string> 
 }
 
 /** Field types whose values can get category pages: choices, references and text. */
-const CATEGORY_FIELD_KINDS: Record<string, string> = {
-  select: 'choice', multiselect: 'choices', page_ref: 'reference', page_ref_list: 'references', text: 'text',
-};
+const CATEGORY_FIELD_KINDS = {
+  select: 'content.fields.list_source.kind_select', multiselect: 'content.fields.list_source.kind_multiselect', page_ref: 'content.fields.list_source.kind_page_ref', page_ref_list: 'content.fields.list_source.kind_page_ref_list', text: 'content.fields.list_source.kind_text',
+} as const;
 
 /** "Topics — Topics tags", "Kind (choice)", "Author (reference)". */
-export function categoryFieldOptionLabel(field: Pick<FieldDefinition, 'name' | 'label' | 'type' | 'taxonomy'>, taxonomyNames: ReadonlyMap<string, string>): string {
+export function categoryFieldOptionLabel(field: Pick<FieldDefinition, 'name' | 'label' | 'type' | 'taxonomy'>, taxonomyNames: ReadonlyMap<string, string>, t: ContentT = englishContent): string {
   const name = field.label || field.name;
   if (field.taxonomy && (field.type === 'select' || field.type === 'multiselect'))
-    return `${name} — ${taxonomyNames.get(field.taxonomy) ?? field.taxonomy} ${field.type === 'multiselect' ? 'tags' : 'categories'}`;
-  return `${name} (${CATEGORY_FIELD_KINDS[field.type] ?? field.type})`;
+    return t(field.type === 'multiselect' ? 'content.fields.list_source.tags_option' : 'content.fields.list_source.categories_option', { name, taxonomy: taxonomyNames.get(field.taxonomy) ?? field.taxonomy });
+  const kind = CATEGORY_FIELD_KINDS[field.type as keyof typeof CATEGORY_FIELD_KINDS];
+  return `${name} (${kind ? t(kind) : field.type})`;
 }
 
 /** The fields of a content type a list can make category pages for, in the type's order. */
@@ -63,23 +65,24 @@ export function CategoryFieldPicker({ id, siteId, label, value, onChange, descri
   id: string; siteId: string; label: string; value: string; onChange: (value: unknown) => void; describedBy?: string;
   selectStyle: React.CSSProperties; inputStyle: React.CSSProperties; contentType: string;
 }) {
+  const t = useContentT();
   const { types, failed } = useSiteContentTypes(siteId);
   const type = types?.find(candidate => candidate.id === contentType);
   const choices = categoryFieldChoices(type);
   const taxonomyNames = useTaxonomyNames(siteId, choices.some(field => field.taxonomy));
   if (failed) return <>
     <input id={id} type="text" aria-label={label} aria-describedby={describedBy} value={value} onChange={event => onChange(event.target.value)} style={inputStyle} />
-    <p className="field-help" style={noteStyle}>The content types could not be loaded. Type the field name.</p>
+    <p className="field-help" style={noteStyle}>{t('content.fields.list_source.types_failed_field')}</p>
   </>;
-  const typeName = type?.label_plural || contentType || 'the content type';
+  const typeName = type?.label_plural || contentType || t('content.fields.list_source.the_content_type');
   return <>
     <select id={id} aria-label={label} aria-describedby={describedBy} aria-busy={types === null} value={value}
       onChange={event => onChange(event.target.value || undefined)} style={selectStyle}>
-      <option value="">{types === null ? 'Loading…' : 'None'}</option>
-      {choices.map(field => <option key={field.name} value={field.name}>{categoryFieldOptionLabel(field, taxonomyNames)}</option>)}
-      {value && !choices.some(field => field.name === value) && <option value={value}>{types === null ? value : `${value} (not a field of ${typeName})`}</option>}
+      <option value="">{types === null ? t('content.common.loading') : t('content.common.none')}</option>
+      {choices.map(field => <option key={field.name} value={field.name}>{categoryFieldOptionLabel(field, taxonomyNames, t)}</option>)}
+      {value && !choices.some(field => field.name === value) && <option value={value}>{types === null ? value : t('content.fields.list_source.not_a_field', { value, type: typeName })}</option>}
     </select>
-    {types !== null && !contentType && <p className="field-help" style={noteStyle}>Choose the list’s content type to see its fields.</p>}
+    {types !== null && !contentType && <p className="field-help" style={noteStyle}>{t('content.fields.list_source.choose_type')}</p>}
   </>;
 }
 
@@ -93,28 +96,29 @@ export function ContentTypesChecklist({ id, siteId, label, help, value, onChange
   id: string; siteId: string; label: string; help: React.ReactNode; value: unknown; onChange: (value: unknown) => void; contentType: string;
   textareaStyle: React.CSSProperties; legendStyle: React.CSSProperties; groupStyle: React.CSSProperties;
 }) {
+  const t = useContentT();
   const { types, failed } = useSiteContentTypes(siteId);
   const selected = Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string' && entry !== '') : [];
   const set = (next: string[]) => onChange(next.length ? next : undefined);
   if (failed) return <div style={groupStyle}>
     <label htmlFor={id} style={legendStyle}>{label}</label>
     {help}
-    <textarea id={id} aria-label={label} rows={4} value={selected.join('\n')} placeholder="One content type id per line" style={textareaStyle}
+    <textarea id={id} aria-label={label} rows={4} value={selected.join('\n')} placeholder={t('content.fields.list_source.ids_placeholder')} style={textareaStyle}
       onChange={event => set(event.target.value.split(/\r?\n/).map(item => item.trim()).filter(Boolean))} />
-    <p className="field-help" style={noteStyle}>The content types could not be loaded. Type their ids, one per line.</p>
+    <p className="field-help" style={noteStyle}>{t('content.fields.list_source.types_failed_ids')}</p>
   </div>;
   const options = (types ?? []).filter(type => type.id !== 'page' && type.id !== contentType);
   // Stored ids the checklist does not offer: unknown ones, and the list's own type or Pages if someone stored them.
   const others = selected.filter(typeId => !options.some(type => type.id === typeId));
   const otherLabel = (typeId: string) => {
     const known = types?.find(type => type.id === typeId);
-    return known ? `${known.label_plural || typeId} (${typeId === contentType ? 'the list’s own content type' : 'not offered here'})` : `${typeId} (missing)`;
+    return known ? t(typeId === contentType ? 'content.fields.list_source.own_type' : 'content.fields.list_source.not_offered', { name: known.label_plural || typeId }) : t('content.fields.shared.missing', { id: typeId });
   };
   return <fieldset id={id} style={{ ...groupStyle, border: 0, padding: 0, minWidth: 0 }} aria-busy={types === null}>
     <legend style={legendStyle}>{label}</legend>
     {help}
-    {types === null && <p className="field-help" style={noteStyle}>Loading…</p>}
-    {types !== null && options.length === 0 && others.length === 0 && <p className="field-help" style={noteStyle}>The site has no other content types.</p>}
+    {types === null && <p className="field-help" style={noteStyle}>{t('content.common.loading')}</p>}
+    {types !== null && options.length === 0 && others.length === 0 && <p className="field-help" style={noteStyle}>{t('content.fields.list_source.no_other')}</p>}
     {options.map(type => <label key={type.id} style={checkRow}>
       <input type="checkbox" checked={selected.includes(type.id)} onChange={event => set(toggleContentType(selected, type.id, event.target.checked))} />
       {type.label_plural || type.id}

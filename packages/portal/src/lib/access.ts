@@ -23,13 +23,15 @@ import { resolveSiteMembership, resolveSiteMembershipAt } from './site-member-ac
 import type { SiteMemberGrant } from './site-authority';
 import { contentLimitRefusal, contentWriteAllowed } from './content-limit';
 import { safeReturnPath } from './return-path';
+import { inRequestLanguage } from './api-language';
 import { shareGrantsAccess } from './shares';
 import { listOrganizations } from './organization-session';
 
 export type GuardResult<T> = { ok: true; value: T } | { ok: false; response: Response };
 
 export function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
+  // A refusal's text and what visitors see, in the caller's language when it names one (lib/api-language.ts).
+  return new Response(JSON.stringify(inRequestLanguage(data)), {
     status,
     headers: { 'Content-Type': 'application/json' },
   });

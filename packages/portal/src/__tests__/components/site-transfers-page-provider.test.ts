@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { translator } from '../../i18n';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const page = fs.readFileSync(path.resolve(here, '../../pages/app/settings/transfers.astro'), 'utf8');
@@ -18,7 +19,8 @@ describe('site transfers page under an access provider', () => {
 
   it('explains who can act and links the provider instead, and lists nothing', () => {
     expect(page).toContain('const transfers = manager ? await listSiteTransfers(orgId) : [];');
-    expect(page).toContain('Only owners and administrators of this Organization see and accept its site transfers.');
+    expect(page).toContain("{t('org.transfers.managers_only')}");
+    expect(translator('en')('org.transfers.managers_only')).toBe('Only owners and administrators of this Organization see and accept its site transfers.');
     expect(page).toContain('href={provider.manage_url}');
     expect(page).toContain('await accessProviderDescription({ userId: session.userId, orgId })');
   });

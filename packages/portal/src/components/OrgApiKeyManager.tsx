@@ -8,6 +8,7 @@ import { Copy, Check, KeyRound, Trash2 } from 'lucide-react';
 import PasswordConfirmation from './PasswordConfirmation';
 import { asksForPassword } from '../lib/recent-sign-in';
 import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
+import { orgTranslator, rich, type Labels } from './org-i18n';
 
 interface ApiKeySummary {
   id: string;
@@ -23,9 +24,13 @@ interface Props {
   initialKeys: ApiKeySummary[];
   /** A link asked for the form for a new key, with this name suggested (may be empty). */
   newName?: string | null;
+  labels?: Labels;
 }
 
-export default function OrgApiKeyManager({ initialKeys, newName = null }: Props) {
+export default function OrgApiKeyManager({ initialKeys, newName = null, labels }: Props) {
+  const t = orgTranslator(labels);
+  // English keeps the browser's own date form, as before.
+  const locale = labels && labels.language !== 'en' ? labels.language : undefined;
   const [keys, setKeys] = useState<ApiKeySummary[]>(initialKeys);
   const [creating, setCreating] = useState(newName !== null);
   const [name, setName] = useState(newName ?? '');
@@ -57,7 +62,7 @@ export default function OrgApiKeyManager({ initialKeys, newName = null }: Props)
         // A key outlives the session: after an older sign-in the server asks for the password.
         if (asksForPassword(data.code)) setAskPassword(true);
         setPassword('');
-        throw new Error(data.error ?? `Create failed (${res.status})`);
+        throw new Error(data.error ?? t('org.api_keys.create_failed_status', { status: res.status }));
       }
       setNewToken(data.token);
       setNewKeyMeta(data.key);
@@ -67,19 +72,19 @@ export default function OrgApiKeyManager({ initialKeys, newName = null }: Props)
       setAskPassword(false);
       setPassword('');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Create failed');
+      setError(e instanceof Error ? e.message : t('org.api_keys.create_failed'));
     }
   }
 
   async function revoke(prefix: string, label: string) {
-    if (!await confirmInPage(dangerConfirmation(`Revoke “${label}”?`, 'Any client using this key stops working immediately.', 'Revoke key'))) return;
+    if (!await confirmInPage(dangerConfirmation(t('org.api_keys.revoke_title', { name: label }), t('org.api_keys.revoke_text'), t('org.api_keys.revoke_confirm')))) return;
     try {
       const res = await fetch(`/api/orgs/api-keys/${prefix}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error(`Revoke failed (${res.status})`);
+      if (!res.ok) throw new Error(t('org.api_keys.revoke_failed_status', { status: res.status }));
       const revokedAt = new Date().toISOString();
       setKeys((existing) => existing.map((k) => (k.id === prefix ? { ...k, revoked_at: revokedAt } : k)));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Revoke failed');
+      setError(e instanceof Error ? e.message : t('org.api_keys.revoke_failed'));
     }
   }
 
@@ -119,33 +124,33 @@ export default function OrgApiKeyManager({ initialKeys, newName = null }: Props)
       <div className="card stack">
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <h2 style={{ fontSize: '1.125rem', margin: 0 }}>Org-scoped API keys</h2>
+            <h2 style={{ fontSize: '1.125rem', margin: 0 }}>{t('org.api_keys.heading')}</h2>
             <p className="muted text-sm" style={{ margin: '0.25rem 0 0' }}>
-              Span every site in your org and any site shared into your org. Use one for scripts, the REST API or the Typeroll MCP server on your own computer.
+              {t('org.api_keys.help')}
             </p>
           </div>
           {!creating && (
             <button type="button" className="btn" onClick={() => setCreating(true)}>
-              <KeyRound size={14} /> New key
+              <KeyRound size={14} /> {t('org.api_keys.new_key')}
             </button>
           )}
         </div>
 
         {creating && (
           <form className="stack" onSubmit={createKey}>
-            {askPassword && <PasswordConfirmation value={password} onChange={setPassword} />}
+            {askPassword && <PasswordConfirmation value={password} onChange={setPassword} labels={labels} />}
             <div className="row" style={{ gap: '0.5rem' }}>
             <input
               ref={inputRef}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Key name (e.g. Claude Desktop)"
+              placeholder={t('org.api_keys.name_placeholder')}
               maxLength={80}
               style={{ flex: 1 }}
             />
-            <button type="submit" className="btn">Create</button>
+            <button type="submit" className="btn">{t('org.common.create')}</button>
             <button type="button" onClick={() => { setCreating(false); setName(''); setError(null); setAskPassword(false); setPassword(''); }}>
-              Cancel
+              {t('org.common.cancel')}
             </button>
             </div>
           </form>
@@ -159,7 +164,7 @@ export default function OrgApiKeyManager({ initialKeys, newName = null }: Props)
 
         {keys.length === 0 && !creating && (
           <p className="muted text-sm" style={{ margin: 0 }}>
-            No organization keys yet. To connect Claude, ChatGPT or another AI tool you need none: use <a href="/app/settings/ai-connections">AI connections</a>.
+            {rich(t('org.api_keys.none'), { link: <a href="/app/settings/ai-connections">{t('org.connections.title')}</a> })}
           </p>
         )}
 
@@ -171,9 +176,9 @@ export default function OrgApiKeyManager({ initialKeys, newName = null }: Props)
                   <div className="api-keys__name">{k.name}</div>
                   <div className="api-keys__meta muted text-sm">
                     <code>typeroll_live_{k.id}_…</code>
-                    {' · '}created {new Date(k.created_at).toLocaleDateString()} by {k.created_by}
+                    {' · '}{t('org.api_keys.created_by', { date: new Date(k.created_at).toLocaleDateString(locale), person: k.created_by })}
                     {k.last_used_at && (
-                      <> · last used {new Date(k.last_used_at).toLocaleString()}</>
+                      <> · {t('org.api_keys.last_used', { date: new Date(k.last_used_at).toLocaleString(locale) })}</>
                     )}
                   </div>
                 </div>
@@ -181,7 +186,8 @@ export default function OrgApiKeyManager({ initialKeys, newName = null }: Props)
                   type="button"
                   className="api-keys__revoke"
                   onClick={() => revoke(k.id, k.name)}
-                  title="Revoke this key"
+                  title={t('org.api_keys.revoke_this')}
+                  aria-label={t('org.api_keys.revoke_this')}
                 >
                   <Trash2 size={14} />
                 </button>
@@ -192,7 +198,7 @@ export default function OrgApiKeyManager({ initialKeys, newName = null }: Props)
 
         {revoked.length > 0 && (
           <details>
-            <summary className="muted text-sm">Revoked ({revoked.length})</summary>
+            <summary className="muted text-sm">{t('org.api_keys.revoked_count', { count: revoked.length })}</summary>
             <ul className="api-keys">
               {revoked.map((k) => (
                 <li key={k.id} className="api-keys__row api-keys__row--revoked">
@@ -200,7 +206,7 @@ export default function OrgApiKeyManager({ initialKeys, newName = null }: Props)
                     <div className="api-keys__name">{k.name}</div>
                     <div className="api-keys__meta muted text-sm">
                       <code>typeroll_live_{k.id}_…</code>
-                      {' · '}revoked {k.revoked_at && new Date(k.revoked_at).toLocaleString()}
+                      {' · '}{t('org.api_keys.revoked_at', { date: k.revoked_at ? new Date(k.revoked_at).toLocaleString(locale) : '' })}
                     </div>
                   </div>
                 </li>
@@ -213,34 +219,34 @@ export default function OrgApiKeyManager({ initialKeys, newName = null }: Props)
       {newToken && newKeyMeta && (
         <div className="modal-backdrop" onClick={() => setNewToken(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ marginTop: 0 }}>Your new key — copy it now</h3>
+            <h3 style={{ marginTop: 0 }}>{t('org.api_keys.new_title')}</h3>
             <p className="text-sm" style={{ color: 'var(--color-danger)' }}>
-              This is the only time the full key will be shown. Once you close this dialog, the secret is unrecoverable. If you lose it, create a new key.
+              {t('org.api_keys.new_warning')}
             </p>
             <div className="modal__key">
               <code>{newToken}</code>
               <button type="button" onClick={copyToken} className="modal__copy">
-                {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy'}
+                {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? t('org.common.copied') : t('org.common.copy')}
               </button>
             </div>
 
-            <h4 style={{ marginBottom: '0.25rem' }}>Add to Claude Desktop / claude.ai</h4>
+            <h4 style={{ marginBottom: '0.25rem' }}>{t('org.api_keys.claude_heading')}</h4>
             <p className="text-sm muted" style={{ margin: 0 }}>
-              In Claude, open Settings → Connectors → Add custom connector and paste this URL:
+              {t('org.api_keys.claude_steps')}
             </p>
             <pre className="modal__snippet"><code>{claudeConnectorUrl}</code></pre>
             <p className="text-sm muted" style={{ margin: 0 }}>
-              You'll be redirected to a consent screen — paste the key above into the form.
+              {t('org.api_keys.claude_consent')}
             </p>
 
-            <h4 style={{ marginBottom: '0.25rem' }}>Or use stdio with Claude Code</h4>
+            <h4 style={{ marginBottom: '0.25rem' }}>{t('org.api_keys.stdio_heading')}</h4>
             <p className="text-sm muted" style={{ margin: 0 }}>
-              Add this to your <code>.claude.json</code>:
+              {rich(t('org.api_keys.stdio_steps'), { file: <code>.claude.json</code> })}
             </p>
             <pre className="modal__snippet"><code>{stdioSnippet}</code></pre>
 
             <div className="row" style={{ justifyContent: 'flex-end', marginTop: '1rem' }}>
-              <button type="button" className="btn" onClick={() => setNewToken(null)}>I've saved it</button>
+              <button type="button" className="btn" onClick={() => setNewToken(null)}>{t('org.api_keys.saved_it')}</button>
             </div>
           </div>
         </div>

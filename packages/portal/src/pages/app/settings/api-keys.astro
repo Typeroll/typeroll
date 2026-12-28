@@ -4,6 +4,8 @@ import { getSession } from '../../../lib/auth';
 import { listApiKeys, suggestedKeyName } from '../../../lib/api-keys';
 import { requireOrganizationOwnerOrAdmin } from '../../../lib/access';
 import OrgApiKeyManager from '../../../components/OrgApiKeyManager.tsx';
+import { orgPage } from '../../../lib/org-page';
+import { segments } from '../../../components/org-i18n';
 
 const session = await getSession(Astro.cookies);
 if (!session) return Astro.redirect('/login');
@@ -14,6 +16,7 @@ if (!orgId) return Astro.redirect('/onboarding');
 // admins may see or manage them, matching /api/orgs/api-keys.
 const guard = await requireOrganizationOwnerOrAdmin(Astro.cookies, 'Only Organization owners and admins can manage organization API keys.');
 const canManage = guard.ok;
+const { t, labels } = orgPage(Astro, 'core.common.', 'core.password_confirmation.');
 // A link from an agent names its organization; a key must not end up in another one.
 const linkedOrg = Astro.url.searchParams.get('org');
 const otherOrg = linkedOrg !== null && linkedOrg !== orgId;
@@ -29,22 +32,22 @@ const summaries = keys.map((k) => ({
   revoked_at: k.revoked_at,
 }));
 ---
-<AppLayout title="Org API keys">
+<AppLayout title={t('org.api_keys.title')}>
   <div class="app-header">
-    <h1>Org API keys</h1>
+    <h1>{t('org.api_keys.title')}</h1>
     <p class="muted text-sm" style="max-width: 720px;">
-      For a remote MCP connection, use <a href="/app/settings/ai-connections">Account → AI connections</a>: one click adds Typeroll to Claude, Cursor or VS Code, and one command to Claude Code or Codex. No key copying is needed. New OAuth connections are personal and managed under Account → AI connections. Older organization connections remain listed here. Manual API keys remain available for REST, CLI and the <code>@typeroll/mcp-server</code> stdio install. Site-specific keys and older connections are managed in each site’s settings.
+      {segments(t('org.api_keys.intro')).map(part => part.slot === 'link' ? <a href="/app/settings/ai-connections">{t('org.api_keys.connections_link')}</a> : part.slot === 'package' ? <code>@typeroll/mcp-server</code> : part.text)}
     </p>
   </div>
 
   <div style="max-width: 760px;">
-    {otherOrg && <p role="alert">This link is for another organization than the one you have open. Switch organization, then open the link again.</p>}
+    {otherOrg && <p role="alert">{t('org.api_keys.other_organization')}</p>}
     {canManage
-      ? <OrgApiKeyManager client:load initialKeys={summaries} newName={newName} />
-      : <p class="muted">Only Organization owners and admins can manage organization API keys.</p>}
+      ? <OrgApiKeyManager client:load initialKeys={summaries} newName={newName} labels={labels} />
+      : <p class="muted">{t('org.api_keys.owners_only')}</p>}
   </div>
 
   <p class="text-sm muted" style="margin-top: 1.5rem;">
-    <a href="/app/settings">← Back to account settings</a>
+    <a href="/app/settings">{t('org.api_keys.back')}</a>
   </p>
 </AppLayout>

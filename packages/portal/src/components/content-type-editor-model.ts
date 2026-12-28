@@ -3,6 +3,7 @@
 // they are edited by hand.
 
 import { PAGE_BUILTIN_FIELDS, slugify } from '@typeroll/shared';
+import { englishContent, type ContentKey, type ContentT } from './content-i18n';
 
 /** The content type ID rule the server enforces (lib/content-type-service.ts). */
 export const CONTENT_TYPE_ID_PATTERN = /^[a-z][a-z0-9_-]{0,62}$/;
@@ -32,16 +33,16 @@ export function suggestedRoute(pluralName: string): string {
   return base ? `/${base}/{slug}` : '/{slug}';
 }
 
-export function contentTypeIdError(id: string): string | null {
-  if (!id) return 'Enter an ID.';
-  if (!CONTENT_TYPE_ID_PATTERN.test(id)) return 'Use lowercase letters, digits, hyphens and underscores, starting with a letter (no spaces or å, ä, ö).';
+export function contentTypeIdError(id: string, t: ContentT = englishContent): string | null {
+  if (!id) return t('content.content_types.id_error.empty');
+  if (!CONTENT_TYPE_ID_PATTERN.test(id)) return t('content.content_types.id_error.pattern');
   return null;
 }
 
-export function fieldIdError(id: string): string | null {
-  if (!id) return 'Enter a field ID.';
-  if (!FIELD_ID_PATTERN.test(id)) return 'Use lowercase letters, digits and underscores, starting with a letter.';
-  if (PAGE_BUILTIN_FIELDS.has(id)) return `“${id}” is already a built-in Page field. Choose another ID.`;
+export function fieldIdError(id: string, t: ContentT = englishContent): string | null {
+  if (!id) return t('content.content_types.field_id_error.empty');
+  if (!FIELD_ID_PATTERN.test(id)) return t('content.content_types.field_id_error.pattern');
+  if (PAGE_BUILTIN_FIELDS.has(id)) return t('content.content_types.field_id_error.builtin', { id });
   return null;
 }
 
@@ -66,6 +67,17 @@ export const FIELD_TYPE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'array', label: 'Repeating group (sub-fields via API)' },
   { value: 'object', label: 'Group (sub-fields via API)' },
 ];
+
+const FIELD_TYPE_KEYS: Record<string, ContentKey> = {
+  text: 'content.content_types.field_type.text', textarea: 'content.content_types.field_type.textarea', richtext: 'content.content_types.field_type.richtext',
+  image: 'content.content_types.field_type.image', file: 'content.content_types.field_type.file', url: 'content.content_types.field_type.url',
+  email: 'content.content_types.field_type.email', number: 'content.content_types.field_type.number', boolean: 'content.content_types.field_type.boolean',
+  date: 'content.content_types.field_type.date', datetime: 'content.content_types.field_type.datetime', select: 'content.content_types.field_type.select',
+  multiselect: 'content.content_types.field_type.multiselect', list_simple: 'content.content_types.field_type.list_simple', page_ref: 'content.content_types.field_type.page_ref',
+  page_ref_list: 'content.content_types.field_type.page_ref_list', array: 'content.content_types.field_type.array', object: 'content.content_types.field_type.object',
+};
+/** A field type's name in the person's language; a type the form does not offer shows as stored. */
+export const fieldTypeLabel = (value: string, t: ContentT = englishContent): string => (Object.hasOwn(FIELD_TYPE_KEYS, value) ? t(FIELD_TYPE_KEYS[value]!) : value);
 
 /**
  * Which field a server error is about: `fields[2]: …` names its index,

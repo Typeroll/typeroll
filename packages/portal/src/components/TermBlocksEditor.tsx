@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CORE_BLOCK_TYPES, type Block, type BlockType } from '@typeroll/shared';
 import BlockTypeCompositionEditor from './BlockTypeCompositionEditor';
+import { useContentT } from './content-i18n';
 import './BlockPageEditor.css';
 import './BlockTypeBuilder.css';
 
@@ -24,6 +25,7 @@ export default function TermBlocksEditor({ siteId, termLabel, initial, previewHr
   onSave: (blocks: TermBlocks) => void;
   onCancel: () => void;
 }) {
+  const t = useContentT();
   const [types, setTypes] = useState<BlockType[] | null>(null);
   const [place, setPlace] = useState<Place>(initial.blocks_before.length || !initial.blocks_after.length ? 'blocks_before' : 'blocks_after');
   const [draft, setDraft] = useState<TermBlocks>(() => structuredClone(initial));
@@ -41,22 +43,22 @@ export default function TermBlocksEditor({ siteId, termLabel, initial, previewHr
   const tab = (key: Place, label: string) => (
     <button type="button" role="tab" aria-selected={place === key} onClick={() => setPlace(key)}>{label} ({draft[key].length})</button>
   );
-  return <div className="taxonomy-editor__blocks" role="group" aria-label={`Page content of ${termLabel}`}>
-    <p className="muted text-sm">Shown on the first page of “{termLabel}”, above or below the list. The rest of the page is the list page’s layout, the same for every category.</p>
+  return <div className="taxonomy-editor__blocks" role="group" aria-label={t('content.fields.term_blocks.group_aria', { term: termLabel })}>
+    <p className="muted text-sm">{t('content.fields.term_blocks.intro', { term: termLabel })}</p>
     {/* The block library, tree and inspector are styled for the dark builder surface. */}
     <div className="block-builder taxonomy-term-blocks__surface">
-      <div className="bb-tabs" role="tablist" aria-label="Where the content shows">
-        {tab('blocks_before', 'Content above the list')}
-        {tab('blocks_after', 'Content below the list')}
+      <div className="bb-tabs" role="tablist" aria-label={t('content.fields.term_blocks.where_aria')}>
+        {tab('blocks_before', t('content.fields.term_blocks.above'))}
+        {tab('blocks_after', t('content.fields.term_blocks.below'))}
       </div>
-      {types === null ? <p className="muted text-sm">Loading blocks…</p> : <BlockTypeCompositionEditor key={place} siteId={siteId} composition={draft[place]} schema={[]} registry={registry}
-        bindings={false} emptyHelp="Select a block under Structure to set its fields, or add one."
+      {types === null ? <p className="muted text-sm">{t('content.fields.term_blocks.loading')}</p> : <BlockTypeCompositionEditor key={place} siteId={siteId} composition={draft[place]} schema={[]} registry={registry}
+        bindings={false} emptyHelp={t('content.fields.term_blocks.empty_help')}
         onChange={blocks => setDraft(current => ({ ...current, [place]: blocks }))} onSchemaChange={() => {}} />}
     </div>
     <div className="row" style={{ gap: 8 }}>
-      <button type="button" className="btn btn--sm" disabled={busy || !changed} onClick={() => onSave(draft)}>{busy ? 'Saving…' : 'Save page content'}</button>
-      <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>{changed ? 'Discard changes' : 'Close'}</button>
-      <a className="btn btn--ghost btn--sm" href={previewHref} target="_blank" rel="noopener noreferrer">Preview the saved page</a>
+      <button type="button" className="btn btn--sm" disabled={busy || !changed} onClick={() => onSave(draft)}>{busy ? t('content.common.saving') : t('content.fields.term_blocks.save')}</button>
+      <button type="button" className="btn btn--ghost btn--sm" onClick={onCancel}>{changed ? t('content.fields.term_blocks.discard') : t('content.common.close')}</button>
+      <a className="btn btn--ghost btn--sm" href={previewHref} target="_blank" rel="noopener noreferrer">{t('content.fields.term_blocks.preview_saved')}</a>
     </div>
   </div>;
 }

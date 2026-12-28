@@ -9,6 +9,8 @@ import { listBlockTemplates } from '../../../../../lib/block-templates-store';
 import { describeBlockUsage, emptyBlockUsage, getAllBlockUsage } from '../../../../../lib/partials-usage';
 import BlockTemplateList from '../../../../../components/BlockTemplateList';
 import { templatesDesignFindings } from '../../../../../lib/design-token-audit';
+import { contentPage } from '../../../../../lib/content-labels';
+import { contentTranslator } from '../../../../../components/content-i18n';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -27,56 +29,57 @@ const blockTemplates = await listBlockTemplates({ orgId, siteId });
 const templateFindings: Record<string, Awaited<ReturnType<typeof templatesDesignFindings>>> = {};
 for (const { template_id, ...finding } of await templatesDesignFindings({ orgId, siteId, versionId }, blockTemplates)) (templateFindings[template_id] ??= []).push({ template_id, ...finding });
 const canEdit = ctx.permission !== 'read';
+const i18n = contentPage(Astro);
+// The content translator: it also knows the plural texts of the usage line.
+const t = contentTranslator(i18n.labels('partials'));
+// The page's own texts mark emphasis and code as <b> and <c> (components/template-rich-text.tsx); everything else is escaped.
+const marked = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/&lt;b&gt;([\s\S]*?)&lt;\/b&gt;/g, '<strong>$1</strong>').replace(/&lt;c&gt;([\s\S]*?)&lt;\/c&gt;/g, '<code class="inline-code">$1</code>');
+const partialStatus = (status: string) => status === 'published' ? t('content.partials.status.published') : status === 'draft' ? t('content.partials.status.draft') : status;
 ---
-<AppLayout title={`Global blocks — ${site.name}`} siteId={siteId}>
+<AppLayout title={`${t('content.partials.index.title')} — ${site.name}`} siteId={siteId}>
   <div class="app-header">
     <div>
-      <h1>Global blocks</h1>
-      <p class="muted" style="max-width: 760px;">
-        <strong>Global blocks</strong> are shared: edit one and every page that uses it changes.{' '}
-        <strong>Block templates</strong>{' '}are starting points: inserting one copies its blocks into a page, and that page's copy is then its own.
-      </p>
+      <h1>{t('content.partials.index.title')}</h1>
+      <p class="muted" style="max-width: 760px;" set:html={marked(t('content.partials.index.intro'))} />
     </div>
     {canEdit && <form method="POST" action={`/api/sites/${siteId}/partials/create`} class="row app-header__create-form">
-      <input name="name" required aria-label="Global block name" placeholder="Global block name" style="padding: 0.5rem 0.75rem; border: 1px solid var(--color-border); border-radius: var(--radius-md);" />
-      <select name="content_mode" aria-label="Content" style="padding: 0.5rem; border: 1px solid var(--color-border); border-radius: var(--radius-md);">
-        <option value="blocks">Blocks</option>
-        <option value="html">HTML (for HTML pages)</option>
+      <input name="name" required aria-label={t('content.partials.index.name')} placeholder={t('content.partials.index.name')} style="padding: 0.5rem 0.75rem; border: 1px solid var(--color-border); border-radius: var(--radius-md);" />
+      <select name="content_mode" aria-label={t('content.partials.index.content')} style="padding: 0.5rem; border: 1px solid var(--color-border); border-radius: var(--radius-md);">
+        <option value="blocks">{t('content.partials.index.blocks')}</option>
+        <option value="html">{t('content.partials.index.html_pages')}</option>
       </select>
-      <button type="submit" class="btn">+ New global block</button>
+      <button type="submit" class="btn">{t('content.partials.index.new')}</button>
     </form>}
   </div>
 
   <section class="gb-section">
     <div class="gb-section__head">
-      <h2>Layout</h2>
-      <span class="gb-section__hint">Auto-injected on every page</span>
+      <h2>{t('content.partials.index.layout')}</h2>
+      <span class="gb-section__hint">{t('content.partials.index.layout_hint')}</span>
     </div>
     <div class="gb-grid">
       <a href={`/app/sites/${siteId}/partials/header`} class="card gb-card">
         <div class="gb-card__icon">⬆️</div>
-        <h3 class="gb-card__title">Header</h3>
-        <p class="muted text-sm gb-card__meta">{header ? `${header.name} · ${header.status}` : 'not yet created'}</p>
+        <h3 class="gb-card__title">{t('content.partials.kind.header')}</h3>
+        <p class="muted text-sm gb-card__meta">{header ? `${header.name} · ${partialStatus(header.status)}` : t('content.partials.index.not_created')}</p>
       </a>
       <a href={`/app/sites/${siteId}/partials/footer`} class="card gb-card">
         <div class="gb-card__icon">⬇️</div>
-        <h3 class="gb-card__title">Footer</h3>
-        <p class="muted text-sm gb-card__meta">{footer ? `${footer.name} · ${footer.status}` : 'not yet created'}</p>
+        <h3 class="gb-card__title">{t('content.partials.kind.footer')}</h3>
+        <p class="muted text-sm gb-card__meta">{footer ? `${footer.name} · ${partialStatus(footer.status)}` : t('content.partials.index.not_created')}</p>
       </a>
     </div>
   </section>
 
   <section class="gb-section">
     <div class="gb-section__head">
-      <h2>Shared blocks</h2>
-      <span class="gb-section__hint">Add to a page from the block library under Global blocks. HTML pages use <code class="inline-code">&lt;x-include name="…" /&gt;</code>.</span>
+      <h2>{t('content.partials.index.shared')}</h2>
+      <span class="gb-section__hint" set:html={marked(t('content.partials.index.shared_hint', { code: '<x-include name="…" />' }))} />
     </div>
     {freeBlocks.length === 0 ? (
       <div class="card gb-empty">
-        <p class="muted" style="max-width: 520px; margin: 0 auto;">
-          Create a global block for content that must be identical on several pages, such as a call to action or an
-          announcement. Or select a section in the page editor and choose <strong>Make global block</strong>.
-        </p>
+        <p class="muted" style="max-width: 520px; margin: 0 auto;" set:html={marked(t('content.partials.index.empty'))} />
       </div>
     ) : (
       <div class="gb-grid">
@@ -84,7 +87,7 @@ const canEdit = ctx.permission !== 'read';
           <a href={`/app/sites/${siteId}/partials/${b.id}`} class="card gb-card">
             <div class="gb-card__icon">◈</div>
             <h3 class="gb-card__title">{b.name}</h3>
-            <p class="text-sm gb-card__meta">{b.content_mode === 'blocks' ? 'Blocks' : 'HTML'} · {b.status === 'published' ? 'Published' : 'Draft'} · {describeBlockUsage(usage.get(b.id) ?? emptyBlockUsage())}</p>
+            <p class="text-sm gb-card__meta">{b.content_mode === 'blocks' ? t('content.partials.index.blocks') : 'HTML'} · {b.status === 'published' ? t('content.common.published') : t('content.common.draft')} · {describeBlockUsage(usage.get(b.id) ?? emptyBlockUsage(), t)}</p>
             <p class="text-sm gb-card__meta"><code class="inline-code">{b.id}</code></p>
           </a>
         ))}
@@ -94,10 +97,10 @@ const canEdit = ctx.permission !== 'read';
 
   <section class="gb-section" id="block-templates">
     <div class="gb-section__head">
-      <h2>Block templates</h2>
-      <span class="gb-section__hint">Copied into a page when inserted; later edits stay on that page.</span>
+      <h2>{t('content.partials.index.block_templates')}</h2>
+      <span class="gb-section__hint">{t('content.partials.index.block_templates_hint')}</span>
     </div>
-    <BlockTemplateList client:load siteId={siteId} initial={blockTemplates} findings={templateFindings} canEdit={canEdit} canUseCollection={ctx.is_owner && ctx.design && canEdit} />
+    <BlockTemplateList client:load labels={i18n.labels('partials', 'collection')} siteId={siteId} initial={blockTemplates} findings={templateFindings} canEdit={canEdit} canUseCollection={ctx.is_owner && ctx.design && canEdit} />
   </section>
 
   <style is:global>

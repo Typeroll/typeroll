@@ -8,6 +8,7 @@ import { getSession } from '../../../../lib/auth';
 import { organizationMembership } from '../../../../lib/organization-session';
 import { roleCanManageOrganization } from '@typeroll/shared';
 import { SiteMoveSteps } from '../../../../components/SiteMoveSteps';
+import { orgPage } from '../../../../lib/org-page';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 const session = await getSession(Astro.cookies);
@@ -17,13 +18,14 @@ const membership = await organizationMembership(session.userId, session.orgId);
 if (!roleCanManageOrganization(membership?.role)) return Astro.redirect('/app/settings/transfers');
 const transferId = Astro.params.transferId ?? '';
 if (!/^[a-f0-9-]{36}$/.test(transferId)) return Astro.redirect('/app/settings/transfers');
+const { t, labels } = orgPage(Astro);
 ---
-<AppLayout title="Move a site">
+<AppLayout title={t('org.move.title')}>
   <div class="app-header">
     <div>
-      <p class="text-sm" style="margin: 0 0 4px;"><a href="/app/settings/transfers">Site transfers</a></p>
-      <h1>Move a site and its domain</h1>
+      <p class="text-sm" style="margin: 0 0 4px;"><a href="/app/settings/transfers">{t('org.transfers.title')}</a></p>
+      <h1>{t('org.move.heading')}</h1>
     </div>
   </div>
-  <SiteMoveSteps client:load orgId={session.orgId} transferId={transferId} />
+  <SiteMoveSteps client:load orgId={session.orgId} transferId={transferId} labels={labels} />
 </AppLayout>

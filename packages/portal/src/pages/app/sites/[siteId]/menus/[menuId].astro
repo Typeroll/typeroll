@@ -5,12 +5,23 @@ import { vstore } from '../../../../../lib/version-store';
 import { loadSiteContext } from '../../../../../lib/access';
 import { resolveRenderVersion } from '@typeroll/shared';
 import { menuPages, menuTaxonomies } from '../../../../../components/menu-list-model';
+import { contentTranslator } from '../../../../../components/content-i18n';
+import { contentPage } from '../../../../../lib/content-labels';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
 const { site, versionId, owner_org_id: orgId } = ctx;
 const siteId = site.id;
 const menuId = Astro.params.menuId;
+const i18n = contentPage(Astro);
+// MenuEditor shows the change history (editor) and the icon picker (fields).
+const labels = i18n.labels('menus', 'editor', 'fields', 'partials');
+const t = contentTranslator(labels);
+// The Navigation links block and its fields under the names the block editor shows them.
+const blockWords = {
+  block: i18n.t('blocks.core/navigation_links.label'), linksFrom: i18n.t('blocks.core/navigation_links.field.source.label'),
+  siteMenu: i18n.t('blocks.core/navigation_links.field.source.option.menu.label'), menu: i18n.t('blocks.core/navigation_links.field.menu.label'),
+};
 if (!menuId) return Astro.redirect(`/app/sites/${siteId}/menus`);
 
 const [menu, menus, pages, settings, definitions] = await Promise.all([
@@ -22,19 +33,19 @@ const [menu, menus, pages, settings, definitions] = await Promise.all([
 ]);
 if (!menu) return Astro.redirect(`/app/sites/${siteId}/menus`);
 
-const editorPages: MenuEditorPage[] = menuPages(pages, definitions, settings?.trailing_slash);
+const editorPages: MenuEditorPage[] = menuPages(pages, definitions, settings?.trailing_slash, t);
 
 // Locations other menus fill, so the editor can say which menu has one.
 const takenLocations: Record<string, string> = {};
 for (const other of menus) if (other.id !== menu.id) for (const location of other.locations ?? []) takenLocations[location] = other.name;
 ---
-<AppLayout title={`${menu.name} — Menus — ${site.name}`} siteId={siteId}>
+<AppLayout title={`${menu.name} — ${t('content.menus.title')} — ${site.name}`} siteId={siteId}>
   <div class="app-header">
     <div>
-      <a href={`/app/sites/${siteId}/menus`} class="muted text-sm">← Menus</a>
+      <a href={`/app/sites/${siteId}/menus`} class="muted text-sm">← {t('content.menus.title')}</a>
       <h1>{menu.name}</h1>
-      <p class="muted text-sm">Menu <code style="font-family: var(--font-mono);">{menu.id}</code></p>
+      <p class="muted text-sm">{t('content.menus.editor.tab.menu')} <code style="font-family: var(--font-mono);">{menu.id}</code></p>
     </div>
   </div>
-  <MenuEditor client:load siteId={siteId} menu={menu} pages={editorPages} takenLocations={takenLocations} canEdit={ctx.permission !== 'read'} renderVersion={resolveRenderVersion(settings?.render_version)} taxonomies={menuTaxonomies(settings)} />
+  <MenuEditor client:load siteId={siteId} menu={menu} pages={editorPages} takenLocations={takenLocations} canEdit={ctx.permission !== 'read'} renderVersion={resolveRenderVersion(settings?.render_version)} taxonomies={menuTaxonomies(settings)} labels={labels} blockWords={blockWords} />
 </AppLayout>

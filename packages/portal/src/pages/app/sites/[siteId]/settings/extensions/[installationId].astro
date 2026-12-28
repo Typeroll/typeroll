@@ -12,6 +12,8 @@ import { getStore } from '../../../../../../lib/datastore';
 import { maskExtensionConfig } from '../../../../../../lib/extensions/config';
 import { resolveExtensionVersion } from '../../../../../../lib/extensions/resolution';
 import { versionedExtensionInstallation } from '../../../../../../lib/extensions/version-config';
+import { labelsFor, translator } from '../../../../../../i18n';
+import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../../lib/interface-language';
 import '../../../../../../components/AppPages.css';
 
 const ctx = await loadSiteContext(Astro);
@@ -29,28 +31,33 @@ const [files, sources] = await Promise.all([
 const source = sources.find(entry => entry.id === stored.id);
 const recordHref = (type: string) => `/app/sites/${encodeURIComponent(site.id)}/notebook?namespace=${encodeURIComponent(stored.extension_id)}&kind=${encodeURIComponent(type)}`;
 Astro.response.headers.set('Cache-Control', 'private, no-store');
+const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
+const t = translator(language);
+const labels = labelsFor(language, 'site.extensions.', 'site.apps.save_settings', 'site.common.');
+// English keeps its plain joining word; the other languages use their own list form.
+const listed = (items: string[]) => language === 'en' ? items.join(' and ') : new Intl.ListFormat(language, { style: 'long', type: 'conjunction' }).format(items);
 ---
 <AppLayout title={`${manifest?.name ?? stored.extension_id} — ${site.name}`} siteId={site.id}>
   <div class="app-header"><div>
-    <a href={`/app/sites/${site.id}/settings/extensions`} class="muted text-sm">← Extensions</a>
+    <a href={`/app/sites/${site.id}/settings/extensions`} class="muted text-sm">← {t('site.extensions.title')}</a>
     <h1>{manifest?.name ?? stored.extension_id}</h1>
-    {manifest && <p class="muted">By {manifest.developer.name} · {release!.version}{stored.status !== 'enabled' && ' · turned off'}</p>}
+    {manifest && <p class="muted">{t(stored.status !== 'enabled' ? 'site.extensions.app.byline_off' : 'site.extensions.app.byline', { developer: manifest.developer.name, version: release!.version })}</p>}
   </div></div>
   <div class="app-page">
-    {!manifest && <p class="app-page__problem">No release of this app can run on the site now.</p>}
+    {!manifest && <p class="app-page__problem">{t('site.extensions.app.no_release')}</p>}
     {source && <section class="app-page__section" aria-labelledby="app-source-title">
-      <h2 id="app-source-title">From {source.source_name}</h2>
-      <p class="muted">Fills {source.content_types.map(type => type.label_plural).join(' and ') || 'nothing yet: choose the content types in its settings'}. New records become drafts, and changes wait until someone uses them.</p>
-      <div><a class="btn" href={`/app/sites/${site.id}/sources/${encodeURIComponent(stored.id)}#fetch`}>{source.action_label}</a> <a class="btn btn--secondary" href={`/app/sites/${site.id}/sources/${encodeURIComponent(stored.id)}`}>See the last fetch</a></div>
+      <h2 id="app-source-title">{t('site.extensions.app.from', { source: source.source_name })}</h2>
+      <p class="muted">{source.content_types.length ? t('site.extensions.app.fills', { types: listed(source.content_types.map(type => type.label_plural)) }) : t('site.extensions.app.fills_nothing')}</p>
+      <div><a class="btn" href={`/app/sites/${site.id}/sources/${encodeURIComponent(stored.id)}#fetch`}>{source.action_label}</a> <a class="btn btn--secondary" href={`/app/sites/${site.id}/sources/${encodeURIComponent(stored.id)}`}>{t('site.extensions.app.see_last_fetch')}</a></div>
     </section>}
-    {files && <AppFiles client:load siteId={site.id} initial={files} canRewrite={true} />}
+    {files && <AppFiles client:load siteId={site.id} initial={files} canRewrite={true} labels={labels} />}
     {manifest?.record_types?.length && <section class="app-page__section" aria-labelledby="app-records-title">
-      <h2 id="app-records-title">What it works with</h2>
+      <h2 id="app-records-title">{t('site.extensions.app.works_with')}</h2>
       <ul class="app-page__cards">{manifest.record_types.map(type => <li class="app-page__card"><a href={recordHref(type.type)}><strong>{type.label}</strong></a><p class="muted text-sm">{type.description}</p></li>)}</ul>
     </section>}
     {schema && Object.keys(schema.properties ?? {}).length > 0 && <section class="app-page__section" aria-labelledby="app-settings-title">
-      <h2 id="app-settings-title">Settings</h2>
-      <AppConfigForm client:load siteId={site.id} installationId={stored.id} schema={schema} initial={maskExtensionConfig(schema, configured)} />
+      <h2 id="app-settings-title">{t('site.extensions.settings')}</h2>
+      <AppConfigForm client:load siteId={site.id} installationId={stored.id} schema={schema} initial={maskExtensionConfig(schema, configured)} labels={labels} />
     </section>}
   </div>
 </AppLayout>

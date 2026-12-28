@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { readLinkValue, type LinkValue } from '@typeroll/shared';
 import { loadInternalPages, type InternalPageOption } from './internal-pages';
+import { useContentT } from './content-i18n';
 
 /**
  * A `link` field: a page on this Site (stored by id, so it follows slug
@@ -14,6 +15,7 @@ export default function LinkFieldInput({ id, siteId, value, onChange, label }: {
   onChange: (value: LinkValue | undefined) => void;
   label: string;
 }) {
+  const t = useContentT();
   const link = readLinkValue(value);
   const [mode, setMode] = useState<'page' | 'url'>(link.url && !link.page_id ? 'url' : 'page');
   const [pages, setPages] = useState<InternalPageOption[] | null>(null);
@@ -49,29 +51,29 @@ export default function LinkFieldInput({ id, siteId, value, onChange, label }: {
 
   return (
     <div className="link-input">
-      <div className="link-input__modes" role="group" aria-label={`${label}: link to`}>
-        <button type="button" aria-pressed={mode === 'page'} onClick={() => setMode('page')}>Page on this Site</button>
-        <button type="button" aria-pressed={mode === 'url'} onClick={() => setMode('url')}>Web address</button>
+      <div className="link-input__modes" role="group" aria-label={t('content.fields.link.group_aria', { label })}>
+        <button type="button" aria-pressed={mode === 'page'} onClick={() => setMode('page')}>{t('content.fields.link.page_mode')}</button>
+        <button type="button" aria-pressed={mode === 'url'} onClick={() => setMode('url')}>{t('content.fields.link.url_mode')}</button>
       </div>
       {mode === 'page' ? (
         <div className="link-input__page">
           {link.page_id && !searching ? (
             <div className="link-input__chosen">
               <span>
-                <strong>{current?.title ?? (pages ? 'Page not found' : 'Loading…')}</strong>
+                <strong>{current?.title ?? (pages ? t('content.fields.link.not_found') : t('content.common.loading'))}</strong>
                 {current?.url && <span className="link-input__url">{current.url}</span>}
               </span>
-              <button type="button" onClick={() => setSearching(true)} aria-label={`Change the page ${label} links to`}>Change</button>
-              <button type="button" onClick={() => write({})} aria-label={`Remove the link from ${label}`}>Remove</button>
+              <button type="button" onClick={() => setSearching(true)} aria-label={t('content.fields.link.change_aria', { label })}>{t('content.fields.link.change')}</button>
+              <button type="button" onClick={() => write({})} aria-label={t('content.fields.link.remove_aria', { label })}>{t('content.common.remove')}</button>
             </div>
           ) : (
             <>
-              <input id={inputId} type="search" placeholder="Search pages…" value={query} aria-label={`Search pages to link ${label} to`}
+              <input id={inputId} type="search" placeholder={t('content.fields.shared.search_pages')} value={query} aria-label={t('content.fields.link.search_aria', { label })}
                 onChange={e => setQuery(e.target.value)} />
-              {failed && <p role="alert" className="link-input__note">Could not load pages. Use a web address instead.</p>}
-              {pages && !failed && !query.trim() && <p className="link-input__note">Type part of a page title or address.</p>}
+              {failed && <p role="alert" className="link-input__note">{t('content.fields.link.load_failed')}</p>}
+              {pages && !failed && !query.trim() && <p className="link-input__note">{t('content.fields.link.hint')}</p>}
               {pages && !failed && query.trim() !== '' && (
-                <ul className="link-input__results" aria-label="Pages">
+                <ul className="link-input__results" aria-label={t('content.fields.link.results_aria')}>
                   {results.map(page => (
                     <li key={page.id}>
                       <button type="button" onClick={() => { write({ page_id: page.id, new_tab: link.new_tab }); setSearching(false); setQuery(''); }}>
@@ -79,22 +81,22 @@ export default function LinkFieldInput({ id, siteId, value, onChange, label }: {
                       </button>
                     </li>
                   ))}
-                  {!results.length && <li className="link-input__note">No pages match.</li>}
+                  {!results.length && <li className="link-input__note">{t('content.fields.link.no_match')}</li>}
                 </ul>
               )}
-              {searching && <button type="button" className="link-input__cancel" onClick={() => setSearching(false)}>Keep the current page</button>}
+              {searching && <button type="button" className="link-input__cancel" onClick={() => setSearching(false)}>{t('content.fields.link.keep')}</button>}
             </>
           )}
         </div>
       ) : (
-        <input id={inputId} type="text" inputMode="url" placeholder="https://example.com or mailto:…" value={link.page_id ? '' : link.url ?? ''}
-          aria-label={`${label}: web address`}
+        <input id={inputId} type="text" inputMode="url" placeholder={t('content.fields.link.url_placeholder')} value={link.page_id ? '' : link.url ?? ''}
+          aria-label={t('content.fields.link.url_aria', { label })}
           onChange={e => write({ url: e.target.value, new_tab: link.new_tab })} />
       )}
       <label htmlFor={newTabId} className="link-input__tab">
         <input id={newTabId} type="checkbox" checked={link.new_tab === true} disabled={!link.page_id && !link.url}
           onChange={e => write({ ...link, new_tab: e.target.checked })} />
-        Open in new tab
+        {t('content.fields.link.new_tab')}
       </label>
       <style>{LINK_INPUT_CSS}</style>
     </div>

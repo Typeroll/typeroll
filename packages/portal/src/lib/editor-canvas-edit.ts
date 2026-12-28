@@ -5,6 +5,7 @@
 // A static repeater's item texts are marked `items.{index}.{field}` and are
 // written back into that item of the authored block.
 import { inlineEditableTextFields, inlineRepeaterItemPatch, type Block, type BlockType } from '@typeroll/shared';
+import type { ContentT } from '../components/content-i18n';
 
 export const CANVAS_EDIT_MAX_LENGTH = 100_000;
 
@@ -39,7 +40,8 @@ export function acceptedCanvasEdit(
  * What the editor tells the author when the canvas could not take an edit in
  * place (`edit_locked` from the canvas, or an edit it had to refuse).
  */
-export function canvasEditLockedNote(lock: unknown): string {
+export function canvasEditLockedNote(lock: unknown, t?: ContentT): string {
+  if (t) return t(lock === 'source' ? 'content.editor.canvas.locked_source' : 'content.editor.canvas.locked_panel');
   return lock === 'source'
     ? 'This text comes from the listed pages. Edit it on the page it comes from; the list settings are in the panel.'
     : 'This text can’t be edited in place. Edit it in the block panel on the right.';

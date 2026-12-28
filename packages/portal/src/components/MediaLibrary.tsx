@@ -12,6 +12,9 @@ import { openDeletedFiles } from '../lib/media/deleted-files-dialog';
 import { heicWarning } from '../lib/media/image-content';
 import { prepareImageUpload } from '../lib/media/heic-conversion';
 import { libraryFiles, mediaCountLabel, mediaCounts, preparationSummary, withCounted, type MediaCounts, type PreparationStatus } from '../lib/media/library-status';
+import { knownText, mediaT } from '../lib/media/media-words';
+import { useMediaWords } from './use-media-words';
+import type { Labels } from '../i18n/client';
 
 interface UploadState {
   id: string;
@@ -47,13 +50,16 @@ interface Props {
   onSelect?: (item: Media) => void;
   /** Publishing a PDF is a Site admin action, like a deploy; the route enforces it too. */
   canPublishFiles?: boolean;
+  /** The library's words in the person's language (labelsFor(language, 'media.')); English without them. */
+  labels?: Labels | null;
 }
 
 const MAX_CONCURRENT_UPLOADS = 4;
 /** A pause in typing before the library is searched. */
 const SEARCH_DELAY = 250;
 
-export default function MediaLibrary({ siteId, initialItems, initialCursor = null, initialCounts, selectable, onSelect, canPublishFiles = false }: Props) {
+export default function MediaLibrary({ siteId, initialItems, initialCursor = null, initialCounts, selectable, onSelect, canPublishFiles = false, labels }: Props) {
+  const t = useMediaWords(labels);
   const [items, setItems] = useState<Media[]>(initialItems);
   const [uploads, setUploads] = useState<UploadState[]>([]);
   const [dragOver, setDragOver] = useState(false);
@@ -97,9 +103,9 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
   // The page header counts the files too (media.astro); keep it in step with uploads and deletions.
   useEffect(() => {
     for (const count of document.querySelectorAll<HTMLElement>('[data-media-count]')) {
-      if (count.dataset.mediaCount === siteId) count.textContent = mediaCountLabel(counts.total);
+      if (count.dataset.mediaCount === siteId) count.textContent = mediaCountLabel(counts.total, t);
     }
-  }, [siteId, counts.total]);
+  }, [siteId, counts.total, t]);
 
   const add = (item: Media) => {
     if (!addedIds.current.has(item.id) && !items.some((m) => m.id === item.id)) setCounts((cur) => withCounted(cur, item, 1));
@@ -163,7 +169,7 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
     let item: Media | null = start;
     while (item) {
       const outcome = await openMediaDetail({ siteId, item, canPublishFiles,
-        pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose or upload the new file', manage: false }))?.[0] ?? null });
+        pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: mediaT('media.dialog.replacement_title'), manage: false }))?.[0] ?? null });
       const current: Media = item;
       item = null;
       if (outcome.action === 'closed' || outcome.action === 'chosen') setItems((cur) => cur.map((m) => (m.id === outcome.item.id ? outcome.item : m)));
@@ -185,7 +191,7 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
         if (!cancelled) setUploadStatus(data);
       })
       .catch(() => {
-        if (!cancelled) setUploadStatus({ enabled: false, unreachable: true, reason: 'Could not reach the upload-status endpoint.' });
+        if (!cancelled) setUploadStatus({ enabled: false, unreachable: true, reason: mediaT('media.library.status_unreachable') });
       });
     return () => {
       cancelled = true;
@@ -206,7 +212,7 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
       if (cancelled) return;
       for (const job of jobs) {
         const id = `film-${job.id}`;
-        setUploads((u) => u.some((x) => x.id === id) ? u : [...u, { id, filename: 'Film', progress: filmJobPercent(job), phase: 'processing' }]);
+        setUploads((u) => u.some((x) => x.id === id) ? u : [...u, { id, filename: mediaT('media.library.film_name'), progress: filmJobPercent(job), phase: 'processing' }]);
         void followFilm(id, job);
       }
     })();
@@ -233,9 +239,9 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
     try {
       const response = await fetch(`/api/sites/${encodeURIComponent(siteId)}/media/preparation`, { method: 'POST' });
       const value = await response.json();
-      if (!response.ok) throw Error(value.error || 'Could not restart image preparation.');
+      if (!response.ok) throw Error(value.error || mediaT('media.library.preparation_restart_failed'));
       setPreparation(value);
-    } catch (error) { setPreparationError(error instanceof Error ? error.message : 'Could not restart image preparation.'); }
+    } catch (error) { setPreparationError(error instanceof Error ? error.message : mediaT('media.library.preparation_restart_failed')); }
   }
 
   // Drag/drop listener on the whole page so the user can drop anywhere.
@@ -278,7 +284,7 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
   }
 
   async function uploadDescribed(file: File) {
-    const uploaded = await openMediaUpload({ siteId, file, title: 'Upload to the media library' });
+    const uploaded = await openMediaUpload({ siteId, file, title: mediaT('media.library.upload_dialog_title') });
     if (uploaded) { add(uploaded); refreshPreparation.current(); }
   }
 
@@ -298,21 +304,21 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
         onChange: (now) => setUploads((u) => u.map((x) => x.id === id ? { ...x, phase: 'processing', progress: filmJobPercent(now) } : x)),
       });
       if (!job) return;
-      if (job.state === 'failed') throw new Error(job.error || 'The film could not be processed.');
+      if (job.state === 'failed') throw new Error(job.error || mediaT('media.film.not_processed'));
       for (const item of await filmJobMedia(siteId, job)) add(item);
       setUploads((u) => u.map((x) => x.id === id ? { ...x, phase: 'complete', progress: 100 } : x));
       window.setTimeout(() => setUploads((u) => u.filter((x) => x.id !== id)), 1200);
     } catch (error) {
-      setUploads((u) => u.map((x) => x.id === id ? { ...x, phase: 'error', errorTitle: 'The film could not be prepared.', error: error instanceof Error ? error.message : '' } : x));
+      setUploads((u) => u.map((x) => x.id === id ? { ...x, phase: 'error', errorTitle: mediaT('media.film.not_prepared'), error: error instanceof Error ? error.message : '' } : x));
     }
   }
 
   async function runUpload(task: { id: string; file: File; siteId: string }) {
     setUploads((u) => u.map((x) => x.id === task.id ? { ...x, phase: 'uploading' } : x));
     try {
-      const route = libraryUploadRoute(task.file, takesFilmsNow.current, storageNow.current.missing);
+      const route = libraryUploadRoute(task.file, takesFilmsNow.current, storageNow.current.missing, mediaT);
       if (route.route === 'refused' && route.storage) {
-        setUploads((u) => u.map((x) => x.id === task.id ? { ...x, phase: 'error', errorTitle: 'Not uploaded.', error: route.reason, settingsUrl: storageNow.current.settingsUrl } : x));
+        setUploads((u) => u.map((x) => x.id === task.id ? { ...x, phase: 'error', errorTitle: mediaT('media.library.not_uploaded'), error: route.reason, settingsUrl: storageNow.current.settingsUrl } : x));
         return;
       }
       if (route.route === 'refused') throw new Error(route.reason);
@@ -333,7 +339,7 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
       completeUpload(task.id, uploaded, prepared.note ? 6000 : undefined);
     } catch (error) {
       setUploads((u) => u.map((x) => x.id === task.id
-        ? { ...x, phase: 'error', retryable: error instanceof MediaFinalizeError && error.retryable, error: error instanceof Error ? error.message : 'Failed' }
+        ? { ...x, phase: 'error', retryable: error instanceof MediaFinalizeError && error.retryable, error: error instanceof Error ? error.message : mediaT('media.library.failed') }
         : x));
     } finally {
       activeUploads.current--;
@@ -357,7 +363,7 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
     try {
       completeUpload(upload.id, await verifyLibraryUpload(siteId, upload.finalize));
     } catch (error) {
-      setUploads((u) => u.map((x) => x.id === upload.id ? { ...x, phase: 'error', retryable: error instanceof MediaFinalizeError && error.retryable, error: error instanceof Error ? error.message : 'Verification failed' } : x));
+      setUploads((u) => u.map((x) => x.id === upload.id ? { ...x, phase: 'error', retryable: error instanceof MediaFinalizeError && error.retryable, error: error instanceof Error ? error.message : mediaT('media.library.verification_failed') } : x));
     }
   }
 
@@ -367,25 +373,25 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
 
   return (
     <div className="media">
-      <p className="text-sm muted">Upload your original images. Typeroll prepares smaller website versions automatically in the background or when you publish.</p>
+      <p className="text-sm muted">{t('media.library.intro')}</p>
       {deleted && (
         <div className="media__alert" role="status" style={{ alignItems: 'center', flexWrap: 'wrap' }} data-media-deleted>
           <div style={{ flex: '1 1 220px', minWidth: 0, overflowWrap: 'anywhere' }}>
-            <strong>Deleted “{deleted.filename}”.</strong>
+            <strong>{t('media.library.deleted', { filename: deleted.filename })}</strong>
             {deleted.warnings.map((warning) => <div key={warning} className="text-sm">{warning}</div>)}
           </div>
-          <button type="button" className="btn btn--secondary" onClick={() => setDeleted(null)}>Dismiss</button>
+          <button type="button" className="btn btn--secondary" onClick={() => setDeleted(null)}>{t('media.library.dismiss')}</button>
         </div>
       )}
-      {preparation && filter !== 'pdf' && filter !== 'document' && (() => { const summary = preparationSummary(preparation); return (
+      {preparation && filter !== 'pdf' && filter !== 'document' && (() => { const summary = preparationSummary(preparation, t); return (
         <div className={`media__alert media__alert--${summary.tone}`} role="status" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
           <div style={{ flex: '1 1 220px', minWidth: 0 }}>
             <strong>{summary.title}</strong>
             <div className="text-sm">{summary.detail}</div>
-            {summary.tone !== 'done' && <div className="text-sm muted">This status applies to image variants only. PDFs can be published individually from their details, without image preparation.</div>}
+            {summary.tone !== 'done' && <div className="text-sm muted">{t('media.preparation.variants_only')}</div>}
           </div>
-          {preparation.state === 'failed' && <button type="button" className="btn btn--secondary" onClick={retryPreparation}>Retry preparation</button>}
-          {preparation.state === 'waiting' && <a href="/app/settings/publishing">Open Publishing</a>}
+          {preparation.state === 'failed' && <button type="button" className="btn btn--secondary" onClick={retryPreparation}>{t('media.preparation.retry')}</button>}
+          {preparation.state === 'waiting' && <a href="/app/settings/publishing">{t('media.library.open_publishing')}</a>}
           {preparationError && <div role="alert">{preparationError}</div>}
         </div>
       ); })()}
@@ -393,13 +399,13 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
         <div className="media__alert" role="alert">
           <div className="media__alert-icon" aria-hidden>⚠</div>
           <div>
-            <div style={{ fontWeight: 600, marginBottom: 4 }}>Media uploads are disabled</div>
+            <div style={{ fontWeight: 600, marginBottom: 4 }}>{t('media.library.uploads_disabled')}</div>
             <div className="text-sm">{uploadStatus.reason}</div>
             {uploadStatus.settings_url
-              ? <div className="text-sm" style={{ marginTop: 6 }}><a href={uploadStatus.settings_url}>Open Publishing</a></div>
+              ? <div className="text-sm" style={{ marginTop: 6 }}><a href={uploadStatus.settings_url}>{t('media.library.open_publishing')}</a></div>
               : uploadStatus.missing?.length ? (
                 <div className="text-sm muted" style={{ marginTop: 6 }}>
-                  Set these in <code>packages/portal/.env</code> (or the hosting platform's env vars in production), then restart the dev server.
+                  {t('media.library.env_hint').split('{file}')[0]}<code>packages/portal/.env</code>{t('media.library.env_hint').split('{file}')[1]}
                 </div>
               ) : null}
           </div>
@@ -410,7 +416,7 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
           <div className="media__overlay-inner">
             <div style={{ fontSize: 48 }}>📥</div>
             <div style={{ fontSize: '1.25rem', fontWeight: 600, marginTop: '0.5rem' }}>
-              Drop to upload
+              {t('media.library.drop')}
             </div>
           </div>
         </div>
@@ -418,11 +424,11 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
 
       <div className="media__toolbar">
         <button className="btn" onClick={() => inputRef.current?.click()}>
-          + Upload files
+          {t('media.library.upload_button')}
         </button>
-        <span className="muted text-sm">— or drag and drop anywhere on the page. Images, PDFs, MP4 or WebM video and MP3, M4A or OGG audio up to 25 MB.{takesFilms && ' MP4, MOV or WebM films up to 4 GB.'}</span>
+        <span className="muted text-sm">{t('media.library.upload_hint')}{takesFilms && ` ${t('media.library.upload_hint_films')}`}</span>
         {!selectable && <button type="button" className="btn btn--ghost btn--sm" style={{ marginLeft: 'auto' }} onClick={() => void openDeletedFiles({ siteId,
-          pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: 'Choose or upload the new file', manage: false }))?.[0] ?? null })}>Deleted files</button>}
+          pickReplacement: async (kind) => (await openMediaPicker({ siteId, kinds: [kind], title: mediaT('media.dialog.replacement_title'), manage: false }))?.[0] ?? null })}>{t('media.library.deleted_files')}</button>}
         <input
           ref={inputRef}
           type="file"
@@ -446,8 +452,8 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
             <div key={u.id} className={`media__upload ${u.error ? 'media__upload--error' : u.warning ? 'media__upload--warning' : ''}`}>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div className="text-sm" style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{u.filename}</div>
-                {u.note && <div className="media__upload-note" role="status">{u.note}</div>}
-                {u.warning && <div className="media__upload-warning" role="note"><strong>Uploaded with a warning.</strong> {u.warning}</div>}
+                {u.note && <div className="media__upload-note" role="status">{knownText(u.note, t)}</div>}
+                {u.warning && <div className="media__upload-warning" role="note"><strong>{t('media.library.uploaded_with_warning')}</strong> {knownText(u.warning, t)}</div>}
                 {!u.error && !u.warning && (
                   <div className="media__bar">
                     <div className="media__bar-fill" style={{ width: `${u.progress}%`, background: 'var(--color-primary)' }} />
@@ -455,22 +461,22 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
                 )}
                 {u.error && (
                   <div className="media__upload-error">
-                    <strong>{u.errorTitle ?? 'Upload failed.'}</strong> {u.error}
-                    {u.settingsUrl && <> <a href={u.settingsUrl}>Open Publishing</a></>}
+                    <strong>{u.errorTitle ?? t('media.library.upload_failed')}</strong> {knownText(u.error, t)}
+                    {u.settingsUrl && <> <a href={u.settingsUrl}>{t('media.library.open_publishing')}</a></>}
                   </div>
                 )}
               </div>
               <div className="media__upload-status">
-                {u.phase === 'error' ? '⚠' : u.phase === 'complete' ? '✓' : u.phase === 'queued' ? 'Waiting to upload…' : u.phase === 'processing' ? (u.progress > 0 ? `Processing film… ${Math.round(u.progress)}%` : 'Processing film…') : u.phase === 'verifying' || u.progress >= 100 ? 'Verifying upload…' : `${Math.round(u.progress)}%`}
+                {u.phase === 'error' ? '⚠' : u.phase === 'complete' ? '✓' : u.phase === 'queued' ? t('media.library.waiting') : u.phase === 'processing' ? (u.progress > 0 ? t('media.film.processing_percent', { percent: Math.round(u.progress) }) : t('media.film.processing')) : u.phase === 'verifying' || u.progress >= 100 ? t('media.upload.verifying') : `${Math.round(u.progress)}%`}
               </div>
-              {u.error && u.retryable && u.finalize && <button type="button" className="btn btn--secondary btn--sm" onClick={() => void retryVerification(u)}>Retry verification</button>}
+              {u.error && u.retryable && u.finalize && <button type="button" className="btn btn--secondary btn--sm" onClick={() => void retryVerification(u)}>{t('media.upload.retry_verification')}</button>}
               {(u.error || u.warning) && (
                 <button
                   type="button"
                   className="btn btn--ghost btn--sm"
                   onClick={() => setUploads((cur) => cur.filter((x) => x.id !== u.id))}
-                  aria-label={u.error ? 'Dismiss error' : 'Dismiss warning'}
-                  title="Dismiss"
+                  aria-label={u.error ? t('media.library.dismiss_error') : t('media.library.dismiss_warning')}
+                  title={t('media.library.dismiss')}
                 >
                   ×
                 </button>
@@ -483,20 +489,20 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
       {counts.total === 0 ? (
         <div className="card" style={{ textAlign: 'center', padding: '3rem 2rem' }}>
           <div style={{ fontSize: 36 }}>🖼️</div>
-          <p className="muted" style={{ marginTop: '0.75rem' }}>No media yet. Drop files anywhere or click upload.</p>
+          <p className="muted" style={{ marginTop: '0.75rem' }}>{t('media.library.empty')}</p>
         </div>
       ) : (
         <>
         {demoCount > 0 && (
           <p className="media__demo-notice" role="note">
-            <span className="media__demo">Demo</span> {demoCount === 1 ? '1 file came' : `${demoCount} files came`} with a package as demo content. Replace {demoCount === 1 ? 'it' : 'them'} with your own before the site is published.
+            <span className="media__demo">{t('media.library.demo')}</span> {t('media.library.demo_notice', { count: demoCount })}
           </p>
         )}
         <div className="media__filters">
-          <MediaKindFilter counts={counts} value={filter} onChange={setFilter} />
-          <input type="search" className="media__search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by name or description" aria-label="Search the media library" />
+          <MediaKindFilter counts={counts} value={filter} onChange={setFilter} t={t} />
+          <input type="search" className="media__search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('media.library.search_placeholder')} aria-label={t('media.search_label')} />
         </div>
-        {shown.length === 0 && listing === 'idle' && !cursor && <p className="muted">Nothing matches. Clear the search or choose another type.</p>}
+        {shown.length === 0 && listing === 'idle' && !cursor && <p className="muted">{t('media.library.nothing_matches')}</p>}
         <div className="media__grid">
           {shown.map((m) => (
             <div key={m.id} className="media__item">
@@ -505,20 +511,20 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
                 className="media__item-preview"
                 disabled={selectable && !mediaReadiness(m).selectable}
                 onClick={() => (selectable && onSelect ? mediaReadiness(m).selectable && onSelect(m) : void openDetails(m))}
-                title={selectable ? mediaReadiness(m).message ?? 'Select' : 'Open details'}
+                title={selectable ? knownText(mediaReadiness(m).message, t) ?? t('media.library.select') : t('media.library.open_details')}
               >
-                <MediaThumb item={m} size={200} />
+                <MediaThumb item={m} size={200} t={t} />
                 <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>{`${m.filename} (${mediaKind(m)})`}</span>
               </button>
               <div className="media__meta">
                 <div className="text-sm" title={m.filename} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.filename}</div>
-                {m.demo && <span className="media__demo" title="Demo content from a package: replace it before the site is published.">Demo</span>}
+                {m.demo && <span className="media__demo" title={t('media.library.demo_title')}>{t('media.library.demo')}</span>}
                 <div className="row" style={{ gap: 4, marginTop: 4 }}>
-                  <button className="btn btn--ghost btn--sm" onClick={() => publicMediaUrl(m) ? copy(publicMediaUrl(m)!) : void openDetails(m)} title={publicMediaUrl(m) ? "Copy public URL" : "View file details"} aria-label={publicMediaUrl(m) ? `Copy public URL for ${m.filename}` : `View details for ${m.filename}`}>📋</button>
+                  <button className="btn btn--ghost btn--sm" onClick={() => publicMediaUrl(m) ? copy(publicMediaUrl(m)!) : void openDetails(m)} title={publicMediaUrl(m) ? t('media.library.copy_url') : t('media.library.view_details')} aria-label={publicMediaUrl(m) ? t('media.library.copy_url_for', { filename: m.filename }) : t('media.library.view_details_for', { filename: m.filename })}>📋</button>
                   {selectable ? (
-                    <button className="btn btn--sm" disabled={!mediaReadiness(m).selectable} title={mediaReadiness(m).message ?? undefined} onClick={() => { if (mediaReadiness(m).selectable) onSelect?.(m); }}>Select</button>
+                    <button className="btn btn--sm" disabled={!mediaReadiness(m).selectable} title={knownText(mediaReadiness(m).message, t) ?? undefined} onClick={() => { if (mediaReadiness(m).selectable) onSelect?.(m); }}>{t('media.library.select')}</button>
                   ) : (
-                    <button className="btn btn--ghost btn--sm" onClick={() => void openDetails(m)} title="Open details">Edit</button>
+                    <button className="btn btn--ghost btn--sm" onClick={() => void openDetails(m)} title={t('media.library.open_details')}>{t('media.edit')}</button>
                   )}
                 </div>
               </div>
@@ -526,9 +532,9 @@ export default function MediaLibrary({ siteId, initialItems, initialCursor = nul
           ))}
         </div>
         <div className="media__more" role="status">
-          {listing === 'loading' && <span className="muted">Loading files…</span>}
-          {listing === 'failed' && <>The files could not be loaded. <button type="button" className="btn btn--secondary btn--sm" onClick={() => void load(cursor)}>Try again</button></>}
-          {listing === 'idle' && cursor && <button ref={more} type="button" className="btn btn--secondary" onClick={() => void load(cursor)}>Show more files</button>}
+          {listing === 'loading' && <span className="muted">{t('media.library.loading_files')}</span>}
+          {listing === 'failed' && <>{t('media.library.load_failed')} <button type="button" className="btn btn--secondary btn--sm" onClick={() => void load(cursor)}>{t('media.try_again')}</button></>}
+          {listing === 'idle' && cursor && <button ref={more} type="button" className="btn btn--secondary" onClick={() => void load(cursor)}>{t('media.library.show_more')}</button>}
         </div>
         </>
       )}
