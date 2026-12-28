@@ -6,7 +6,7 @@
 
 import type { APIRoute } from 'astro';
 import { isApiKeyPrefix, listMobileDevices, revokePersonalConnection } from '../../../../../lib/api-keys';
-import { accountJson, requireMobileDevice } from '../../../../../lib/mobile-account';
+import { accountJson, auditAccountChange, requireMobileDevice } from '../../../../../lib/mobile-account';
 
 export const prerender = false;
 
@@ -16,5 +16,6 @@ export const DELETE: APIRoute = async ({ request, params }) => {
   const id = params.deviceId;
   const device = isApiKeyPrefix(id) ? (await listMobileDevices(guard.value.userId)).find(entry => entry.id === id) : undefined;
   if (!device || !await revokePersonalConnection(guard.value.userId, device.id)) return accountJson({ error: 'Device not found', code: 'not_found' }, 404);
+  await auditAccountChange(request, guard.value, { action: 'sign_out_device', status: 200, targetDeviceId: device.id });
   return accountJson({ signed_out: true, id: device.id });
 };

@@ -9,7 +9,7 @@
 import type { APIRoute } from 'astro';
 import { limitAuthRequest } from '../../../../lib/auth-request';
 import { membershipManagedResponse } from '../../../../lib/access-provider/managed';
-import { accountJson, requireMobileDevice } from '../../../../lib/mobile-account';
+import { accountJson, auditAccountChange, requireMobileDevice } from '../../../../lib/mobile-account';
 import { createOrganization, organizationNameFrom } from '../../../../lib/organization-onboarding';
 
 export const prerender = false;
@@ -25,5 +25,6 @@ export const POST: APIRoute = async ({ request, url }) => {
   if (!body) return accountJson({ error: 'Invalid JSON body' }, 400);
   const name = organizationNameFrom(body.name);
   const result = await createOrganization(guard.value, name, request.headers.get('Idempotency-Key'));
+  await auditAccountChange(request, guard.value, { action: 'create_organization', status: result.orgId ? 201 : result.status, orgId: result.orgId, body: { name } });
   return result.orgId ? accountJson({ organization: { id: result.orgId, name }, ...(result.body.reused ? { reused: true } : {}) }, 201) : accountJson(result.body, result.status);
 };

@@ -7,7 +7,7 @@ import type { APIRoute } from 'astro';
 import { changeDisplayName, displayName, MAX_DISPLAY_NAME, nameManagedHere } from '../../../../lib/account-security';
 import { signInMode } from '../../../../lib/identity/portal-auth';
 import { accountDeletionUrl } from '../../../../lib/mobile-app';
-import { accountJson, requireMobileDevice, type MobilePerson } from '../../../../lib/mobile-account';
+import { accountJson, auditAccountChange, requireMobileDevice, type MobilePerson } from '../../../../lib/mobile-account';
 import { organizationCreationOpen } from '../../../../lib/organization-creation';
 import { accessDecisions } from '../../../../lib/access-provider';
 
@@ -42,5 +42,6 @@ export const PATCH: APIRoute = async ({ request }) => {
   const name = displayName((await request.json().catch(() => null) as { name?: unknown } | null)?.name);
   if (!name) return accountJson({ error: `Enter a name of at most ${MAX_DISPLAY_NAME} characters.`, code: 'name_invalid' }, 400);
   await changeDisplayName(guard.value, name);
+  await auditAccountChange(request, guard.value, { action: 'rename', status: 200 });
   return accountJson(await account(request, guard.value, name));
 };

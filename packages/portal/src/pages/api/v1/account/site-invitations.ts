@@ -10,7 +10,7 @@
 import type { APIRoute } from 'astro';
 import { limitAuthRequest } from '../../../../lib/auth-request';
 import { membershipManagedResponse } from '../../../../lib/access-provider/managed';
-import { accountJson, requireMobileDevice } from '../../../../lib/mobile-account';
+import { accountJson, auditAccountChange, requireMobileDevice } from '../../../../lib/mobile-account';
 import { acceptSiteInvite, siteInviteTokenFromInput } from '../../../../lib/site-members';
 import { noStore, siteMemberErrorResponse } from '../../../../lib/site-member-routes';
 
@@ -29,6 +29,11 @@ export const POST: APIRoute = async ({ request, url }) => {
   if (!token) return accountJson({ error: 'Token is required', code: 'invite_invalid' }, 400);
   try {
     const ref = await acceptSiteInvite(token, { userId: person.userId, email: person.email, displayName: person.displayName });
+    await auditAccountChange(request, person, { action: 'accept_site_invitation', status: 200, orgId: ref.orgId, siteId: ref.siteId });
     return accountJson({ site: { id: ref.siteId, organization_id: ref.orgId } });
-  } catch (error) { return noStore(siteMemberErrorResponse(error)); }
+  } catch (error) {
+    const refused = noStore(siteMemberErrorResponse(error));
+    await auditAccountChange(request, person, { action: 'accept_site_invitation', status: refused.status });
+    return refused;
+  }
 };

@@ -293,3 +293,47 @@ describe('a person without an Organization', () => {
     expect(await store.getDoc(paths.siteMember('acme', 'main', pat.userId))).not.toBeNull();
   });
 });
+
+describe('the record of what the app changed', () => {
+  it('names the device like any other credential, in the Organization’s or Site’s audit log and the server log', async () => {
+    const lines: Array<Record<string, unknown>> = [];
+    const log = vi.spyOn(console, 'log').mockImplementation(line => { try { lines.push(JSON.parse(String(line))); } catch { /* another line */ } });
+    const owner = await person('owner@example.test');
+    await join('acme', owner.userId, 'owner', owner.email);
+    await join('beta', owner.userId, 'owner', owner.email);
+    await store.setDoc(paths.site('beta', 'main'), { name: 'Main', slug: 'main', created_at: '2026-01-01T00:00:00.000Z' });
+    const pat = await person('pat@example.test');
+    const phone = await device(pat.userId);
+    const tablet = await device(pat.userId, 'Tablet');
+    const post = (route: unknown, path: string, body: unknown) => call(route as Route, path, phone.token, { body, headers: { 'user-agent': 'TyperollApp/1' } });
+
+    expect((await post(organizationsRoute, '/api/v1/account/organizations', { name: 'Pat & Co' })).status).toBe(201);
+    const invitation = await createInvite({ orgId: 'acme', ttlDays: 7, createdBy: { id: owner.userId }, email: pat.email, role: 'editor' });
+    expect((await post(organizationInvitationsRoute, '/api/v1/account/organization-invitations', { token: invitation.inviteUrl })).status).toBe(200);
+    expect((await post(organizationInvitationsRoute, '/api/v1/account/organization-invitations', { token: 'not-an-invitation' })).status).toBe(400);
+    const siteInvite = await createSiteInvite({ ref: { orgId: 'beta', siteId: 'main' }, actor: { kind: 'org_member', userId: owner.userId, role: 'owner' } as never, via: 'portal', body: { email: pat.email }, send: false });
+    expect((await post(siteInvitationsRoute, '/api/v1/account/site-invitations', { token: siteInvite.invite_url })).status).toBe(200);
+    expect((await call(accountRoute.PATCH as Route, '/api/v1/account', phone.token, { method: 'PATCH', body: { name: 'Pat Example' } })).status).toBe(200);
+    expect((await call(deviceRoute as Route, `/api/v1/account/devices/${tablet.id}`, phone.token, { method: 'DELETE', params: { deviceId: tablet.id } })).status).toBe(200);
+    const sessions = await (await call(sessionsRoute as Route, '/api/v1/account/sessions', phone.token)).json() as { sessions: Array<{ id: string }> };
+    const sessionId = sessions.sessions[0]!.id;
+    expect((await call(sessionRoute as Route, `/api/v1/account/sessions/${sessionId}`, phone.token, { method: 'DELETE', params: { sessionId } })).status).toBe(200);
+    log.mockRestore();
+
+    const entry = { key_prefix: phone.id, actor_user_id: pat.userId, user_agent: 'TyperollApp/1' };
+    expect(await store.listDocs(`${paths.org('pat-co')}/api_audit`)).toMatchObject([{ ...entry, method: 'POST', path: '/api/v1/account/organizations', status: 201 }]);
+    expect(await store.listDocs(`${paths.org('acme')}/api_audit`)).toMatchObject([{ ...entry, method: 'POST', path: '/api/v1/account/organization-invitations', status: 200 }]);
+    expect(await store.listDocs(paths.apiAudit('beta', 'main'))).toMatchObject([{ key_prefix: phone.id, actor_user_id: pat.userId, method: 'POST', path: '/api/v1/account/site-invitations', status: 200 }]);
+
+    const changes = lines.filter(line => line.event === 'app_account_change');
+    expect(changes.map(line => [line.action, line.status])).toEqual([
+      ['create_organization', 201], ['accept_organization_invitation', 200], ['accept_organization_invitation', 400],
+      ['accept_site_invitation', 200], ['rename', 200], ['sign_out_device', 200], ['end_session', 200],
+    ]);
+    for (const line of changes) expect(line).toMatchObject({ user_id: pat.userId, device: phone.id });
+    expect(changes[5]).toMatchObject({ target_device: tablet.id });
+    // No token, key, invitation, session id or address reaches either record.
+    const recorded = JSON.stringify([changes, await store.listDocs(`${paths.org('pat-co')}/api_audit`), await store.listDocs(`${paths.org('acme')}/api_audit`), await store.listDocs(paths.apiAudit('beta', 'main'))]);
+    for (const secret of [phone.token, phone.key, tablet.key, invitation.inviteUrl, siteInvite.invite_url, sessionId, pat.email]) expect(recorded).not.toContain(secret);
+  });
+});

@@ -17,6 +17,8 @@ import { listMobileDevices, type PersonalConnection } from './api-keys';
 import { getPortalAuth } from './identity/portal-auth';
 import { verifyMobileAccessToken } from './mobile-app';
 import { rateLimit } from './rate-limit';
+import { previewBody, recordAudit } from './api-audit';
+import { authClientAddress } from './auth-request';
 
 export const APP_DEVICE_REQUIRED = 'app_device_required';
 
@@ -68,4 +70,33 @@ export function deviceView(device: PersonalConnection, currentId: string) {
 
 export async function deviceViews(person: MobilePerson) {
   return (await listMobileDevices(person.userId)).map(device => deviceView(device, person.deviceId));
+}
+
+export type AccountChange = 'rename' | 'sign_out_device' | 'end_session' | 'create_organization' | 'accept_organization_invitation' | 'accept_site_invitation';
+
+/**
+ * Record what a device of the Typeroll app changed on its person's account, successful or refused. The
+ * device's connection id names the credential, as a key's prefix does for the REST API (lib/api-audit.ts).
+ * A change that concerns an Organization or a Site is written to that one's audit log, where its
+ * administrators read it; every change is also one structured line in the server log, because a person's
+ * own name, devices and sessions belong to no Organization. Neither holds a token, a session id or an
+ * address: the body preview masks them as for every audited request. Never fails the request.
+ */
+export async function auditAccountChange(request: Request, person: MobilePerson, change: {
+  action: AccountChange; status: number; orgId?: string | null; siteId?: string | null; targetDeviceId?: string; body?: unknown;
+}): Promise<void> {
+  try {
+    console.log(JSON.stringify({
+      event: 'app_account_change', action: change.action, status: change.status, user_id: person.userId, device: person.deviceId,
+      ...(change.orgId ? { organization_id: change.orgId } : {}), ...(change.siteId ? { site_id: change.siteId } : {}),
+      ...(change.targetDeviceId ? { target_device: change.targetDeviceId } : {}),
+    }));
+    if (!change.orgId) return;
+    await recordAudit({
+      orgId: change.orgId, siteId: change.siteId ?? '', keyPrefix: person.deviceId, actorUserId: person.userId,
+      method: request.method, path: new URL(request.url).pathname, status: change.status,
+      ip: authClientAddress(request, '') || undefined, userAgent: request.headers.get('user-agent') ?? undefined,
+      bodyPreview: previewBody(change.body),
+    });
+  } catch { /* the change itself is done */ }
 }
