@@ -18,6 +18,7 @@ import { authClientAddress, limitAuthRequest, readAuthBody } from '../../../../l
 // client id, scope and audience: its tokens are accepted by the REST API and
 // never by the MCP endpoint, and an MCP token is never refreshed into one.
 
+import crypto from 'node:crypto';
 import type { APIRoute } from 'astro';
 import { verifyApiToken, revokeVerifiedConnection, activateMobileDevice } from '../../../../lib/api-keys';
 import { MAX_ACTIVE_DEVICES, MOBILE_CLIENT_ID, MOBILE_SCOPE, mobileAudience } from '../../../../lib/mobile-app';
@@ -49,30 +50,55 @@ function mobileTokens(apiKey: string, audience: string, refreshJti: string, devi
     ...(device ? { device } : {}) }), { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 }
 
-export const POST: APIRoute = async ({ request, clientAddress }) => {
-  const limited = await limitAuthRequest(`mcp-token:${authClientAddress(request, clientAddress || 'unknown')}`, 120);
-  if (limited) return limited;
+// Rate limits, per minute.
+//
+// A refresh token that this server signed is counted per connection, so the people who share an address (a
+// phone carrier's or an office's) cannot use up each other's budget. An app refreshes about once an hour and
+// repeats a refresh whose answer it lost; REFRESH_PER_CONNECTION leaves room for that and for several
+// processes of one app starting together, while a loop on one device stops after ten.
+//
+// REFRESH_PER_ADDRESS is only a ceiling on work per address: at one refresh an hour per device, twenty a
+// second is far more than the devices behind one address need, and still bounds what one sender can ask for.
+//
+// Everything else (a code exchange, an unknown grant, a body that cannot be read, a refresh token this
+// server did not sign) is guessing or a new sign-in, and keeps the earlier limit per address.
+const OTHER_PER_ADDRESS = 120;
+const REFRESH_PER_ADDRESS = 1200;
+const REFRESH_PER_CONNECTION = 10;
+
+/** The connection of a refresh token this server signed, as a hash; null for anything else. */
+function refreshConnection(body: Record<string, string> | null): string | null {
+  if (body?.grant_type !== 'refresh_token' || typeof body.refresh_token !== 'string') return null;
+  const signed = verifyToken(body.refresh_token);
+  return signed?.kind === 'refresh' ? crypto.createHash('sha256').update(signed.apiKey).digest('hex') : null;
+}
+
+async function readBody(request: Request): Promise<Record<string, string> | null> {
   // RFC 6749 §3.2: token endpoint accepts application/x-www-form-urlencoded.
   // We tolerate JSON too because some MCP clients send that even though
   // the spec calls for form-encoded.
-  let body: Record<string, string>;
   const ctype = request.headers.get('content-type') ?? '';
-  if (ctype.includes('application/json')) {
-    try {
-      body = (JSON.parse(await readAuthBody(request))) as Record<string, string>;
-    } catch {
-      return err('invalid_request', 'Body must be JSON or x-www-form-urlencoded');
-    }
-  } else {
-    let form: URLSearchParams;
-    try { form = new URLSearchParams(await readAuthBody(request)); } catch { return err('invalid_request', 'Body must be JSON or x-www-form-urlencoded'); }
-    body = {};
-    form.forEach((v, k) => {
-      body[k] = String(v);
-    });
-  }
+  try {
+    if (ctype.includes('application/json')) return JSON.parse(await readAuthBody(request)) as Record<string, string>;
+    const body: Record<string, string> = {};
+    new URLSearchParams(await readAuthBody(request)).forEach((v, k) => { body[k] = String(v); });
+    return body;
+  } catch { return null; }
+}
 
-  if (!body || typeof body !== 'object' || Object.values(body).some(v => typeof v !== 'string')) return err('invalid_request', 'Expected string form fields');
+export const POST: APIRoute = async ({ request, clientAddress }) => {
+  // The body (at most 64 KB) is read first, because the grant decides which budget the request spends.
+  const read = await readBody(request);
+  const body = read && typeof read === 'object' && Object.values(read).every(v => typeof v === 'string') ? read : null;
+  const address = authClientAddress(request, clientAddress || 'unknown');
+  const connection = refreshConnection(body);
+  const limited = connection
+    ? await limitAuthRequest(`mcp-token-refresh:${address}`, REFRESH_PER_ADDRESS) ?? await limitAuthRequest(`mcp-token-connection:${connection}`, REFRESH_PER_CONNECTION)
+    : await limitAuthRequest(`mcp-token:${address}`, OTHER_PER_ADDRESS);
+  if (limited) return limited;
+  if (!read) return err('invalid_request', 'Body must be JSON or x-www-form-urlencoded');
+
+  if (!body) return err('invalid_request', 'Expected string form fields');
   const grant = body.grant_type;
   const audience = publicMcpUrl(request);
   // A build-agent grant has its own audience; refresh tokens exist only for MCP.

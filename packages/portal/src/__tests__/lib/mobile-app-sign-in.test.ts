@@ -399,6 +399,33 @@ describe('the access token on the REST API', () => {
 });
 
 describe('refresh tokens', () => {
+  it('are limited per device, so people behind one address do not use up each other’s budget', async () => {
+    const phone = await signIn();
+    const tablet = await signIn({ device_id: 'another-device-0123456789' });
+    // Guesses and unsigned tokens from the same address use up the budget of everything else.
+    let guesses = 0;
+    for (;;) {
+      const guess = await refresh(`trm1_${'x'.repeat(40)}.${guesses}`);
+      if (guess.status === 429) break;
+      expect(guess.status).toBe(400);
+      expect(++guesses).toBeLessThanOrEqual(120);
+    }
+    // 120 a minute for the address, of which the two sign-ins above took two.
+    expect(guesses).toBe(118);
+    expect((await exchange('no-such-code')).status).toBe(429);
+    // A device with its own refresh token is not affected. Repeating one refresh is answered ten times a minute.
+    for (let attempt = 1; attempt <= 10; attempt += 1) expect((await refresh(phone.refresh_token)).status, `attempt ${attempt}`).toBe(200);
+    const stopped = await refresh(phone.refresh_token);
+    expect(stopped.status).toBe(429);
+    expect(Number(stopped.headers.get('retry-after'))).toBeGreaterThan(0);
+    // Its successor is the same connection, so the same budget; the other device has its own.
+    expect((await refresh(tablet.refresh_token)).status).toBe(200);
+    expect(await reads(phone.access_token)).toBe(true);
+    // The limit signed nobody out: after the minute the device refreshes again.
+    vi.useFakeTimers({ now: Date.now() + 61_000, toFake: ['Date'] });
+    expect((await exchange('no-such-code')).status).toBe(400);
+  });
+
   it('rotate, and a reused one signs the device out', async () => {
     const tokens = await signIn();
     const first = await refresh(tokens.refresh_token);
