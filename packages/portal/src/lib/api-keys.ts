@@ -630,6 +630,10 @@ export async function activateMobileDevice(userId: string, prefix: string, limit
   const others = (await listMobileDevices(userId)).filter(entry => entry.id !== prefix && entry.id !== previous);
   // The same device signed in before its slot existed: those sign-ins end too. Only completed ones, so that two
   // exchanges at the same moment never end each other (the slot decides between them, below).
+  // Never the one holding the slot now: a completed sign-in of this device that is not `previous` claimed the slot
+  // after this exchange did, so it, or whoever took the slot from it, is the device.
+  const holder = (await store.getDoc<DeviceSlot>(slot))?.connection_id;
+  if (holder !== prefix) return null;
   const sameDevice = others.filter(entry => entry.device_hash === device.device_hash);
   for (const entry of sameDevice) await revokePersonalConnection(userId, entry.id);
   const kept = others.filter(entry => entry.device_hash !== device.device_hash);

@@ -241,6 +241,29 @@ describe('the code exchange', () => {
     }
   });
 
+  it('an exchange that lost the device to a later one does not sign that one out', async () => {
+    const hash = deviceHash('person', DEVICE);
+    const first = await createMobileDevice('person', { hash, name: 'Phone' }, 600_000);
+    const second = await createMobileDevice('person', { hash, name: 'Phone' }, 600_000);
+    // The second exchange runs from start to end while the first is between its own activation and its sweep.
+    const store = getStore();
+    const listDocs = store.listDocs.bind(store);
+    let overtaken: Awaited<ReturnType<typeof activateMobileDevice>> | undefined;
+    const spy = vi.spyOn(store, 'listDocs').mockImplementation(async (...args: Parameters<typeof listDocs>) => {
+      if (overtaken === undefined) {
+        overtaken = null;
+        overtaken = await activateMobileDevice('person', second.prefix, MAX_ACTIVE_DEVICES);
+      }
+      return listDocs(...args);
+    });
+    const lost = await activateMobileDevice('person', first.prefix, MAX_ACTIVE_DEVICES);
+    spy.mockRestore();
+    expect(lost).toBeNull();
+    expect(overtaken).toMatchObject({ id: second.prefix });
+    expect(await verifyApiToken(second.token)).not.toBeNull();
+    expect((await listMobileDevices('person')).map(entry => entry.id)).toEqual([second.prefix]);
+  });
+
   it('a later sign-in of the same device still replaces the earlier one', async () => {
     const first = await signIn();
     const second = await signIn();
