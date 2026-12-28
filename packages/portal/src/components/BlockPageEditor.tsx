@@ -73,6 +73,8 @@ import { askInPage, confirmInPage, type ConfirmationQuestion } from '../lib/conf
 import { useUnsavedGuard } from './use-unsaved-guard';
 import RecordAppearancesPanel from './RecordAppearancesPanel';
 import { englishContent, useContentLanguage, useContentT, withContentLabels, type ContentKey, type ContentT } from './content-i18n';
+import { blockLabels, type BlockLabelTable } from '../i18n/block-labels';
+import { usePublishWords } from './publish-words';
 
 interface Props {
   responsiveBreakpoints?: ResponsiveBreakpoints | null;
@@ -114,6 +116,8 @@ interface Props {
   canWrite?: boolean;
   /** The person's permission on the Site, for the Page notes (administrators restore their history). */
   permission?: SharePermission;
+  /** The built-in block types' words in the person's interface language (blockLabelTableFor()); English without it. */
+  blockLabels?: BlockLabelTable | null;
 }
 
 export const STRUCTURE_LOCKED_NOTE = "The site's structure is locked; you can edit text and images.";
@@ -197,8 +201,9 @@ function stableBlocks(blocks: readonly Block[] | undefined): string {
   return stableJson(blocks ?? []);
 }
 
-function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, visibility: initialVisibility = null, contentType, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, globalBlocks: initialGlobalBlocks = [], blockTemplates: initialTemplates = [], canManageBlockTypes = false, structureLocked = false, address = null, canWrite = true, permission }: Props) {
+function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, visibility: initialVisibility = null, contentType, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, globalBlocks: initialGlobalBlocks = [], blockTemplates: initialTemplates = [], canManageBlockTypes = false, structureLocked = false, address = null, canWrite = true, permission, blockLabels: labelTable }: Props) {
   const t = useContentT();
+  const publishWords = usePublishWords();
   const lockedNote = t('content.editor.structure_locked');
   const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
   const { visibility, setVisibility, retry: retryVisibility, retrying } = useVisibility(siteId, page.id, initialVisibility);
@@ -460,10 +465,11 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
 
   const registry = useMemo(() => {
     const m = new Map<string, BlockType>();
-    for (const bt of CORE_BLOCK_TYPES) m.set(bt.id, bt);
+    // The built-in types read in the person's language; a Site's own types are its own words.
+    for (const bt of blockLabels(labelTable).types(CORE_BLOCK_TYPES)) m.set(bt.id, bt);
     for (const bt of customTypes) m.set(bt.id, bt);
     return m;
-  }, [customTypes]);
+  }, [customTypes, labelTable]);
 
   // The page's template (its own choice, else its content type's default):
   // the template's blocks are shown around the page's own in Structure (F057).
@@ -1359,7 +1365,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       }
       const saved = await res.json();
       setVisibility(saved.visibility);
-      setLayoutWarnings([...(saved.field_notices ?? []), ...(saved.layout_warnings ?? []).map((warning: { message: string }) => warning.message), ...savedLinkWarnings(saved.validation_issues)]);
+      setLayoutWarnings([...(saved.field_notices ?? []), ...(saved.layout_warnings ?? []).map((warning: { message: string }) => warning.message), ...savedLinkWarnings(saved.validation_issues, publishWords.core)]);
       // An edit stored while the commit ran may have missed it: keep it unsaved.
       if (wcGeneration.current === generation) setHasWc(false);
       savedBlocksRef.current = stableBlocks(committedBlocks);
@@ -1468,7 +1474,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
   const frameH: number | string = numericW ? availH / previewScale : '100%';
   const selectedBlockType = selected ? registry.get(selected.block.type) : undefined;
   // What the save will do. A record that no list shows, or that gets a page of its own with this save, changes nothing visitors see at once.
-  const saveText = saveLabel({ status: draft.status, live: visibility?.live_on_save === true && visibility.state !== 'not_listed' && isRecordOnly(draft, contentType) });
+  const saveText = saveLabel({ status: draft.status, live: visibility?.live_on_save === true && visibility.state !== 'not_listed' && isRecordOnly(draft, contentType) }, publishWords.visibility);
   // The top bar's Save (and its copy under More actions on a narrow phone).
   const saveButtonProps = {
     disabled: !hasWc || committing,
@@ -1661,6 +1667,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
               siteId={siteId}
               pageId={page.id}
               changesUrl={`${resourceUrl}/changes`}
+              blockLabels={labelTable}
               previewOrigin={previewOrigin}
               previewUrl={previewUrl}
               onClose={() => setReviewOpen(false)}
@@ -1955,11 +1962,20 @@ const LIBRARY_CATEGORY_KEYS = {
   layout: 'content.editor.library.cat.layout', content: 'content.editor.library.cat.content', media: 'content.editor.library.cat.media', custom: 'content.editor.library.cat.custom',
 } as const satisfies Record<string, ContentKey>;
 
-/** Whether a block type matches the library search: its name or the words people use for it. */
+const BUILT_IN_TYPES = new Map(CORE_BLOCK_TYPES.map(type => [type.id, type]));
+
+/**
+ * Whether a block type matches the library search: its name or the words
+ * people use for it. A built-in type shown in another interface language
+ * (blockLabels()) is found by its name and description in that language, and
+ * still by its English name and words.
+ */
 export function blockMatchesSearch(bt: BlockType, query: string): boolean {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return true;
-  const haystack = `${bt.label} ${BLOCK_SEARCH_KEYWORDS[bt.id] ?? ''}`.toLowerCase();
+  const english = bt.origin === 'core' ? BUILT_IN_TYPES.get(bt.id) : undefined;
+  const translated = english && english !== bt ? ` ${bt.description ?? ''} ${english.label}` : '';
+  const haystack = `${bt.label} ${BLOCK_SEARCH_KEYWORDS[bt.id] ?? ''}${translated}`.toLowerCase();
   return words.every((word) => haystack.includes(word));
 }
 

@@ -10,6 +10,7 @@ import { canRetryUpload, UPLOAD_RETRY_PHASE } from './publicationRetry';
  * Records that visitors see already, in lists that update at once, are not
  * counted as waiting but named beside it.
  */
+import { usePublishWords } from './publish-words';
 import { useState } from 'react';
 import { DeployButton } from './EditorStatus';
 import type { DeployProgress } from './useDeployProgress';
@@ -39,7 +40,7 @@ function DeployBanner({
   distributing = false,
   staticPreview = false,
 }: Props) {
-  const t = useContentT(), language = useContentLanguage();
+  const t = useContentT(), language = useContentLanguage(), core = usePublishWords().core;
   const relTime = (iso: string | null) => (iso ? timeAgo(iso, t, language, { floor: true, dateAfterDays: 30 }) : t('content.publish.time.never'));
   const [job, setJob] = useState<DeployProgress | null>(null);
   const failed = job?.status === 'failed';
@@ -54,7 +55,7 @@ function DeployBanner({
     : canRetryUpload(job) ? t('content.publish.banner.upload_stopped')
     : failed ? t('content.publish.banner.failed')
     : active && (job?.phase === UPLOAD_RETRY_PHASE || job?.build_progress?.upload_recovery?.uploading_again) ? t('content.publish.banner.uploading_again')
-    : active ? (customerQueueNotice(job) ? t('content.publish.banner.waiting_to_start') : t('content.publish.banner.waiting_for_verification'))
+    : active ? (customerQueueNotice(job, core) ? t('content.publish.banner.waiting_to_start') : t('content.publish.banner.waiting_for_verification'))
     : distributing ? t('content.publish.distributing_link') : neverDeployed
     ? (staticPreview ? t('content.publish.banner.no_static_preview') : t('content.publish.banner.never_published'))
     : pending

@@ -3,19 +3,25 @@
 // template came from.
 
 import type { BlockTemplate } from '@typeroll/shared';
+import { words, type Words } from '../i18n/model-words';
+import { BLOCK_TEMPLATES_ENGLISH } from '../i18n/shared/block-templates';
+
+/** The words of the labels below; the content area's translator fits. English without one. */
+export type BlockTemplateT = Words<typeof BLOCK_TEMPLATES_ENGLISH>;
+const ENGLISH: BlockTemplateT = words(BLOCK_TEMPLATES_ENGLISH);
 
 type TemplateLike = Pick<BlockTemplate, 'name' | 'kind' | 'category' | 'imported_from'>;
 
 /** "Section" or "Block"; nothing for templates saved before kinds existed. */
-export function templateKindLabel(template: Pick<BlockTemplate, 'kind'>): string | null {
-  return template.kind === 'section' ? 'Section' : template.kind === 'block' ? 'Block' : null;
+export function templateKindLabel(template: Pick<BlockTemplate, 'kind'>, t: BlockTemplateT = ENGLISH): string | null {
+  return template.kind === 'section' ? t('content.shared.block_templates.section') : template.kind === 'block' ? t('content.shared.block_templates.block') : null;
 }
 
 /** "From Acme Sections 1.2.0" for a template imported from a package. */
-export function importedFromLabel(template: Pick<BlockTemplate, 'imported_from'>): string | null {
+export function importedFromLabel(template: Pick<BlockTemplate, 'imported_from'>, t: BlockTemplateT = ENGLISH): string | null {
   const from = template.imported_from;
   if (!from?.package_name) return null;
-  return `From ${from.package_name}${from.version ? ` ${from.version}` : ''}`;
+  return t('content.shared.block_templates.from', { name: `${from.package_name}${from.version ? ` ${from.version}` : ''}` });
 }
 
 /** Templates grouped by category (alphabetical), uncategorized last; one unnamed group when none has a category. */

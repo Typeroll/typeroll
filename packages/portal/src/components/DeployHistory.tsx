@@ -14,6 +14,7 @@
  * follows the retried job (DEPLOY_RETRY_EVENT). Older failures are history:
  * a newer publication replaced them, so the server would refuse a retry.
  */
+import { usePublishWords } from './publish-words';
 import { useEffect, useRef, useState } from 'react';
 import type { DeployJob } from '@typeroll/shared';
 import { BuildFailureDetails } from './BuildFailureDetails';
@@ -82,7 +83,7 @@ const STATUS_COLOR: Record<string, string> = {
 const active = (jobs: DeployJob[] | null) => Boolean(jobs?.some(job => job.status === 'queued' || job.status === 'running'));
 
 function DeployHistory({ siteId }: Props) {
-  const t = useContentT(), language = useContentLanguage();
+  const t = useContentT(), language = useContentLanguage(), core = usePublishWords().core;
   const relTime = (iso: string | undefined) => (iso ? timeAgo(iso, t, language, { floor: true, dateAfterDays: 30 }) : '—');
   const [jobs, setJobs] = useState<DeployJob[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -155,14 +156,14 @@ function DeployHistory({ siteId }: Props) {
   return (
     <ul className="dh">
       {jobs.map((j) => {
-        const target = customerJobTarget(j);
-        const by = customerTriggeredBy(j.triggered_by, j.triggered_by_name);
-        const phase = j.status === 'running' ? customerPhase(j) : null;
+        const target = customerJobTarget(j, core);
+        const by = customerTriggeredBy(j.triggered_by, j.triggered_by_name, core);
+        const phase = j.status === 'running' ? customerPhase(j, core) : null;
         // The compression note below says the same, with a link.
         const warnings = customerDeployWarnings(j.transport_compression?.state === 'permission_required' ? j.warnings?.filter(warning => !isCompressionPermissionWarning(warning)) : j.warnings);
         const runner = runnerLine(j, t);
         const compression = j.transport_compression ? { note: compressionNote(j.transport_compression, t), technical: compressionTechnical(j.transport_compression, t) } : null;
-        const error = j.error ? customerDeployError(j, j.error, siteId) : null;
+        const error = j.error ? customerDeployError(j, j.error, siteId, core) : null;
         const progress = j as unknown as DeployProgress;
         const kind = retryable.canPublish && j.id === retryable.jobId ? retryKind(progress) : null;
         const retryState = retries[j.id];
@@ -174,7 +175,7 @@ function DeployHistory({ siteId }: Props) {
             <span className="dh__pip" style={{ background: (j.serving?.state === 'live_unverified' || j.pages_cache_retention?.length ? '#e9a83b' : STATUS_COLOR[j.status]) ?? '#aaa' }} aria-hidden />
             <div className="dh__main">
               <div className="dh__top">
-                <span className="dh__status">{customerJobStatus(j)}</span>
+                <span className="dh__status">{customerJobStatus(j, core)}</span>
                 {target && <span className="muted text-sm">· {target}</span>}
                 {phase && <span className="muted text-sm">· {phase}</span>}
               </div>

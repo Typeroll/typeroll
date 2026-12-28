@@ -22,6 +22,9 @@
 
 import { ACCESS_SIGN_IN_REQUIRED } from '../access-provider/errors';
 import { oauthErrorMessage } from '../auth-errors';
+import type { OauthT } from '../auth-errors';
+import { words } from '../../i18n/model-words';
+import { OAUTH_ENGLISH } from '../../i18n/shared/oauth';
 import { safeReturnPath } from '../return-path';
 
 export const SIGN_IN_MANAGED_EXTERNALLY = 'sign_in_managed_externally';
@@ -150,18 +153,19 @@ export type ProviderOnlyLogin =
  * The /login decision for `mode` and the page's query; null in standard mode (the sign-in form).
  * `attempts`: how many flows just started here did not end signed in (SIGN_IN_ATTEMPT_COOKIE).
  */
-export function providerOnlyLogin(mode: SignInMode, params: URLSearchParams, { attempts = 0 }: { attempts?: number } = {}): ProviderOnlyLogin | null {
+export function providerOnlyLogin(mode: SignInMode, params: URLSearchParams, { attempts = 0, t }: { attempts?: number; t?: OauthT } = {}): ProviderOnlyLogin | null {
+  const say: OauthT = t ?? words(OAUTH_ENGLISH);
   if (mode.kind === 'standard') return null;
   if (mode.kind === 'misconfigured') return { kind: 'unavailable', message: mode.message };
   const error = params.get('error') ?? (attempts >= SIGN_IN_ATTEMPT_LIMIT && params.get('signed_out') !== '1' ? SIGN_IN_NOT_COMPLETED : null);
   if (error === ACCESS_SIGN_IN_REQUIRED) {
-    return { kind: 'error', message: `You need to sign in with ${mode.name} to continue.`, action: `Continue with ${mode.name}` };
+    return { kind: 'error', message: say('core.shared.oauth.need_provider', { provider: mode.name }), action: say('core.shared.oauth.continue_with', { provider: mode.name }) };
   }
   // An error never starts the provider again by itself, not even once: the commonest lasting cause of a lost
   // sign-in state is a browser that refuses this site's cookies, and then the attempt cookie that would stop a
   // loop is refused too. A signed-in browser never gets here (the page continues to `next` first), so a sign-in
   // that finished in another tab ends signed in without this page.
-  if (error) return { kind: 'error', message: oauthErrorMessage(error, { provider: mode.name, passwordSignIn: false })!, action: 'Sign in again' };
+  if (error) return { kind: 'error', message: oauthErrorMessage(error, { provider: mode.name, passwordSignIn: false, t: say })!, action: say('core.shared.oauth.sign_in_again') };
   if (params.get('signed_out') === '1') return { kind: 'signed_out' };
   return { kind: 'start', signUp: params.get('mode') === 'signup' };
 }

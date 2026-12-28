@@ -8,6 +8,7 @@ import { SiteDnsRecordPage } from '../../../../../../components/SiteDnsRecords.t
 import '../../../../../../styles/site-dns.css';
 import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../../lib/interface-language';
 import { translator } from '../../../../../../i18n';
+import { coreLabelsFor } from '../../../../../../i18n/core';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 const ctx = await loadSiteContext(Astro);
@@ -26,5 +27,5 @@ const t = translator(language);
   <div class="app-header">
     <h1>{t('site.dns.new_heading')}</h1>
   </div>
-  <SiteDnsRecordPage client:load siteId={siteId} level={level} />
+  <SiteDnsRecordPage client:load siteId={siteId} level={level} labels={coreLabelsFor(language, 'SiteDnsRecordPage')} />
 </AppLayout>

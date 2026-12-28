@@ -11,6 +11,8 @@
 
 import { chatEditLink, type ChatEditKind } from '../chat-action-links';
 import type { ChatActionItem, ChatActionItemType, ChatActionSummary, ChatActionVisibility } from './types';
+import type { VisibilityFacts } from '../visibility';
+import { isVisibilityFacts } from '../visibility-language';
 
 type Json = Record<string, unknown>;
 
@@ -77,6 +79,21 @@ function changedItem(tool: string, args: Json, answer: Json | null): ChatActionI
 /** A removed item has no editor to open. */
 const REMOVES_ITEM = /^(delete|remove)_(page|partial|page_template|block_type|menu|snippet|redirect|style|form)s?$/;
 
+/** A conversation is stored whole: an answer that names very many places is kept by its state only. */
+const MAX_FACTS_LENGTH = 8000;
+
+/**
+ * The write's answer without its sentences, so they can be written again in the reader's language
+ * (lib/chat/localize.ts). Only what lib/visibility.ts reads, and only when all of it is there.
+ */
+function visibilityFacts(visibility: Json): VisibilityFacts | null {
+  if (!isVisibilityFacts(visibility)) return null;
+  const { state, visible_since, shown_in, waits_for_publication, earlier_version_visible, live_on_save, unsaved_changes, settled, problem, scheduled, record: item, site } = visibility;
+  // As the write gave them: the sentences tell a missing answer from a no.
+  const facts: VisibilityFacts = { state, visible_since, shown_in, waits_for_publication, earlier_version_visible, live_on_save, unsaved_changes, settled, problem, scheduled, record: item, site };
+  return JSON.stringify(facts).length <= MAX_FACTS_LENGTH ? facts : null;
+}
+
 /**
  * What the write said visitors see: its own `visibility` (lib/page-visibility.ts), passed on. Nothing is worked
  * out here; a write that answered without it, or for several pages at once, gives none.
@@ -87,7 +104,8 @@ function writeVisibility(answer: Json | null): ChatActionVisibility | null {
   if (!visibility || !state || !message) return null;
   const unsaved = visibility.unsaved_changes === true;
   const waits = Array.isArray(visibility.waits_for_publication) && visibility.waits_for_publication.length > 0;
-  return { state, message: message.slice(0, 1000), in_next_publication: waits && !unsaved, unsaved_changes: unsaved };
+  const facts = visibilityFacts(visibility);
+  return { state, message: message.slice(0, 1000), in_next_publication: waits && !unsaved, unsaved_changes: unsaved, ...(facts ? { facts } : {}) };
 }
 
 export interface ChatActionContext {

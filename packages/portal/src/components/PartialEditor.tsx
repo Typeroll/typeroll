@@ -8,6 +8,7 @@ import PublishMenu, { SIMPLE_STATUS_OPTIONS } from './PublishMenu';
 import { saveLabel } from '../lib/visibility';
 import BlockUsage from './BlockUsage';
 import { useContentT, withContentLabels } from './content-i18n';
+import { usePublishWords } from './publish-words';
 import { rich } from './template-rich-text';
 
 interface Props {
@@ -26,7 +27,7 @@ export function partialPreviewDocument(html: string): string {
 }
 
 function PartialEditor({ siteId, partial, workingCopy, lastDeployedAt: initialDeployedAt }: Props) {
-  const t = useContentT();
+  const t = useContentT(), words = usePublishWords();
   const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
   const [draft, setDraft] = useState<PartialDoc>(
     { ...partial, ...(workingCopy?.fields ?? {}) } as PartialDoc,
@@ -180,7 +181,7 @@ function PartialEditor({ siteId, partial, workingCopy, lastDeployedAt: initialDe
               siteId={siteId}
               pubStatus={draft.status}
               statusOptions={SIMPLE_STATUS_OPTIONS}
-              saveText={saveLabel({ status: draft.status, live: false }).full}
+              saveText={saveLabel({ status: draft.status, live: false }, words.visibility).full}
               hasUnsaved={dirty || hasWc}
               saving={status === 'saving'}
               onSave={saveAll}

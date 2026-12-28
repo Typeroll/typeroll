@@ -4,9 +4,10 @@ import PublishingCard, { type PublishingState } from './PublishingCard';
 import PublishingGithubPermissions from './PublishingGithubPermissions';
 import ConnectionMenu from './ConnectionMenu';
 import type { GithubBlocker, GithubConnectionDiagnosis, GithubDiagnosisAction } from '../lib/publishing/github-diagnosis';
-import { githubRepositoryAccessOptions, type GithubRepositoryAccessMode } from '../lib/publishing/github-access-guide';
+import { githubRepositoryAccessOptions, localizedRepositoryAccessOptions, type GithubRepositoryAccessMode } from '../lib/publishing/github-access-guide';
 import { detailReasons, freshReturn, headlineReason, offerInstalledSignIn, shouldAutoRecheck, switchQuestion, type GithubAttempt } from './github-return';
 import './PublishingGithubConnection.css';
+import { coreT } from './publishing-text';
 import { marked, useOrgWords, type OrgKey, type OrgTranslator } from './org-i18n';
 
 export type GithubConnectionStatus = {
@@ -164,7 +165,7 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
   // Signing in connects the one account that can be connected: say so instead of a general line.
   const usableRows = action?.kind === 'sign_in' && !connected ? diagnosis.installations.filter(row => row.usable) : [];
   const readyAccount = usableRows.length === 1 ? (usableRows[0].account.type === 'User' ? `@${usableRows[0].account.login}` : usableRows[0].account.login) : '';
-  const question = switchQuestion(diagnosis, action);
+  const question = switchQuestion(diagnosis, action, coreT(labels));
   const reason: GithubBlocker | undefined = sessionExpired ? sessionExpiredReason : unmatchedReturn ? unmatchedReturnReason
     : headlineReason(diagnosis, action, connectedInstallation);
   // A question is a decision, not a problem: it has nothing to explain under Details.
@@ -321,7 +322,7 @@ export default function PublishingGithubConnection({ data, disabled, disconnecti
     : !available ? t('org.github.unavailable') : t('org.github.status_not_connected');
   const change = connected && !disconnecting && !question && !access ? <button type="button" className="github-connection__link" data-github-change disabled={working}
     onClick={() => setAccess({ intent: 'change', step: 'choose', mode: 'placeholder' })}>{busy === 'install' ? t('org.github.opening') : t('org.common.change')}</button> : null;
-  const accessOptions = diagnosis.repository_access?.length ? diagnosis.repository_access : githubRepositoryAccessOptions();
+  const accessOptions = diagnosis.repository_access?.length ? localizedRepositoryAccessOptions(diagnosis.repository_access, t) : githubRepositoryAccessOptions(null, t);
   const accessOption = access ? accessOptions.find(option => option.mode === access.mode) ?? accessOptions[0] : null;
   const back = <button type="button" className="github-connection__link" disabled={working}
     onClick={() => setAccess(access && access.step === 'guide' ? { ...access, step: 'choose', created: false } : null)}>{access?.step === 'guide' ? t('org.common.back') : t('org.common.cancel')}</button>;

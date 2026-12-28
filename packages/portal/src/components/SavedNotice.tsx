@@ -159,8 +159,8 @@ export default function SavedNotice({ siteId, canPublish, version, labels }: Pro
 
   if (!detail || !message) return null;
   const asks = message.publish && (phase === 'saved' || phase === 'failed');
-  const step = phase === 'publishing' ? customerPhase(progress) : null;
-  const queued = phase === 'publishing' ? customerQueueNotice(progress) : null;
+  const step = phase === 'publishing' ? customerPhase(progress, t) : null;
+  const queued = phase === 'publishing' ? customerQueueNotice(progress, t) : null;
   return (
     <section ref={section} className="saved-notice" aria-label={t('core.saved.label')}
       onPointerEnter={() => { pointed.current = true; }} onPointerLeave={() => { pointed.current = false; }}>

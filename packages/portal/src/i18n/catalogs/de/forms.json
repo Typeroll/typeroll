@@ -390,5 +390,9 @@
   "forms.workflows.option.staging": "Staging",
   "forms.workflows.option.production": "Produktion",
   "forms.workflows.option.false": "nein",
-  "forms.workflows.option.true": "ja"
+  "forms.workflows.option.true": "ja",
+  "forms.defaults.new_field": "Neues Feld",
+  "forms.defaults.email_field": "E-Mail",
+  "forms.defaults.notification_subject": "Neue Einsendung — {name}",
+  "forms.defaults.notification_body": "Sie haben eine neue Einsendung erhalten."
 }

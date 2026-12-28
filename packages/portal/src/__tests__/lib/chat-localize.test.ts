@@ -98,6 +98,28 @@ describe('a snapshot', () => {
     expect(localizeBody({ conversation: {}, snapshot: original }, null)).toEqual({ conversation: {}, snapshot: original });
   });
 
+  it('says the whole answer in Swedish when the action kept the write’s facts, and the short form when it did not', () => {
+    const at = '2026-12-01T10:00:00.000Z';
+    const place = (kind: string, title = '') => ({ kind, id: title || kind, title, address: null });
+    const facts = {
+      state: 'visible', visible_since: at, shown_in: [place('page', 'Matcher'), place('lists')], waits_for_publication: [place('header'), place('search')],
+      earlier_version_visible: true, live_on_save: true, unsaved_changes: false, settled: true, problem: null, scheduled: null,
+      record: { status: 'published', has_own_page: false, deleted: false }, site: { published_at: at, publishing_now: false, version: null },
+    };
+    const english = `Visible on the site since ${at} in Matches and lists that include it. The header keeps the earlier version until the site is published.`;
+    const original = snapshot();
+    original.messages[1]!.actions![0]!.visibility = { state: 'visible', message: english, in_next_publication: true, unsaved_changes: false, facts: facts as never };
+    const [withFacts, withoutFacts] = localizeSnapshot(original, 'sv').messages[1]!.actions!;
+    expect(withFacts!.visibility!.message).toBe(`Synlig på sajten sedan ${at} i Matcher och listor som innehåller den. Sidhuvudet behåller den tidigare versionen tills sajten publiceras. Sökningen på sajten och sökmotorer följer med när sajten publiceras.`);
+    // The facts stay with the action, and an English reader gets the write's own sentences.
+    expect(withFacts!.visibility).toMatchObject({ state: 'visible', in_next_publication: true, facts });
+    expect(localizeSnapshot(original, 'en').messages[1]!.actions![0]!.visibility!.message).toBe(english);
+    // A message stored before the facts were kept, and facts that lack what the sentences read.
+    expect(withoutFacts!.visibility!.message).toBe('Det finns osparade ändringar, som besökare inte ser. Besökare ser den nu. Mer följer med vid nästa publicering.');
+    original.messages[1]!.actions![0]!.visibility!.facts = { state: 'visible' } as never;
+    expect(localizeSnapshot(original, 'sv').messages[1]!.actions![0]!.visibility!.message).toBe('Besökare ser den nu. Mer följer med vid nästa publicering.');
+  });
+
   it('says a state it does not know in general words', () => {
     const original = snapshot();
     original.messages[1]!.actions![0]!.visibility!.state = 'something_new';

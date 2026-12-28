@@ -6,6 +6,7 @@ import { loadSiteContext } from '../../../../../lib/access';
 import { vstore } from '../../../../../lib/version-store';
 import { defaultSiteSettings, isArchivedSite } from '@typeroll/shared';
 import { labelsFor, translator } from '../../../../../i18n';
+import { SHARED_LABELS } from '../../../../../i18n/shared-labels';
 import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../lib/interface-language';
 
 // Typeroll packages (.typeroll): import one into the site, or export the
@@ -25,7 +26,7 @@ const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(As
 const t = translator(language);
 // The file ending is set as code inside the sentence.
 const [introBefore = '', introAfter = ''] = t('site.packages.intro').split('{file}');
-const labels = labelsFor(language, 'site.packages.', 'site.common.');
+const labels = labelsFor(language, 'site.packages.', 'site.common.', 'site.shared.export.', ...SHARED_LABELS.packages);
 ---
 <AppLayout title={`${t('site.packages.title')} — ${site.name}`} siteId={site.id}>
   <div class="app-header">

@@ -12,6 +12,7 @@ import {
   type CollectionEntryView, type CollectionInsertResult, type SaveKind,
 } from './collection-model';
 import { packageApiError, postWithScriptConsent } from './package-import-model';
+import { usePackageWords } from './package-words';
 import { useContentT } from './content-i18n';
 
 export interface EditorCollection {
@@ -26,6 +27,7 @@ export interface EditorCollection {
 
 /** Load the collection once for the editor; `entries` stays null on 404 or failure. */
 export function useEditorCollection(siteId: string): EditorCollection {
+  const pt = usePackageWords();
   const [entries, setEntries] = useState<CollectionEntryView[] | null>(null);
   const api = collectionApi(siteId);
   useEffect(() => {
@@ -48,7 +50,7 @@ export function useEditorCollection(siteId: string): EditorCollection {
         body: JSON.stringify({ kind, id, ...Object.fromEntries(Object.entries(fields).filter(([, value]) => typeof value === 'string' && value.trim()).map(([key, value]) => [key, value!.trim()])) }),
       });
       const body = await response.json().catch(() => null) as { entry?: CollectionEntryView } | null;
-      if (!response.ok || !body?.entry) throw new Error(packageApiError(body, response.status, 'Saving to the collection').message);
+      if (!response.ok || !body?.entry) throw new Error(packageApiError(body, response.status, 'Saving to the collection', pt).message);
       const entry = body.entry;
       setEntries(list => list ? [...list.filter(item => item.id !== entry.id), entry] : list);
       return entry;
@@ -56,10 +58,10 @@ export function useEditorCollection(siteId: string): EditorCollection {
     async insertIntoPage(entryId, pageId, place) {
       // JavaScript in the entry is shown and allowed first (package_scripts_confirmation_required).
       const sent = await postWithScriptConsent(`${api}/${encodeURIComponent(entryId)}/insert`,
-        { target: 'page', page_id: pageId, ...(typeof place === 'string' ? { after_block_id: place } : place ? placeFields(place) : {}) });
+        { target: 'page', page_id: pageId, ...(typeof place === 'string' ? { after_block_id: place } : place ? placeFields(place) : {}) }, { words: pt });
       const response = sent.response;
       const body = sent.body as CollectionInsertResult | null;
-      if (!response.ok || !body?.report) throw new Error(packageApiError(body, response.status, 'Inserting').message);
+      if (!response.ok || !body?.report) throw new Error(packageApiError(body, response.status, 'Inserting', pt).message);
       return body;
     },
   };

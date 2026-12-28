@@ -33,6 +33,7 @@ export default function SiteCssEditor({ siteId, initialCss, styles, canEdit, lab
     <section className="site-css" aria-labelledby="site-css-title">
       <h2 id="site-css-title">{t('media.css.heading')}</h2>
       <CustomCssEditor
+        labels={labels}
         theme="light"
         label={t('media.css.label')}
         value={initialCss}

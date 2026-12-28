@@ -221,7 +221,7 @@ describe('styles in Swedish', () => {
   it('has a translator in the three pages and hands the components their labels', () => {
     for (const [page, island] of [['media.astro', 'MediaLibrary'], ['styles.astro', 'StyleLibrary'], ['styles.astro', 'SiteCssEditor'], ['fonts/index.astro', 'FontLibrary']] as const) {
       const source = read(`../../pages/app/sites/[siteId]/${page}`);
-      expect(source, page).toMatch(/labelsFor\((?:language|interfaceLanguage), 'media\.'\)/);
+      expect(source, page).toMatch(/labelsFor\((?:language|interfaceLanguage), 'media\.'[,)]/);
       expect(source, page).toMatch(new RegExp(`<${island} [^>]*labels=`));
     }
   });

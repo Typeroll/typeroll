@@ -7,8 +7,9 @@ import { cloudflareCardState, cloudflareDiagnosisAt, cloudflareStatusWord, fallb
 import type { CloudflareConnectionDiagnosis } from '../lib/publishing/cloudflare-diagnosis';
 import type { CloudflarePermissionReport } from '../lib/publishing/cloudflare-capabilities';
 import type { CloudflarePermissionIssue } from '../lib/publishing/cloudflare-permission-issue';
-import { DOMAIN_TOKEN_PERMISSION_LABELS, tokenPermissionLabel, tokenPermissions } from '../lib/publishing/cloudflare-token-permissions';
+import { DOMAIN_TOKEN_PERMISSION_LABELS, tokenPermissionLabel, tokenPermissionPurpose, tokenPermissions } from '../lib/publishing/cloudflare-token-permissions';
 import { marked, useOrgWords, type OrgKey } from './org-i18n';
+import { coreT } from './publishing-text';
 
 /** The API token permissions of a connection made with API keys, as the form lists them. */
 const TOKEN_PERMISSION_GROUPS: Array<{ title: OrgKey; note?: OrgKey; permissions: ReturnType<typeof tokenPermissions> }> = [
@@ -44,6 +45,8 @@ async function send(failed: string, path = '', method = 'GET', body?: unknown) {
 
 export default function PublishingConnections() {
   const { t, language, labels } = useOrgWords();
+  // The shared Cloudflare words (core.cloudflare.) from the same labels.
+  const ct = coreT(labels);
   // English keeps the browser's own date and number forms, as before.
   const locale = language === 'en' ? undefined : language;
   const request = (path?: string, method?: string, body?: unknown) => send(t('org.publishing.update_failed'), path, method, body);
@@ -208,11 +211,11 @@ export default function PublishingConnections() {
   // The card's status follows the same diagnosis as the next step inside it, including a choice that closes while the page is open.
   const cloudflareServed = data ? data.cloudflare_diagnosis && (data.cloudflare_diagnosis.outcome === 'unavailable'
     || (data.cloudflare.status === 'connected') === ['connected', 'needs_attention'].includes(data.cloudflare_diagnosis.outcome)) ? data.cloudflare_diagnosis
-    : fallbackCloudflareDiagnosis({ groupId: 'default', available: Boolean(data.cloudflare_setup?.available), connection: data.cloudflare, choices: data.cloudflare_choices })
-    : fallbackCloudflareDiagnosis({ groupId: 'default', available: false, connection: { status: 'disconnected', revision: '', cloudflare: null } });
+    : fallbackCloudflareDiagnosis({ groupId: 'default', available: Boolean(data.cloudflare_setup?.available), connection: data.cloudflare, choices: data.cloudflare_choices }, ct)
+    : fallbackCloudflareDiagnosis({ groupId: 'default', available: false, connection: { status: 'disconnected', revision: '', cloudflare: null } }, ct);
   const [cloudflareNow] = useCloudflareClock(cloudflareServed);
   const cloudflareView = cloudflareDiagnosisAt(cloudflareServed, cloudflareNow,
-    cloudflareServed.outcome === 'choose' && !(data?.cloudflare_choices ?? []).length);
+    cloudflareServed.outcome === 'choose' && !(data?.cloudflare_choices ?? []).length, ct);
   const cloudflareAccount = data?.cloudflare.cloudflare;
   const r2Overview = cloudflareAccount ? `https://dash.cloudflare.com/${cloudflareAccount.account_id}/r2/overview` : 'https://dash.cloudflare.com/';
   const mediaReady = Boolean(data?.cloudflare.status === 'connected' && data?.cloudflare.media_ready && mediaBucket && cloudflareAccount?.public_bucket);
@@ -264,7 +267,7 @@ export default function PublishingConnections() {
         onRefresh={refresh} onDisconnect={() => void disconnect('github')}
         feedback={connectionFeedback?.provider === 'github' && <p ref={feedbackRef} tabIndex={-1} role={connectionFeedback.error ? 'alert' : 'status'}>{connectionFeedback.message}</p>} />
       <PublishingCard id="cloudflare" title={t('org.cloudflare.account')} state={disconnecting === 'cloudflare' ? 'waiting' : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? 'error' : cloudflareView.outcome === 'connected' && permissionIssue ? 'error' : cloudflareCardState(cloudflareView)} status={disconnecting === 'cloudflare' ? t('org.publishing.disconnecting') : connectionFeedback?.provider === 'cloudflare' && connectionFeedback.error ? t('org.publishing.state_error') : cloudflareView.outcome === 'connected' && permissionIssue ? marked(approveInCloudflare ? t('org.cloudflare.connected_approval', { account: cloudflareAccount?.account_name ?? 'Cloudflare' }) : t('org.cloudflare.connected_missing', { account: cloudflareAccount?.account_name ?? 'Cloudflare', permissions: missingPermissions ?? '' })) : cloudflareView.outcome === 'connected' ? <>{marked(t('org.publishing.connected_to', { account: cloudflareAccount?.account_name ?? 'Cloudflare' }))}{'\u00a0'}<span className="publishing-card__check" aria-hidden="true">✓</span></>
-          : cloudflareView.outcome === 'needs_attention' ? t('org.cloudflare.connected_attention', { account: cloudflareAccount?.account_name ?? 'Cloudflare' }) : cloudflareStatusWord(cloudflareView.outcome, apiKeysOnly)}
+          : cloudflareView.outcome === 'needs_attention' ? t('org.cloudflare.connected_attention', { account: cloudflareAccount?.account_name ?? 'Cloudflare' }) : cloudflareStatusWord(cloudflareView.outcome, apiKeysOnly, ct)}
         actions={data.cloudflare.status === 'connected' ? <ConnectionMenu label="Cloudflare" labels={labels ?? undefined} disabled={busy || checkingMedia} busy={disconnecting === 'cloudflare'}
           items={data.cloudflare_setup?.available ? [{ label: t('org.cloudflare.reconnect'), onSelect: () => void reconnectCloudflare() }] : []}
           consequence={t('org.cloudflare.disconnect_consequence')}
@@ -300,7 +303,7 @@ export default function PublishingConnections() {
           {TOKEN_PERMISSION_GROUPS.map(group => <div key={group.title}>
             <p><strong>{t(group.title)}</strong>{group.note ? ` ${t(group.note)}` : ''}</p>
             <ul>{group.permissions.map(permission => <li key={`${permission.level}-${tokenPermissionLabel(permission)}`}>
-              <strong>{permission.level === 'zone' ? 'Zone' : 'Account'} → {tokenPermissionLabel(permission)}</strong>: {permission.purpose}.</li>)}</ul>
+              <strong>{permission.level === 'zone' ? 'Zone' : 'Account'} → {tokenPermissionLabel(permission)}</strong>: {tokenPermissionPurpose(permission, t)}.</li>)}</ul>
           </div>)}
           <p className="muted">{t('org.cloudflare.token_missing_note')}</p>
         </div></details>

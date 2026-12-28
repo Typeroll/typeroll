@@ -1,3 +1,10 @@
+import { words, type Words } from '../i18n/model-words';
+import { OAUTH_ENGLISH } from '../i18n/shared/oauth';
+
+/** The words of a provider sign-in's messages; a page's translator fits. English without one. */
+export type OauthT = Words<typeof OAUTH_ENGLISH>;
+const ENGLISH: OauthT = words(OAUTH_ENGLISH);
+
 /** Do not reveal provider internals or whether a sign-in address exists. */
 export function authErrorMessage(error: unknown): string {
   const { code, status } = (error ?? {}) as { code?: string; status?: number };
@@ -46,30 +53,30 @@ export function signInErrorReference(code: string | null | undefined): string | 
  * names the provider (GitHub unless the OIDC button said otherwise);
  * `passwordSignIn` is false when the deployment has no password sign-in.
  */
-export function oauthErrorMessage(code: string | null, { provider = 'GitHub', passwordSignIn = true }: { provider?: string; passwordSignIn?: boolean } = {}): string | null {
+export function oauthErrorMessage(code: string | null, { provider = 'GitHub', passwordSignIn = true, t = ENGLISH }: { provider?: string; passwordSignIn?: boolean; t?: OauthT } = {}): string | null {
   if (!code) return null;
   // Nothing went wrong with the account: names no provider, since a lost state does not say which one it was.
-  if (INTERRUPTED_SIGN_IN.has(code)) return 'This sign-in has expired or was already used, for example in another tab. Please sign in again.';
-  if (UNFINISHED_AT_PROVIDER.has(code)) return `Signing in with ${provider} did not finish. Please sign in again.`;
-  if (code === 'access_sign_in_required') return 'Sign in again to continue: your access could not be checked with your current sign-in.';
-  if (code === 'access_provider_unavailable') return 'Your access cannot be checked right now. Please try again in a moment.';
+  if (INTERRUPTED_SIGN_IN.has(code)) return t('core.shared.oauth.interrupted');
+  if (UNFINISHED_AT_PROVIDER.has(code)) return t('core.shared.oauth.unfinished', { provider });
+  if (code === 'access_sign_in_required') return t('core.shared.oauth.access_sign_in_required');
+  if (code === 'access_provider_unavailable') return t('core.shared.oauth.access_provider_unavailable');
   const github = provider === 'GitHub';
   if (code === 'unable_to_link_account' || code === 'account_not_linked') {
-    if (github) return `An account already uses this email address, and GitHub has not verified it. Verify the address in your GitHub email settings${passwordSignIn ? ', or sign in with your email and password' : ' and try again'}.`;
-    return `An account already uses this email address, and ${provider} has not confirmed that the address is verified. Verify it with ${provider}${passwordSignIn ? ', or sign in with your email and password' : ' and try again'}.`;
+    if (github) return passwordSignIn ? t('core.shared.oauth.not_linked_github') : t('core.shared.oauth.not_linked_github_retry');
+    return passwordSignIn ? t('core.shared.oauth.not_linked', { provider }) : t('core.shared.oauth.not_linked_retry', { provider });
   }
   if (code === ADDRESS_BELONGS_TO_ANOTHER_ACCOUNT) {
-    return `Your email address already belongs to another Typeroll account, with a different ${provider} account. If that was yours, sign in with it. Otherwise ask whoever runs this Typeroll to free the address.`;
+    return t('core.shared.oauth.address_taken', { provider });
   }
-  if (code === 'email_not_verified') return `${provider} has not verified your email address, so no account was created. Verify the address with ${provider} and try again.`;
-  if (code === 'account_already_linked_to_different_user') return `This ${provider} account is already linked to another Typeroll account.`;
-  if (code === 'email_not_found') return github ? 'GitHub did not share an email address. Add a verified email address on GitHub and try again.' : `${provider} did not share an email address. Try again, and allow access to your email address.`;
-  if (code === 'access_denied') return `${provider} sign-in was cancelled.`;
-  if (code === 'provider_sign_in_unavailable') return `Sign-in with ${provider} could not be started. Please try again in a moment.`;
+  if (code === 'email_not_verified') return t('core.shared.oauth.email_not_verified', { provider });
+  if (code === 'account_already_linked_to_different_user') return t('core.shared.oauth.already_linked', { provider });
+  if (code === 'email_not_found') return github ? t('core.shared.oauth.email_not_found_github') : t('core.shared.oauth.email_not_found', { provider });
+  if (code === 'access_denied') return t('core.shared.oauth.cancelled', { provider });
+  if (code === 'provider_sign_in_unavailable') return t('core.shared.oauth.start_failed', { provider });
   // Provider-only sign-in (identity/provider-only.ts): an old link or another provider's return.
-  if (code === 'sign_in_managed_externally') return `Sign in with ${provider}. Other ways to sign in are turned off here.`;
-  if (code === 'sign_in_not_completed') return `Signing in with ${provider} did not complete here. Check that your browser allows cookies for this site, then try again.`;
-  if (code === 'sign_in_not_configured') return 'Sign-in is currently unavailable. Please try again later.';
-  if (code === 'provider_sign_up_unavailable') return `Account creation with ${provider} could not be started. Please try again in a moment.`;
-  return `Could not sign in with ${provider}. Please try again${passwordSignIn ? ' or use your email and password' : ''}.`;
+  if (code === 'sign_in_managed_externally') return t('core.shared.oauth.managed_externally', { provider });
+  if (code === 'sign_in_not_completed') return t('core.shared.oauth.not_completed', { provider });
+  if (code === 'sign_in_not_configured') return t('core.shared.oauth.not_configured');
+  if (code === 'provider_sign_up_unavailable') return t('core.shared.oauth.sign_up_failed', { provider });
+  return passwordSignIn ? t('core.shared.oauth.failed', { provider }) : t('core.shared.oauth.failed_retry', { provider });
 }

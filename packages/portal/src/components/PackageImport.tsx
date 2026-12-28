@@ -8,7 +8,7 @@ import { packageLinkUrl, type PackageDesignMode } from '@typeroll/shared';
 import {
   ACCEPTED_PACKAGE_FILES, DESIGN_MODES,
   choosableEntries, countLines, designLines, fontLine, formatBytes, importBlockers, importOptions, onlyFromSelection, scriptLines,
-  packageApiError, packageFileProblem, packageFormData, planGroups, publisherLine, reportCounts, reportSections, signatureNotice,
+  packageApiError, packageFileProblem, packageFormData, packageWords, planGroups, publisherLine, reportCounts, reportSections, signatureNotice,
   type ChoosableEntry, type ImportReport, type InspectResult, type PackageApiError,
 } from './package-import-model';
 import { clientTranslator, type Labels } from '../i18n/client';
@@ -33,6 +33,7 @@ const PACKAGE_KINDS: readonly string[] = ['collection', 'site', 'clipboard'];
 
 export default function PackageImport({ siteId, canEdit, isAdmin, initial, labels }: Props) {
   const t = clientTranslator(english, labels);
+  const pt = packageWords(labels);
   // The file ending is set as code inside the sentence.
   const [introBefore = '', introAfter = ''] = t('site.packages.import.intro').split('{file}');
   const api = `/api/sites/${encodeURIComponent(siteId)}/packages`;
@@ -73,7 +74,7 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial, label
       const body = await response.json().catch(() => null) as InspectResult | null;
       if (id !== request.current) return;
       if (!response.ok || !body?.package || !body.plan) {
-        setError(packageApiError(body, response.status, 'Reading the package'));
+        setError(packageApiError(body, response.status, 'Reading the package', pt));
         setPhase(next.fresh ? 'idle' : 'ready');
         if (next.fresh) setResult(null);
         return;
@@ -100,7 +101,7 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial, label
     setFontLicence(false);
     setAllowScripts(false);
     setShowEntries(false);
-    const problem = packageFileProblem(next);
+    const problem = packageFileProblem(next, pt);
     if (problem || !next) { setFile(null); setResult(null); setPhase('idle'); setError({ message: problem ?? t('site.packages.import.choose_file_error'), details: [] }); return; }
     setFile(next);
     setResult(null);
@@ -140,7 +141,7 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial, label
       const options = importOptions({ design, includeFonts, only, fontLicenceConfirmed: result.needs.font_licence && fontLicence, allowScripts: result.needs.scripts === true && allowScripts });
       const response = await fetch(`${api}/import`, { method: 'POST', body: packageFormData(file, options) });
       const body = await response.json().catch(() => null) as { report?: ImportReport } | null;
-      if (!response.ok || !body?.report) { setError(packageApiError(body, response.status, 'The import')); setPhase('ready'); return; }
+      if (!response.ok || !body?.report) { setError(packageApiError(body, response.status, 'The import', pt)); setPhase('ready'); return; }
       setReport(body.report);
       setPhase('done');
     } catch (caught) {
@@ -156,7 +157,7 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial, label
   }
 
   const busy = phase === 'inspecting' || phase === 'importing';
-  const blockers = result ? importBlockers({ result, isAdmin, fontLicenceConfirmed: fontLicence, scriptsAllowed: allowScripts, only }) : [];
+  const blockers = result ? importBlockers({ result, isAdmin, fontLicenceConfirmed: fontLicence, scriptsAllowed: allowScripts, only }, pt) : [];
 
   return (
     <section className="card stack pk-card" aria-labelledby={`${domId}-title`}>
@@ -274,7 +275,7 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial, label
           {result.needs.scripts && (
             <div className="stack pk-scripts">
               <p className="text-sm" style={{ margin: 0 }}><strong>{t('site.packages.import.scripts_title')}</strong> {t('site.packages.import.scripts_title_rest')}</p>
-              <ul className="pk-list">{scriptLines(result.plan).map(line => <li key={line} className="text-sm">{line}</li>)}</ul>
+              <ul className="pk-list">{scriptLines(result.plan, pt).map(line => <li key={line} className="text-sm">{line}</li>)}</ul>
               <label className="pk-check pk-licence">
                 <input type="checkbox" checked={allowScripts} onChange={event => setAllowScripts(event.target.checked)} />
                 <span>{t('site.packages.import.scripts_allow')} <span className="muted text-sm">{t('site.packages.import.scripts_allow_help')}</span></span>
@@ -300,9 +301,10 @@ export default function PackageImport({ siteId, canEdit, isAdmin, initial, label
 
 export function PackageSummary({ result, labels }: { result: InspectResult; labels?: Labels }) {
   const t = clientTranslator(english, labels);
+  const pt = packageWords(labels);
   const pkg = result.package;
-  const signature = signatureNotice(result.signature, pkg.author);
-  const counts = countLines(pkg.counts);
+  const signature = signatureNotice(result.signature, pkg.author, pt);
+  const counts = countLines(pkg.counts, pt);
   return (
     <div className="stack pk-summary">
       <div className="pk-summary__head">
@@ -315,7 +317,7 @@ export function PackageSummary({ result, labels }: { result: InspectResult; labe
       </div>
       <dl className="pk-facts">
         <dt>{t('site.packages.import.publisher')}</dt>
-        <dd>{publisherLine(result)}{packageLinkUrl(pkg.author?.url) && <> · <a href={pkg.author.url} target="_blank" rel="noopener noreferrer nofollow">{pkg.author.url}</a></>}</dd>
+        <dd>{publisherLine(result, pt)}{packageLinkUrl(pkg.author?.url) && <> · <a href={pkg.author.url} target="_blank" rel="noopener noreferrer nofollow">{pkg.author.url}</a></>}</dd>
         <dt>{t('site.packages.licence')}</dt>
         <dd>{pkg.licence ? (packageLinkUrl(pkg.licence.url) ? <a href={pkg.licence.url} target="_blank" rel="noopener noreferrer nofollow">{pkg.licence.name}</a> : pkg.licence.name) : <span className="muted">{t('site.packages.import.licence_missing')}</span>}</dd>
         {pkg.languages && pkg.languages.length > 0 && <><dt>{t('site.packages.import.sample_text')}</dt><dd>{pkg.languages.join(', ')}</dd></>}
@@ -328,10 +330,11 @@ export function PackageSummary({ result, labels }: { result: InspectResult; labe
 
 export function PlanView({ result, labels }: { result: InspectResult; labels?: Labels }) {
   const t = clientTranslator(english, labels);
+  const pt = packageWords(labels);
   // The Demo mark is set as a badge inside the sentence.
   const [mediaBefore = '', mediaAfter = ''] = t('site.packages.import.media_note').split('{demo}');
-  const groups = planGroups(result.plan);
-  const design = designLines(result.plan.design);
+  const groups = planGroups(result.plan, pt);
+  const design = designLines(result.plan.design, pt);
   const fonts = result.plan.fonts ?? [];
   const media = result.plan.media ?? [];
   return (
@@ -376,9 +379,10 @@ export function PlanView({ result, labels }: { result: InspectResult; labels?: L
 
 export function ImportReportView({ siteId, report, result, onAnother, labels }: { siteId: string; report: ImportReport; result: InspectResult; onAnother?: () => void; labels?: Labels }) {
   const t = clientTranslator(english, labels);
+  const pt = packageWords(labels);
   // The Demo mark and the link to the media library are set inside the sentence, in the order the language puts them.
   const replaceDemo = t('site.packages.import.replace_demo').split(/(\{demo\}|\{library\})/);
-  const sections = reportSections(report, siteId);
+  const sections = reportSections(report, siteId, pt);
   return (
     <div className="stack pk-report" role="status">
       <p className="pk-done" style={{ margin: 0 }}><strong>{t('site.packages.import.done', { name: result.package.name, version: result.package.version })}</strong></p>
@@ -387,7 +391,7 @@ export function ImportReportView({ siteId, report, result, onAnother, labels }: 
         {sections.map(section => (
           <li key={section.section}>
             {section.href ? <a href={section.href}><strong>{section.label}</strong></a> : <strong>{section.label}</strong>}
-            {' '}<span className="muted text-sm">{reportCounts(section, report)}</span>
+            {' '}<span className="muted text-sm">{reportCounts(section, report, pt)}</span>
             {(section.created.length > 0 || section.renamed.length > 0) && (
               <ul className="pk-report__items">
                 {[...section.created, ...section.renamed].slice(0, 30).map((item, index) => (

@@ -1,42 +1,60 @@
 ---
+// A person outside the portal reads this page, about one Site. It starts in the browser's language and takes the
+// Site's once the link has proved itself (the API then names it): the address alone must not say anything about a Site.
+import { interfaceLanguageFromHeader } from '@typeroll/shared';
 import { REVIEW_HEADERS } from '../../lib/owner-review-http';
+import { reviewPageWordsByLanguage } from '../../lib/owner-review-language';
+const language = interfaceLanguageFromHeader(Astro.request.headers.get('accept-language')) ?? 'en';
+const words = reviewPageWordsByLanguage();
+const said = words[language];
 for (const [key, value] of Object.entries(REVIEW_HEADERS)) Astro.response.headers.set(key, value);
 Astro.response.headers.set('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
 ---
-<!doctype html><html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width" /><meta name="robots" content="noindex,nofollow,noarchive" /><meta name="referrer" content="no-referrer" /><title>Review proposed changes — Typeroll CMS</title></head>
-<body><main id="owner-review"><h1>Review proposed changes</h1><p role="status">Loading this private review…</p></main>
+<!doctype html><html lang={language}><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width" /><meta name="robots" content="noindex,nofollow,noarchive" /><meta name="referrer" content="no-referrer" /><title>{said.title}</title></head>
+<body><main id="owner-review"><h1>{said.heading}</h1><p role="status">{said.loading}</p></main>
+<script type="application/json" id="review-words" set:html={JSON.stringify(words).replace(/</g, '\\u003c')}></script>
 <script>
   import { editControl, sameAnswer, type EditField } from '../../lib/answer-controls';
   import { displayAnswer, reviewOutcomeMessage } from '../../lib/owner-review-message';
+  import type { ReviewPageWords } from '../../lib/owner-review-language';
+  const everyLanguage = JSON.parse(document.getElementById('review-words')!.textContent!) as Record<string, ReviewPageWords>;
+  let words = everyLanguage[document.documentElement.lang] ?? everyLanguage.en!;
+  const fill = (text: string, values: Record<string, string>) => text.replace(/\{(\w+)\}/g, (whole, name: string) => values[name] ?? whole);
+  const statusWord = (value: string) => words.outcome.status[value] ?? value;
   const root = document.querySelector<HTMLElement>('#owner-review')!;
   const url = new URL(location.href);
   const token = url.hash.slice(1);
   history.replaceState(null, '', url.pathname + url.search);
   const endpoint = new URL('/api/owner-review', location.origin); endpoint.search = url.search;
-  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  // The API answers in the language the page is in.
+  const headers = () => ({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Accept-Language': document.documentElement.lang || 'en' });
   const status = root.querySelector('p')!;
   const node = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) => { const element = document.createElement(tag); if (text) element.textContent = text; return element; };
   try {
-    const response = await fetch(endpoint, { headers, credentials: 'omit', cache: 'no-store' });
+    const response = await fetch(endpoint, { headers: headers(), credentials: 'omit', cache: 'no-store' });
     const proposal = await response.json(); if (!response.ok) throw Error(proposal.error);
-    root.querySelector('h1')!.textContent = `Review ${proposal.title}`;
-    status.textContent = proposal.status === 'pending' ? 'These are proposed changes from a verified owner. Nothing has been published. Opening this page does not approve them.' : `This proposal is ${proposal.status}.`;
+    // The link is proved: from here the page speaks the Site's language when the portal has it.
+    if (typeof proposal.language === 'string' && everyLanguage[proposal.language]) {
+      words = everyLanguage[proposal.language]!; document.documentElement.lang = proposal.language; document.title = words.title;
+    }
+    root.querySelector('h1')!.textContent = fill(words.heading_for, { title: proposal.title });
+    status.textContent = proposal.status === 'pending' ? words.pending : fill(words.status, { status: statusWord(proposal.status) });
     const controls = new Map<string, ReturnType<typeof editControl>>();
     for (const [name, value] of Object.entries(proposal.changes)) {
       const section = node('section'); const field = proposal.fields.find((item: EditField) => item.name === name);
       section.append(node('h2', field?.label ?? name));
-      section.append(node('p', 'Previously accepted')); const before = node('pre', displayAnswer(proposal.before[name])); section.append(before);
-      const control = editControl({ ...field, name, label: 'Proposed answer — edit if needed', value }, () => {});
+      section.append(node('p', words.previous)); const before = node('pre', displayAnswer(proposal.before[name], 0, words.answer)); section.append(before);
+      const control = editControl({ ...field, name, label: words.proposed, value }, () => {}, { yes: words.answer.yes, no: words.answer.no, unanswered: words.answer.unanswered, ...words.control });
       controls.set(name, control); section.append(control.element); root.append(section);
     }
     if (proposal.status === 'pending') {
       const actions = node('div'); actions.className = 'actions';
-      const approve = node('button', 'Approve changes'), reject = node('button', 'Reject changes');
+      const approve = node('button', words.approve), reject = node('button', words.reject);
       const notice = node('p'); notice.setAttribute('role', 'status');
       // Focusable so the decision's outcome can receive focus once the buttons
       // that held it are removed, and hidden until there is something to say.
       notice.tabIndex = -1; notice.hidden = true;
-      actions.append(approve, reject); root.append(actions, notice, node('p', 'Approval updates the accepted CMS content. Publishing is a separate action. Your edits are recorded separately from the owner’s original submission.'));
+      actions.append(approve, reject); root.append(actions, notice, node('p', words.note));
       let requestId = crypto.randomUUID(); let lastInput = '';
       /**
        * A confirmation the reviewer cannot see is the same as none.
@@ -67,18 +85,18 @@ Astro.response.headers.set('Content-Security-Policy', "default-src 'none'; scrip
         if (fingerprint !== lastInput) { requestId = crypto.randomUUID(); lastInput = fingerprint; }
         approve.disabled = reject.disabled = true;
         try {
-          const result = await fetch(endpoint, { method: 'POST', headers, credentials: 'omit', body: JSON.stringify({ action, adjustments, request_id: requestId }) });
+          const result = await fetch(endpoint, { method: 'POST', headers: headers(), credentials: 'omit', body: JSON.stringify({ action, adjustments, request_id: requestId }) });
           const body = await result.json(); if (!result.ok) throw Error(body.error);
-          status.textContent = `This proposal is ${body.status}.`;
+          status.textContent = fill(words.status, { status: statusWord(body.status) });
           // What happened, not that something happened. The reviewer's live
           // question at this moment is whether approving made the profile
           // public, and the page answers that before they act; going quiet on
           // it exactly when it starts to matter is the wrong time to stop.
-          notice.textContent = reviewOutcomeMessage(body.status, Object.keys(adjustments).length);
+          notice.textContent = reviewOutcomeMessage(body.status, Object.keys(adjustments).length, words.outcome);
           notice.className = 'notice done'; actions.remove();
           announce();
         } catch (error) {
-          notice.textContent = error instanceof Error ? error.message : 'Unable to record the decision';
+          notice.textContent = error instanceof Error ? error.message : words.failed;
           notice.className = 'notice failed';
           announce();
         }
@@ -86,7 +104,7 @@ Astro.response.headers.set('Content-Security-Policy', "default-src 'none'; scrip
       };
       approve.addEventListener('click', () => decide('approve')); reject.addEventListener('click', () => decide('reject'));
     }
-  } catch (error) { status.textContent = error instanceof Error ? error.message : 'Review link unavailable'; }
+  } catch (error) { status.textContent = error instanceof Error ? error.message : words.unavailable; }
 </script>
 <style is:global>
   body{margin:0;background:#f4f5f7;color:#17212d;font:17px/1.55 system-ui,sans-serif}main{max-width:760px;margin:auto;padding:1.5rem}h1{font-size:clamp(1.6rem,5vw,2.2rem)}section{background:white;border:1px solid #d7dce2;border-radius:.6rem;padding:1.25rem;margin:1.25rem 0}h2{font-size:1.15rem;margin-top:0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f5f7;padding:.75rem}.notice{border-radius:.6rem;padding:1rem 1.25rem;margin:1.25rem 0;font-weight:600;border:1px solid}.notice:focus-visible{outline:3px solid #2679c4;outline-offset:3px}.notice.done{background:#e8f4ec;border-color:#2f7d4f;color:#17422c}.notice.failed{background:#fdeceb;border-color:#a3342c;color:#6d211b}button{font:inherit;min-height:44px;padding:.6rem 1rem;border:1px solid #64748b;border-radius:.35rem;background:white;cursor:pointer}.actions{display:flex;flex-wrap:wrap;gap:.75rem}.actions button:first-child{background:#142c45;color:white}input,select,textarea{font:inherit;width:100%;box-sizing:border-box}input[type=radio]{width:auto}fieldset{min-width:0}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #2679c4;outline-offset:3px}

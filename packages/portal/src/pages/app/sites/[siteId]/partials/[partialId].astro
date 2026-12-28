@@ -5,6 +5,7 @@ import PartialEditor from '../../../../../components/PartialEditor.tsx';
 import TemplateEditor from '../../../../../components/TemplateEditor.tsx';
 import { loadSiteContext } from '../../../../../lib/access';
 import { contentPage } from '../../../../../lib/content-labels';
+import { blockLabelTableFor } from '../../../../../i18n/block-label-table';
 import { getStore } from '../../../../../lib/datastore';
 import { readWorkingCopy } from '../../../../../lib/working-copy';
 import { globalBlockPreviewPage } from '../../../../../lib/editor-preview-page';
@@ -62,6 +63,6 @@ const globalBlockSummaries = (await vstore.partials(orgId, siteId, versionId)).f
     </div>
   </div>}
   {useBlockEditor
-    ? <TemplateEditor labels={i18n.labels('templates', 'partials', 'editor', 'fields', 'publish', 'pages', 'taxonomies', 'collection')} globalBlocks={globalBlockSummaries} client:load kind="global_block" partialKind={defaultDoc.kind} siteId={siteId} responsiveBreakpoints={editorSettings?.responsive_breakpoints} siteStyles={editorSettings?.styles ?? []} renderVersion={resolveRenderVersion(editorSettings?.render_version)} siteFonts={editorSettings?.fonts} siteColors={editorSettings?.colors} template={{ id: defaultDoc.id, name: defaultDoc.id, label: defaultDoc.name, status: defaultDoc.status, blocks: (workingCopy?.fields?.blocks as PartialDoc['blocks']) ?? defaultDoc.blocks ?? [] } as unknown as PageTemplate} pendingDraft={!!workingCopy} preview={preview} previewOrigin={previewOrigin} />
+    ? <TemplateEditor labels={i18n.labels('templates', 'partials', 'editor', 'fields', 'publish', 'pages', 'taxonomies', 'collection')} globalBlocks={globalBlockSummaries} client:load kind="global_block" partialKind={defaultDoc.kind} siteId={siteId} responsiveBreakpoints={editorSettings?.responsive_breakpoints} siteStyles={editorSettings?.styles ?? []} renderVersion={resolveRenderVersion(editorSettings?.render_version)} siteFonts={editorSettings?.fonts} siteColors={editorSettings?.colors} template={{ id: defaultDoc.id, name: defaultDoc.id, label: defaultDoc.name, status: defaultDoc.status, blocks: (workingCopy?.fields?.blocks as PartialDoc['blocks']) ?? defaultDoc.blocks ?? [] } as unknown as PageTemplate} pendingDraft={!!workingCopy} preview={preview} previewOrigin={previewOrigin} blockLabels={blockLabelTableFor(i18n.language)} />
     : <PartialEditor client:load labels={i18n.labels('partials', 'editor', 'publish')} siteId={siteId} partial={defaultDoc} workingCopy={workingCopy} lastDeployedAt={lastDeployedAt} />}
 </AppLayout>

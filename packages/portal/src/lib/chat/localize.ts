@@ -53,8 +53,7 @@ const EDITED_ITEMS: ReadonlySet<string> = new Set(['page', 'partial', 'page_temp
  * the short form: the state, and whether part is unsaved or follows with the next publication.
  */
 function visibilityText(visibility: ChatActionVisibility, language: InterfaceLanguage): string {
-  const facts = (visibility as ChatActionVisibility & { facts?: unknown }).facts;
-  if (isVisibilityFacts(facts)) return visibilityMessageIn(facts, language);
+  if (isVisibilityFacts(visibility.facts)) return visibilityMessageIn(visibility.facts, language);
   const state = message(language, `chat.visibility.${visibility.state}`) ?? message(language, 'chat.visibility.unknown')!;
   return [
     visibility.unsaved_changes ? message(language, 'chat.visibility.unsaved') : null,

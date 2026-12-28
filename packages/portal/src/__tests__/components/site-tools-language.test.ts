@@ -59,14 +59,14 @@ describe('the pages of the Site\'s tools', () => {
     expect(redirects).toContain("<h1>{t('site.redirects.title')}</h1>");
     expect(redirects).toContain("t('site.redirects.rule_count', { count: redirects.length })");
     expect(redirects).not.toMatch(/>Add a redirect<|>No redirects yet\.<|>Undo</);
-    expect(page('notebook.astro')).toContain("labels={labelsFor(language, 'site.notebook.', 'site.common.')}");
+    expect(page('notebook.astro')).toContain("labels={labelsFor(language, 'site.notebook.', 'site.common.', 'site.shared.notebook.', 'content.shared.records.')}");
     expect(page('notebook.astro')).toContain("t('site.notebook.entry_count', { count })");
     expect(page('insights.astro')).toContain("labels={labelsFor(language, 'site.insights.', 'site.common.')}");
     expect(page('migration.astro')).toContain("labels={labelsFor(language, 'site.migration.', 'site.common.')}");
     expect(page('migration.astro')).toContain("t('site.migration.not_ready', { count: preflight.blockers.length })");
-    expect(page('move.astro')).toContain("labels={labelsFor(language, 'site.move.', 'site.common.')}");
+    expect(page('move.astro')).toContain("labels={labelsFor(language, 'site.move.', 'site.common.', 'site.shared.transfer.')}");
     expect(page('branches/new.astro')).toContain("labels={labelsFor(language, 'site.branches.', 'site.common.')}");
-    expect(page('packages/index.astro')).toContain("const labels = labelsFor(language, 'site.packages.', 'site.common.');");
+    expect(page('packages/index.astro')).toContain("const labels = labelsFor(language, 'site.packages.', 'site.common.', 'site.shared.export.', ...SHARED_LABELS.packages);");
     for (const path of ['redirects.astro', 'notebook.astro', 'insights.astro', 'migration.astro', 'move.astro', 'branches/new.astro', 'packages/index.astro'])
       expect(page(path), path).toContain('const t = translator(language);');
   });

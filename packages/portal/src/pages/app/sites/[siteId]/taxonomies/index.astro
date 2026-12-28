@@ -6,6 +6,7 @@ import TaxonomiesScreen from '../../../../../components/TaxonomiesScreen';
 import { loadSiteContext } from '../../../../../lib/access';
 import { listTaxonomies } from '../../../../../lib/taxonomy-service';
 import { contentPage } from '../../../../../lib/content-labels';
+import { blockLabelTableFor } from '../../../../../i18n/block-label-table';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -24,5 +25,5 @@ const selected = Astro.url.searchParams.get('taxonomy');
     </div>
   </div>
   <TaxonomiesScreen client:load siteId={site.id} initialTaxonomies={taxonomies} initialSelected={selected} canEdit={canEdit} labels={i18n.labels('taxonomies', 'fields', 'editor', 'block_types', 'partials', 'publish', 'pages', 'collection')}
-    categorySetting={t('blocks.core/page_list.field.category_field.label')} />
+    categorySetting={t('blocks.core/page_list.field.category_field.label')} blockLabels={blockLabelTableFor(i18n.language)} />
 </AppLayout>

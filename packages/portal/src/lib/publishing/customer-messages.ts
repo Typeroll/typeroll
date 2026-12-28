@@ -8,11 +8,16 @@
  * customer configured stay in Publishing settings, which these notices link
  * to; other original text is kept, with MCP tool references removed.
  *
+ * Each function takes the reader's translator (publishing-words.ts) and
+ * writes English without one. What the engine wrote itself (a phase it names,
+ * an error or warning without a code) stays as the engine wrote it.
+ *
  * Browser-safe: no Node imports.
  */
 import type { DeployJob } from '@typeroll/shared';
 import type { LinkIssueCode } from '@typeroll/shared';
 import type { PublicationValidationIssue } from './validation-issues';
+import { englishPublishing, type PublishingT } from './publishing-words';
 
 type SeoIssue = NonNullable<DeployJob['seo_report']>['errors'][number];
 type UnreadableMedia = NonNullable<NonNullable<DeployJob['failure']>['unreadable_media']>[number];
@@ -88,7 +93,7 @@ function assigned(job: CustomerJobView, host: string) {
   return isAssignedSiteAddress(host, job.git_publication?.project);
 }
 
-const activating = (host: string) => `Your site address ${host} is being activated. This usually takes a few minutes; the publication finishes on its own.`;
+const activating = (host: string, t: PublishingT) => t('core.publish.notice.activating', { host });
 
 // customer-runner.ts: a host that already serves the publication while Cloudflare activates its address (addressActivatingPhase and its message).
 const ADDRESS_ACTIVATING = /^(?:activating (\S+)$|(\S+) answers with this publication, and Cloudflare is still activating the address)/;
@@ -100,19 +105,18 @@ function activatingAddress(text: string | null | undefined): string | null {
 }
 
 /** The status line shown while a publication runs, or null when there is none. */
-export function customerVerificationNotice(job: CustomerJobView | null | undefined, siteId: string): CustomerNotice | null {
+export function customerVerificationNotice(job: CustomerJobView | null | undefined, siteId: string, t: PublishingT = englishPublishing): CustomerNotice | null {
   const message = job?.verification_message;
   if (!job || !message) return null;
   const served = activatingAddress(message);
-  if (served) return { text: assigned(job, served) ? activating(served)
-    : `${served} shows the site, and its secure connection is still being activated at the hosting provider, so a browser may not open it yet. This usually takes a few minutes; the publication finishes on its own.` };
+  if (served) return { text: assigned(job, served) ? activating(served, t) : t('core.publish.notice.secure_activating', { host: served }) };
   const unconfirmed = message.match(ADDRESS_UNCONFIRMED)?.[1];
-  if (unconfirmed) return { text: `${unconfirmed} shows the site, but the hosting provider had not confirmed its secure connection when the publication finished. If a browser cannot open it yet, try again in a few minutes.`,
-    ...(assigned(job, unconfirmed) ? {} : { href: publishingSettingsHref(siteId), hrefLabel: 'What to check in Publishing settings' }) };
+  if (unconfirmed) return { text: t('core.publish.notice.unconfirmed', { host: unconfirmed }),
+    ...(assigned(job, unconfirmed) ? {} : { href: publishingSettingsHref(siteId), hrefLabel: t('core.publish.notice.settings_link') }) };
   const host = pagesDomainHost(job, message);
-  if (host && assigned(job, host)) return { text: activating(host) };
-  if (host) return { text: `${host} is not active at the hosting provider yet, so it does not show the site. The publication keeps checking on its own.`,
-    href: publishingSettingsHref(siteId), hrefLabel: 'What to check in Publishing settings' };
+  if (host && assigned(job, host)) return { text: activating(host, t) };
+  if (host) return { text: t('core.publish.notice.not_active', { host }),
+    href: publishingSettingsHref(siteId), hrefLabel: t('core.publish.notice.settings_link') };
   return { text: withoutToolReferences(message) };
 }
 
@@ -138,27 +142,28 @@ function queueState(job: CustomerJobView): string | null {
 }
 
 /** A running job's phase as a short label (the deploy button shows it). */
-export function customerPhase(job: CustomerJobView | null | undefined): string | null {
+export function customerPhase(job: CustomerJobView | null | undefined, t: PublishingT = englishPublishing): string | null {
   const phase = job?.phase;
   if (!phase) return null;
   const served = activatingAddress(phase);
-  if (served) return assigned(job!, served) ? 'Activating your address' : `Activating ${served}`;
+  if (served) return assigned(job!, served) ? t('core.publish.phase.activating_address') : t('core.publish.phase.activating_host', { host: served });
   const host = pagesDomainHost(job!, phase);
-  if (host) return assigned(job!, host) ? 'Activating your address' : `Waiting for ${host} to become active`;
+  if (host) return assigned(job!, host) ? t('core.publish.phase.activating_address') : t('core.publish.phase.waiting_for_host', { host });
   // A queue sentence is too long for a button: the label names the wait, customerQueueNotice explains it.
   if (QUEUED_PHASE.test(phase)) {
     const state = queueState(job!);
-    if (state === 'waiting_for_other_builds') { const ahead = aheadOf(job!); return ahead ? `Waiting for ${ahead} other build${ahead === 1 ? '' : 's'}` : 'Waiting for other builds'; }
-    if (state === 'waiting_for_build_agent') return 'Waiting for the build agent';
-    return 'Waiting to start';
+    if (state === 'waiting_for_other_builds') { const ahead = aheadOf(job!); return ahead ? t('core.publish.phase.other_builds', { count: ahead }) : t('core.publish.phase.other_builds_unknown'); }
+    if (state === 'waiting_for_build_agent') return t('core.publish.phase.build_agent');
+    return t('core.publish.phase.waiting_to_start');
   }
+  // Any other step is named by the engine, in its own words.
   return phase;
 }
 
-function waitedFor(seconds: number | undefined): string {
-  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 60) return '';
-  const minutes = Math.floor(seconds / 60);
-  return minutes < 60 ? ` It has waited ${minutes} min.` : ` It has waited ${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}.`;
+function waitedFor(seconds: number | undefined, t: PublishingT): string | null {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 60) return null;
+  const total = Math.floor(seconds / 60), hours = Math.floor(total / 60), minutes = total % 60;
+  return !hours ? t('core.publish.queue.waited_minutes', { minutes: total }) : minutes ? t('core.publish.queue.waited_hours_minutes', { hours, minutes }) : t('core.publish.queue.waited_hours', { hours });
 }
 
 /**
@@ -166,42 +171,36 @@ function waitedFor(seconds: number | undefined): string {
  * is not waiting. Builds of an organization's sites share one queue, so a
  * site can wait for another site's build.
  */
-export function customerQueueNotice(job: CustomerJobView | null | undefined): string | null {
+export function customerQueueNotice(job: CustomerJobView | null | undefined, t: PublishingT = englishPublishing): string | null {
   if (!job || (job.status && job.status !== 'queued' && job.status !== 'running')) return null;
-  if (job.status === 'queued' && job.phase === 'waiting for the previous publication')
-    return 'This publication starts when the one before it has finished, and includes everything saved until then. You can keep working or leave this page.';
+  if (job.status === 'queued' && job.phase === 'waiting for the previous publication') return t('core.publish.queue.previous');
   const state = queueState(job);
   if (!state) return null;
   const queue = job.build_progress?.queue;
   const provider = queue?.provider === 'github' || /GitHub Actions/.test(queue?.message ?? job.phase ?? '') ? 'GitHub' : 'Cloudflare';
-  const waited = waitedFor(queue?.queued_for_seconds);
-  const after = ' It starts on its own; you can keep working or leave this page.';
-  if (state === 'waiting_for_other_builds') {
-    const ahead = aheadOf(job);
-    const count = ahead === 1 ? '1 other build is' : ahead ? `${ahead} other builds are` : 'other builds are';
-    return `The sites of your organization share one build queue, and ${count} ahead of this one, possibly for another site.${waited}${after}`;
-  }
-  if (state === 'waiting_for_build_agent') return `Waiting for the build agent on your computer to start the build. If it does not start soon, ${provider} builds the site instead.${waited}${after}`;
-  return `Waiting for ${provider} to start the build.${waited}${after}`;
+  const ahead = state === 'waiting_for_other_builds' ? aheadOf(job) : null;
+  const why = state === 'waiting_for_other_builds' ? (ahead ? t('core.publish.queue.other_builds', { count: ahead }) : t('core.publish.queue.other_builds_unknown'))
+    : state === 'waiting_for_build_agent' ? t('core.publish.queue.build_agent', { provider }) : t('core.publish.queue.provider', { provider });
+  return [why, waitedFor(queue?.queued_for_seconds, t), t('core.publish.queue.starts_itself')].filter(Boolean).join(' ');
 }
 
 /** One validation problem in plain language. */
-export function publicationIssueText(issue: Pick<SeoIssue, 'code' | 'message' | 'remediation'>): { text: string; action: string } {
+export function publicationIssueText(issue: Pick<SeoIssue, 'code' | 'message' | 'remediation'>, t: PublishingT = englishPublishing): { text: string; action: string } {
   switch (issue.code) {
     case 'internal_target_missing': {
       const target = issue.message.replace(/^Broken internal target:\s*/, '').trim();
-      return { text: `A link points to ${target || 'an address'}, but no published page has that address.`, action: 'Change the link, or create and publish a page at that address.' };
+      return { text: target ? t('core.publish.issue.link_missing', { target }) : t('core.publish.issue.link_missing_unnamed'), action: t('core.publish.issue.link_missing_action') };
     }
     case 'image_link_unnamed': {
       const target = issue.message.replace(/^Image link has no accessible name:\s*/, '').trim();
-      return { text: `An image link${target ? ` to ${target}` : ''} has no text that says where it goes.`, action: 'Add alt text to the image, or a label to the link.' };
+      return { text: target ? t('core.publish.issue.image_link', { target }) : t('core.publish.issue.image_link_unnamed'), action: t('core.publish.issue.image_link_action') };
     }
     case 'breadcrumb_route':
     case 'breadcrumb_count':
     case 'breadcrumb_invalid':
-      return { text: 'The breadcrumb trail of this page does not match the page addresses.', action: 'Check the address of this page and of the pages above it, then publish again.' };
+      return { text: t('core.publish.issue.breadcrumb'), action: t('core.publish.issue.breadcrumb_action') };
     case 'canonical_conflict':
-      return { text: 'The canonical address of this page does not match where it is published.', action: 'Check the canonical URL in the page’s SEO settings.' };
+      return { text: t('core.publish.issue.canonical'), action: t('core.publish.issue.canonical_action') };
     default:
       return { text: issue.message, action: issue.remediation };
   }
@@ -224,10 +223,10 @@ export interface IssueGroup {
 const pathOf = (url: string) => { try { return decodeURI(new URL(url).pathname); } catch { return url; } };
 
 /** Validation errors grouped by problem, each with the pages it was found on. */
-export function groupPublicationIssues(issues: SeoIssue[] | null | undefined, siteId: string, limit = 3): IssueGroup[] {
+export function groupPublicationIssues(issues: SeoIssue[] | null | undefined, siteId: string, limit = 3, t: PublishingT = englishPublishing): IssueGroup[] {
   const groups = new Map<string, IssueGroup & { seen: Set<string> }>();
   for (const issue of issues ?? []) {
-    const { text, action } = publicationIssueText(issue);
+    const { text, action } = publicationIssueText(issue, t);
     const key = `${issue.code}\0${text}`;
     const group = groups.get(key) ?? { text, action, pages: [], more: 0, seen: new Set<string>() };
     groups.set(key, group);
@@ -282,42 +281,42 @@ function unreadablePictures(job: CustomerJobView | null | undefined): Array<Omit
 }
 
 /** A failed publication's error as a person reads it. */
-export function customerDeployError(job: CustomerJobView | null | undefined, error: string, siteId: string): CustomerDeployError {
+export function customerDeployError(job: CustomerJobView | null | undefined, error: string, siteId: string, t: PublishingT = englishPublishing): CustomerDeployError {
   const code = job?.failure?.code ?? '';
   const listed = job?.failure?.validation_issues;
   const errors = listed?.length ? listedIssues(listed) : job?.seo_report?.errors ?? [];
   if ((VALIDATION_CODE.test(code) || /^Publication validation failed:/.test(error)) && errors.length) {
-    const issues = groupPublicationIssues(errors, siteId);
+    const issues = groupPublicationIssues(errors, siteId, undefined, t);
     const unlisted = Math.max(0, (listed?.length ? job?.failure?.validation_issues_total ?? 0 : 0) - errors.length);
-    return { text: `The site was not published: ${issues.length === 1 ? 'one problem needs' : `${issues.length} problems need`} fixing first. The live site has not changed.`,
+    return { text: t('core.publish.error.problems', { count: issues.length }),
       issues, ...(unlisted ? { unlisted } : {}), technical: withoutToolReferences(error) };
   }
   const pictures = unreadablePictures(job);
   if (pictures.length) {
     const total = Math.max(job?.failure?.unreadable_media_total ?? 0, pictures.length);
-    return { text: `The site was not published: ${total === 1 ? 'one picture cannot' : `${total} pictures cannot`} be read. The live site has not changed.`,
-      issues: pictures.map(picture => ({ text: `${picture.filename} cannot be read. Its file is probably damaged or incomplete.`, action: 'Replace the picture in the media library, or choose another one where it is used and save. Then publish again.',
-        link: { href: mediaLibraryHref(siteId, picture.filename), label: 'Open the picture' }, used: true,
+    return { text: t('core.publish.error.pictures', { count: total }),
+      issues: pictures.map(picture => ({ text: t('core.publish.error.picture', { filename: picture.filename }), action: t('core.publish.error.picture_action'),
+        link: { href: mediaLibraryHref(siteId, picture.filename), label: t('core.publish.error.open_picture') }, used: true,
         pages: picture.used_by.map(use => ({ path: use.title, href: useHref(siteId, use) })), more: picture.used_by_total - picture.used_by.length })),
       ...(total > pictures.length ? { unlisted: total - pictures.length } : {}), technical: withoutToolReferences(error) };
   }
   const host = code === 'pages_domain_not_active' || PAGES_DOMAIN_MESSAGE.test(error) ? pagesDomainHost(job ?? {}, error) : null;
   if (host && job && assigned(job, host)) {
-    return { text: `Your site address ${host} could not be activated in time. Publish again to retry.`, issues: [] };
+    return { text: t('core.publish.error.address_not_activated', { host }), issues: [] };
   }
   if (host) {
-    return { text: `${host} is not active at the hosting provider, so the publication stopped.`, href: publishingSettingsHref(siteId), hrefLabel: 'What to check in Publishing settings',
+    return { text: t('core.publish.error.host_not_active', { host }), href: publishingSettingsHref(siteId), hrefLabel: t('core.publish.notice.settings_link'),
       issues: [] };
   }
   return { text: withoutToolReferences(error), issues: [] };
 }
 
 /** A note from the publication plan in plain language, with its code kept for a technical line. */
-export function customerPlanNote(note: { code: string; message: string }): { text: string; technical?: string } {
+export function customerPlanNote(note: { code: string; message: string }, t: PublishingT = englishPublishing): { text: string; technical?: string } {
   if (note.code === 'media_preparation_stopped') {
     // build-outlook.ts: "Background image preparation stopped (<error code>); …"
     const code = note.message.match(/\(([a-z0-9_]+)\)/)?.[1];
-    return { text: 'Image preparation in the background stopped, so this publication prepares the remaining images itself. That takes longer; there is nothing you need to do.',
+    return { text: t('core.publish.plan.media_preparation_stopped'),
       ...(code && code !== 'unknown' ? { technical: code } : {}) };
   }
   return { text: note.message };
@@ -422,32 +421,32 @@ export interface CustomerHistoryJob {
 }
 
 /** A publication's status in plain words (Overview → Recent deploys). */
-export function customerJobStatus(job: CustomerHistoryJob): string {
-  if (job.serving?.state === 'live_unverified') return 'Live · final check incomplete';
-  if (job.status === 'succeeded') return job.dry_run ? 'Test build finished' : job.pages_cache_retention?.length ? 'Published · cache warning'
-    : ADDRESS_UNCONFIRMED.test(job.verification_message ?? '') ? 'Published · address not confirmed' : 'Published';
-  if (job.status === 'failed') return 'Not published';
-  if (job.status === 'running') return 'Publishing';
-  if (job.status === 'queued') return 'Waiting to start';
+export function customerJobStatus(job: CustomerHistoryJob, t: PublishingT = englishPublishing): string {
+  if (job.serving?.state === 'live_unverified') return t('core.publish.status.live_unverified');
+  if (job.status === 'succeeded') return job.dry_run ? t('core.publish.status.test_build') : job.pages_cache_retention?.length ? t('core.publish.status.cache_warning')
+    : ADDRESS_UNCONFIRMED.test(job.verification_message ?? '') ? t('core.publish.status.address_unconfirmed') : t('core.publish.status.published');
+  if (job.status === 'failed') return t('core.publish.status.not_published');
+  if (job.status === 'running') return t('core.publish.status.publishing');
+  if (job.status === 'queued') return t('core.publish.phase.waiting_to_start');
   return job.status;
 }
 
 /** Where a publication went, when the job says so; older jobs do not, and then nothing is claimed. */
-export function customerJobTarget(job: CustomerHistoryJob): string | null {
-  if (job.dry_run) return 'nothing was uploaded';
-  if (job.environment === 'staging') return 'staging';
-  if (job.production === true) return 'live website';
-  if (job.production === false && job.targets?.length) return 'test address';
+export function customerJobTarget(job: CustomerHistoryJob, t: PublishingT = englishPublishing): string | null {
+  if (job.dry_run) return t('core.publish.target.nothing');
+  if (job.environment === 'staging') return t('core.publish.target.staging');
+  if (job.production === true) return t('core.publish.target.live');
+  if (job.production === false && job.targets?.length) return t('core.publish.target.test');
   return null;
 }
 
 /** Who or what started a publication; null when the job does not say. */
-export function customerTriggeredBy(value: string | null | undefined, name?: string | null): string | null {
+export function customerTriggeredBy(value: string | null | undefined, name?: string | null, t: PublishingT = englishPublishing): string | null {
   if (!value || value === 'unknown') return null;
-  if (value === 'scheduled-publish') return 'scheduled';
-  if (value.startsWith('api-key:')) return name ? `${name}, through the API` : 'started through the API';
-  if (value.startsWith('workflow:')) return 'started by a workflow';
-  if (value === 'system') return 'started automatically';
-  if (/^domain[ -]/.test(value)) return 'domain setup';
+  if (value === 'scheduled-publish') return t('core.publish.by.scheduled');
+  if (value.startsWith('api-key:')) return name ? t('core.publish.by.api_named', { name }) : t('core.publish.by.api');
+  if (value.startsWith('workflow:')) return t('core.publish.by.workflow');
+  if (value === 'system') return t('core.publish.by.system');
+  if (/^domain[ -]/.test(value)) return t('core.publish.by.domain');
   return value;
 }

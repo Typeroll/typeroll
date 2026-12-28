@@ -80,13 +80,15 @@ interface Props {
   canManageActions: boolean;
   /** The site's language: a new email to the visitor is written in it. */
   siteLanguage?: string;
+  /** Texts a new field and a new notification start with, in the Site's language; `{name}` in the subject is the form's name. */
+  defaults?: { field_label: string; email_field_label: string; notification_subject: string; notification_body: string };
   /** The editor's own words in the person's interface language; English when left out. What visitors read (labels, button text, messages) is the form's content and is never translated here. */
   labels?: Labels;
 }
 
 type Tab = 'overview' | 'email' | 'submissions';
 
-export default function FormEditor({ siteId, formId, initialForm, fields: initialFields, fieldsEditable, stepWarnings, hasConnector, canWrite, canManageActions, siteLanguage, labels }: Props) {
+export default function FormEditor({ siteId, formId, initialForm, fields: initialFields, fieldsEditable, stepWarnings, hasConnector, canWrite, canManageActions, siteLanguage, defaults, labels }: Props) {
   const t = formsTranslator(labels);
   const [tab, setTab] = useState<Tab>('overview');
   const [form, setForm] = useState<InitialForm>(initialForm);
@@ -180,7 +182,7 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
     const submitter = fields.find((f) => f.type === 'email')?.name ?? 'email';
     const action: FormAction =
       kind === 'admin'
-        ? { type: 'email', config: { to: '', subject: `New submission — ${form.name}`, body: '<p>You received a new submission.</p>', include_all: true, format: 'html' } }
+        ? { type: 'email', config: { to: '', subject: defaults ? defaults.notification_subject.replace('{name}', () => form.name) : `New submission — ${form.name}`, body: defaults?.notification_body ?? '<p>You received a new submission.</p>', include_all: true, format: 'html' } }
         : { type: 'email', config: { to: `{{${submitter}}}`, ...visitorEmailDefaults(siteLanguage), format: 'html' } };
     patch('actions', [...form.actions, action]);
   }
@@ -211,7 +213,7 @@ export default function FormEditor({ siteId, formId, initialForm, fields: initia
     let number = fields.length + 1;
     while (used.has(`field_${number}`)) number++;
     setFields((current) => [...current, {
-      name: `field_${number}`, label: 'New field', type: 'text', required: false, placeholder: '', options: [],
+      name: `field_${number}`, label: defaults?.field_label ?? 'New field', type: 'text', required: false, placeholder: '', options: [],
     }]);
   }
   function moveField(index: number, direction: -1 | 1) {

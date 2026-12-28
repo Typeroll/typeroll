@@ -14,7 +14,7 @@ import { organizationMembership } from '../../../lib/organization-session';
 import { getSiteTransfer, listSiteTransfers } from '../../../lib/site-transfer/service';
 import { roleCanManageOrganization } from '@typeroll/shared';
 import { accessProviderDescription, externalAccessActive } from '../../../lib/access-provider';
-import type { MessageKey } from '../../../i18n';
+import { labelsFor, type MessageKey } from '../../../i18n';
 import { orgPage } from '../../../lib/org-page';
 import { segments } from '../../../components/org-i18n';
 
@@ -38,7 +38,9 @@ for (const transfer of transfers.filter(item => open.has(item.status) && !item.m
   details.set(transfer.id, await getSiteTransfer(transfer.id, orgId).catch(fallBack('transfers/getSiteTransfer', {})) as Record<string, any>);
 }
 const highlighted = Astro.url.searchParams.get('transfer');
-const { t, locale } = orgPage(Astro);
+const { t, locale, language } = orgPage(Astro);
+// The words the page's script shows (lib/site-transfer-form.ts); English is in the script itself.
+const scriptLabels = language === 'en' ? undefined : JSON.stringify(labelsFor(language, 'site.shared.transfer.'));
 const date = (value: string | null | undefined) => value ? new Date(value).toLocaleDateString(locale, { dateStyle: 'medium' }) : '';
 /** A word of the catalog for a state the API names, or the API's own value for one this page does not know. */
 const word = (prefix: string, known: string[], value: string) => known.includes(value) ? t(`${prefix}${value}` as MessageKey) : value;
@@ -74,7 +76,7 @@ const lists = (inventory: any) => [
   )}
   {manager && transfers.length === 0 && <section class="card" style="max-width: 860px;"><p class="muted text-sm" style="margin: 0;">{t('org.transfers.none')}</p></section>}
 
-  <div class="stack" style="max-width: 860px;">
+  <div class="stack" style="max-width: 860px;" data-transfer-labels data-labels={scriptLabels}>
     {transfers.map(transfer => {
       const incoming = transfer.direction === 'incoming';
       const info = details.get(transfer.id) ?? {};

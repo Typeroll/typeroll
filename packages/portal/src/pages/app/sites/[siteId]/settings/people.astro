@@ -23,7 +23,8 @@ import { organizationMembership } from '../../../../../lib/organization-session'
 import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../lib/interface-language';
 import { labelsFor, translator } from '../../../../../i18n';
 import { coreLabels } from '../../../../../i18n/core';
-import { SITE_CAPABILITY_LABELS, SITE_ROLE_DESCRIPTIONS, SITE_ROLE_LABELS, isArchivedSite, siteTransferFrozen } from '@typeroll/shared';
+import { isArchivedSite, siteTransferFrozen } from '@typeroll/shared';
+import { siteCapabilityName, siteRoleDescription, siteRoleName } from '../../../../../i18n/roles';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 const ctx = await loadSiteContext(Astro);
@@ -35,11 +36,11 @@ const t = translator(language);
 // A sentence around the Site's name, which is shown in bold.
 const around = (key: Parameters<typeof t>[0]) => t(key, { site: '\u0000' }).split('\u0000');
 // The shared content-type choice inside reads its own section of the core area.
-const labels = labelsFor(language, 'site.people.', 'site.common.', 'core.content_choice.', 'core.common.');
+const labels = labelsFor(language, 'site.people.', 'site.common.', 'core.content_choice.', 'core.common.', 'core.roles.');
 const managed = externalAccessActive();
 const [provider, people] = managed ? await Promise.all([
   accessProviderDescription({ userId: ctx.session.userId, orgId, site }),
-  ctx.access === 'organization' ? managedSitePeople(orgId, site, ctx.session.userId) : { state: 'not_allowed' as const },
+  ctx.access === 'organization' ? managedSitePeople(orgId, site, ctx.session.userId, t) : { state: 'not_allowed' as const },
 ]) : [null, null];
 const roles = managed ? await invitationRoles() : null;
 // Everything the Site's group reaches, for those who may see its people.
@@ -74,7 +75,7 @@ const intro = around(managed && ctx.access !== 'site_member' ? 'site.people.intr
   {people ? (
     <ManagedPeople provider={provider} people={people} title={t('site.people.heading')} empty={t('site.people.nobody_listed')}
       ownGroup={invite ? null : ownGroup} invitations={!!roles} inviting={!roles || invite ? undefined : isArchivedSite(site) ? t('site.people.archived_no_invite') : t('site.people.owner_invites')}
-      own={ctx.site_member ? { label: [SITE_ROLE_LABELS[ctx.site_member.role], ...ctx.site_member.capabilities.map(capability => SITE_CAPABILITY_LABELS[capability])].join(' · '), detail: ownContent ?? SITE_ROLE_DESCRIPTIONS[ctx.site_member.role] } : undefined}
+      own={ctx.site_member ? { label: [siteRoleName(ctx.site_member.role, t), ...ctx.site_member.capabilities.map(capability => siteCapabilityName(capability, t))].join(' · '), detail: ownContent ?? siteRoleDescription(ctx.site_member.role, t) } : undefined}
       contentAccess={{ href: userId => `/app/sites/${siteId}/settings/people/${encodeURIComponent(userId)}`, options: contentOptions }}>
       {roles && invite && <AccessInvitations client:load orgId={orgId} organizationName={organizationName} site={{ id: siteId, name: site.name }} group={invite.target.group} reach={invite.reach} roles={roles} ownGroup={ownGroup} providerName={provider?.name ?? t('site.sharing.provider_fallback')} groupWords={provider?.group_label ?? undefined} contentTypes={contentOptions} labels={coreLabels(language, 'invitations', 'content_choice')} />}
     </ManagedPeople>

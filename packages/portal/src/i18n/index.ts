@@ -66,7 +66,10 @@ const de = { ...de_core, ...de_chat, ...de_content, ...de_blocks, ...de_media, .
 const fr = { ...fr_core, ...fr_chat, ...fr_content, ...fr_blocks, ...fr_media, ...fr_forms, ...fr_site, ...fr_org, ...fr_system };
 const nl = { ...nl_core, ...nl_chat, ...nl_content, ...nl_blocks, ...nl_media, ...nl_forms, ...nl_site, ...nl_org, ...nl_system };
 
-export type MessageKey = keyof typeof en;
+type CatalogKey = keyof typeof en;
+type PluralBase<Key> = Key extends `${infer Base}.${'one' | 'other'}` ? Base : never;
+/** A catalog key, or the base of a plural pair (`key.one` / `key.other`), which translate() chooses between by a numeric `count`. */
+export type MessageKey = CatalogKey | PluralBase<CatalogKey>;
 export const PORTAL_CATALOGS: Readonly<Record<InterfaceLanguage, Catalog>> = { en, sv, es, de, fr, nl };
 
 export type Translator = (key: MessageKey, values?: Readonly<Record<string, string | number>>) => string;

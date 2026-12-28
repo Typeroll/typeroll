@@ -8,10 +8,13 @@ import { announceSaved } from './saved-notice';
 import TaxonomyEditor from './TaxonomyEditor';
 import { linkName, linkText, TAXONOMY_EDITOR_CSS, taxonomiesUrl, taxonomyRequest, type CreateTaxonomyPlan, type TaxonomyView } from './taxonomy-ui';
 import { useContentT, withContentLabels } from './content-i18n';
+import type { BlockLabelTable } from '../i18n/block-labels';
 import { richLabel } from './rich-label';
 
-function TaxonomiesScreen({ siteId, initialTaxonomies, initialSelected = null, canEdit = true, categorySetting }: {
+function TaxonomiesScreen({ siteId, initialTaxonomies, initialSelected = null, canEdit = true, categorySetting, blockLabels }: {
   siteId: string;
+  /** The built-in block types' words in the person's interface language, for a category's own blocks; English without it. */
+  blockLabels?: BlockLabelTable | null;
   initialTaxonomies: TaxonomyView[];
   /** The taxonomy to open first, from `?taxonomy=`. */
   initialSelected?: string | null;
@@ -57,7 +60,7 @@ function TaxonomiesScreen({ siteId, initialTaxonomies, initialSelected = null, c
     {selected ? <>
       <button type="button" className="btn btn--ghost btn--sm" onClick={() => { open(null); void reload(); }}>{t('content.taxonomies.back')}</button>
       {!current && <p className="muted text-sm">{t('content.taxonomies.missing')}</p>}
-      <TaxonomyEditor key={selected} siteId={siteId} taxonomyId={selected} readOnly={!canEdit} categorySetting={categorySetting}
+      <TaxonomyEditor key={selected} siteId={siteId} taxonomyId={selected} readOnly={!canEdit} categorySetting={categorySetting} blockLabels={blockLabels}
         onChanged={taxonomy => setTaxonomies(list => list.map(entry => entry.id === taxonomy.id ? taxonomy : entry))}
         onDeleted={deleted => { setTaxonomies(list => list.filter(entry => entry.id !== deleted)); open(null); setMessage(t('content.taxonomies.deleted')); }} />
     </> : <>

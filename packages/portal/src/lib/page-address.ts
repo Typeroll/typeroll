@@ -2,6 +2,7 @@
 // portal's address form and the server check share one rule.
 
 import { contentPagePath, slugify, type ContentType, type Page, type PageRecord } from '@typeroll/shared';
+import { englishPublishing, type PublishingT } from './publishing/publishing-words';
 
 /** Where a page's public address comes from, which decides what the person can change. */
 export type PageAddressSource = 'home' | 'slug' | 'path' | 'fields' | 'none';
@@ -31,12 +32,12 @@ export function pageAddressInfo(page: PageRecord, type: ContentType): PageAddres
     : { address, source: 'fields' };
 }
 
-/** The slug check the address form and the server share; null when valid. */
-export function slugError(slug: string): string | null {
-  if (!slug) return 'Enter a slug.';
-  if (slug.length > 80) return 'Use at most 80 characters.';
-  if (slug.includes('/')) return 'A slug is one part of the address, without slashes.';
-  if (!SLUG_PATTERN.test(slug)) return `Use lowercase letters, digits and hyphens, for example “${slugify(slug) || 'new-page'}”.`;
-  if (slug === 'home' || slug === 'index') return `“${slug}” is reserved for the homepage.`;
+/** The slug check the address form and the server share; null when valid. In the reader's language with a translator, English without. */
+export function slugError(slug: string, t: PublishingT = englishPublishing): string | null {
+  if (!slug) return t('core.common.slug.empty');
+  if (slug.length > 80) return t('core.common.slug.too_long', { max: 80 });
+  if (slug.includes('/')) return t('core.common.slug.slashes');
+  if (!SLUG_PATTERN.test(slug)) return t('core.common.slug.format', { example: slugify(slug) || 'new-page' });
+  if (slug === 'home' || slug === 'index') return t('core.common.slug.reserved', { slug });
   return null;
 }

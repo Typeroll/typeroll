@@ -2,13 +2,15 @@
 // definitions' own text, every language has all of it, and the same text reads
 // the same in every block.
 import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { CORE_BLOCK_TYPES, INTERFACE_LANGUAGES, INTERFACE_TERMS, builtInBlockLabelEntries, catalogIssues, type BlockType } from '@typeroll/shared';
 import english from '../../i18n/catalogs/en/blocks.json' with { type: 'json' };
 import { PORTAL_CATALOGS } from '../../i18n';
 import { blockLabels } from '../../i18n/block-labels';
 import { blockLabelTableFor } from '../../i18n/block-label-table';
 
-const REGENERATE = 'Run `node packages/portal/scripts/block-label-catalog.mjs` and translate the new texts in every catalogs/<language>/blocks.json';
+const REGENERATE = 'Add the new texts to every packages/portal/scripts/block-label-translations/<language>.json and run `node packages/portal/scripts/block-label-catalog.mjs`';
 const blocksOf = (catalog: Readonly<Record<string, string>>) => Object.fromEntries(Object.entries(catalog).filter(([key]) => key.startsWith('blocks.')));
 const byId = (id: string) => CORE_BLOCK_TYPES.find(type => type.id === id)!;
 const translated = INTERFACE_LANGUAGES.filter(language => language !== 'en');
@@ -28,6 +30,15 @@ describe('the blocks catalogs', () => {
     for (const language of translated) {
       expect(catalogIssues(language, blocksOf(PORTAL_CATALOGS[language]), english).slice(0, 20), `${language}: ${REGENERATE}`).toEqual([]);
       expect(Object.values(blocksOf(PORTAL_CATALOGS[language])).filter(value => !value.trim()), language).toEqual([]);
+    }
+  });
+
+  it('are what the script generates from the tables beside it', () => {
+    const table = (file: string) => JSON.parse(fs.readFileSync(fileURLToPath(new URL(`../../../scripts/block-label-translations/${file}`, import.meta.url)), 'utf8')) as Record<string, string>;
+    for (const language of translated) {
+      const texts = table(`${language}.json`), exceptions = table(`${language}.keys.json`);
+      const generated = Object.fromEntries(Object.entries(english).map(([key, text]) => [key, exceptions[key] ?? texts[text]]));
+      expect(blocksOf(PORTAL_CATALOGS[language]), `${language}: ${REGENERATE}`).toEqual(generated);
     }
   });
 

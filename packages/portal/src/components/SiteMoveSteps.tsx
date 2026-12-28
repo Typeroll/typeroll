@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { firstSentence } from './PublishingCloudflareConnection';
 import { transferFailureMessage, transferSections, type TransferInventory } from '../lib/site-transfer-form';
+import { words } from '../i18n/model-words';
+import { TRANSFER_ENGLISH } from '../i18n/shared/transfer';
 import { formatLocale, orgTranslator, rich, useOrgWords, type Labels, type OrgTranslator } from './org-i18n';
 import './SiteMove.css';
 
@@ -86,7 +88,8 @@ const Tick = ({ checked, onChange, children }: { checked: boolean; onChange: (va
   <label className="site-move__confirm"><input type="checkbox" checked={checked} onChange={event => onChange(event.currentTarget.checked)} /><span>{children}</span></label>;
 
 export function SiteMoveSteps({ orgId, transferId, labels }: { orgId: string; transferId: string; labels?: Labels | null }) {
-  const { t, language } = useOrgWords(labels);
+  const { t, language, labels: wordLabels } = useOrgWords(labels);
+  const tw = words(TRANSFER_ENGLISH, wordLabels);
   const date = (value: string) => new Date(value).toLocaleDateString(formatLocale(language), { dateStyle: 'medium' });
   const base = `/api/orgs/${encodeURIComponent(orgId)}/site-transfers/${encodeURIComponent(transferId)}`;
   const [view, setView] = useState<MoveView | null>(null);
@@ -104,7 +107,7 @@ export function SiteMoveSteps({ orgId, transferId, labels }: { orgId: string; tr
   const request = useCallback(async (path: string, body?: Record<string, unknown>) => {
     const response = await fetch(`${base}${path}`, { method: body ? 'POST' : 'GET', cache: 'no-store', headers: { 'content-type': 'application/json', accept: 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) }).catch(() => null);
     const data = response ? await response.json().catch(() => null) : null;
-    if (!response?.ok) throw new Error(transferFailureMessage(response?.status ?? 0, data));
+    if (!response?.ok) throw new Error(transferFailureMessage(response?.status ?? 0, data, tw));
     return data;
   }, [base]);
   const load = useCallback(async () => {
@@ -209,7 +212,7 @@ export function SiteMoveSteps({ orgId, transferId, labels }: { orgId: string; tr
       case 'rollback': primary = <><Tick checked={approved} onChange={setApproved}>{t('org.move.approve_back')}</Tick>
         <div className="site-move__actions">{button(t('org.move.roll_back'), () => { void step('rollback', { confirm_live_domains: true }); }, !approved)}</div></>; break;
       case 'confirm_inventory': primary = <>
-        {view.current_inventory && transferSections(view.current_inventory).map(section => <div className="stack" key={section.heading}><h3>{section.heading}</h3><ul>{section.lines.map(line => <li key={line}>{line}</li>)}</ul></div>)}
+        {view.current_inventory && transferSections(view.current_inventory, tw).map(section => <div className="stack" key={section.heading}><h3>{section.heading}</h3><ul>{section.lines.map(line => <li key={line}>{line}</li>)}</ul></div>)}
         {view.current_inventory && !view.current_inventory.blockers.length && <><Tick checked={approved} onChange={setApproved}>{t('org.move.accept_for', { organization: transfer.target.organization_name })}</Tick>
           <div className="site-move__actions">{button(t('org.move.confirm'), () => { void step('confirm_inventory', { confirm_digest: view.current_inventory!.digest }); }, !approved)}</div></>}
       </>; break;
@@ -240,7 +243,7 @@ export function SiteMoveSteps({ orgId, transferId, labels }: { orgId: string; tr
     </section>}
 
     {transfer.status === 'pending' && <section className="card stack" aria-label={t('org.move.what_moves')}><h2>{t('org.move.what_moves')}</h2>
-      {transferSections(inventory).map(section => <div className="stack" key={section.heading}><h3>{section.heading}</h3><ul>{section.lines.map(line => <li key={line}>{line}</li>)}</ul></div>)}</section>}
+      {transferSections(inventory, tw).map(section => <div className="stack" key={section.heading}><h3>{section.heading}</h3><ul>{section.lines.map(line => <li key={line}>{line}</li>)}</ul></div>)}</section>}
 
     {plan && moving && <section className="card stack" aria-label={t('org.move.dns_records')}><h2>{t('org.move.dns_records')}</h2>
       <ul className="site-move__records">{plan.items.filter(item => item.action !== 'skip').map(item => <li key={item.record.type + item.record.name + item.record.content}><strong>{item.record.type} {item.record.name}</strong><span>{item.record.content}</span><span className="muted">{item.action === 'switch' ? t('org.move.record_switched') : t('org.move.record_copied')}</span></li>)}</ul>

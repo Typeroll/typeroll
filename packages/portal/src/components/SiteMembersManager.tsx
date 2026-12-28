@@ -2,11 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
 import { clientTranslator, type ClientTranslator, type Labels } from '../i18n/client';
 import {
-  SITE_CAPABILITIES, SITE_CAPABILITY_DESCRIPTIONS, SITE_CAPABILITY_LABELS, SITE_ROLES, SITE_ROLE_DESCRIPTIONS, SITE_ROLE_LABELS,
+  SITE_CAPABILITIES, SITE_ROLES,
   type SiteCapability, type SiteRole,
 } from '@typeroll/shared';
 import { ContentTypeChoice, contentTypeLabels, type ContentTypeOption } from './ContentTypeChoice';
 import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
+import { SharedLabels } from '../i18n/model-words';
+import { siteCapabilityDescription, siteCapabilityName, siteRoleDescription, siteRoleName, useRoleWords, type RolesT } from '../i18n/roles';
 
 export interface SiteMemberRow {
   user_id: string; email: string; display_name: string | null;
@@ -38,8 +40,8 @@ const dateIn = (labels?: Labels) => {
   const locale = !labels || labels.language === 'en' ? 'en-GB' : labels.language;
   return (value: string | null | undefined) => value ? new Date(value).toLocaleDateString(locale, { dateStyle: 'medium' }) : '';
 };
-const grantText = (t: T, { role, capabilities, content_types: types }: { role: SiteRole; capabilities: SiteCapability[]; content_types?: string[] | null }, options: readonly ContentTypeOption[]) =>
-  [types ? t('site.people.role_of', { role: SITE_ROLE_LABELS[role], content: contentTypeLabels(types, options) || t('site.people.no_content_yet') }) : SITE_ROLE_LABELS[role], ...capabilities.map(capability => SITE_CAPABILITY_LABELS[capability])].join(' · ');
+const grantText = (t: T, r: RolesT, { role, capabilities, content_types: types }: { role: SiteRole; capabilities: SiteCapability[]; content_types?: string[] | null }, options: readonly ContentTypeOption[]) =>
+  [types ? t('site.people.role_of', { role: siteRoleName(role, r), content: contentTypeLabels(types, options) || t('site.people.no_content_yet') }) : siteRoleName(role, r), ...capabilities.map(capability => siteCapabilityName(capability, r))].join(' · ');
 const AUDIT_ACTIONS = new Set(['invite_created', 'invite_resent', 'invite_revoked', 'invite_accepted', 'member_updated', 'member_removed', 'member_left', 'access_group_moved', 'content_types_changed']);
 const auditLabel = (t: T, action: string) => AUDIT_ACTIONS.has(action) ? t(`site.people.audit.${action}`) : action;
 const groupText = (t: T, id: string | null | undefined) => id ? id : t('site.people.default_group');
@@ -54,14 +56,15 @@ async function call(t: T, url: string, method: string, body?: unknown) {
 }
 
 function CapabilityChecks({ value, onChange, disabled, idPrefix, t }: { value: SiteCapability[]; onChange: (next: SiteCapability[]) => void; disabled?: boolean; idPrefix: string; t: T }) {
+  const r = useRoleWords();
   return (
     <fieldset className="site-people__caps" disabled={disabled}>
       <legend className="text-sm">{t('site.people.also_allow')}</legend>
       {SITE_CAPABILITIES.map(capability => (
-        <label key={capability} className="site-people__check" htmlFor={`${idPrefix}-${capability}`} title={SITE_CAPABILITY_DESCRIPTIONS[capability]}>
+        <label key={capability} className="site-people__check" htmlFor={`${idPrefix}-${capability}`} title={siteCapabilityDescription(capability, r)}>
           <input id={`${idPrefix}-${capability}`} type="checkbox" checked={value.includes(capability)}
             onChange={event => onChange(event.target.checked ? [...value, capability] : value.filter(item => item !== capability))} />
-          {SITE_CAPABILITY_LABELS[capability]}
+          {siteCapabilityName(capability, r)}
         </label>
       ))}
     </fieldset>
@@ -69,14 +72,16 @@ function CapabilityChecks({ value, onChange, disabled, idPrefix, t }: { value: S
 }
 
 function RoleSelect({ value, onChange, disabled, id, label }: { value: SiteRole; onChange: (role: SiteRole) => void; disabled?: boolean; id: string; label?: string }) {
+  const r = useRoleWords();
   return (
     <select id={id} aria-label={label} value={value} disabled={disabled} onChange={event => onChange(event.target.value as SiteRole)}>
-      {SITE_ROLES.map(role => <option key={role} value={role}>{SITE_ROLE_LABELS[role]}</option>)}
+      {SITE_ROLES.map(role => <option key={role} value={role}>{siteRoleName(role, r)}</option>)}
     </select>
   );
 }
 
 function MemberRow({ siteId, member, contentTypes, onChanged, onRemoved, t, date, labels }: { siteId: string; member: SiteMemberRow; contentTypes: ContentTypeOption[]; onChanged: (member: SiteMemberRow) => void; onRemoved: () => void; t: T; date: ReturnType<typeof dateIn>; labels?: Labels }) {
+  const r = useRoleWords();
   const [role, setRole] = useState(member.role);
   const [capabilities, setCapabilities] = useState(member.capabilities);
   const [content, setContent] = useState(member.content_types);
@@ -123,6 +128,7 @@ function MemberRow({ siteId, member, contentTypes, onChanged, onRemoved, t, date
 }
 
 function Manager({ siteId, siteName, members: initialMembers, invites: initialInvites, audit, contentTypes, labels }: Extract<Props, { mode: 'manager' }>) {
+  const r = useRoleWords();
   const t = useMemo(() => clientTranslator(english, labels), [labels]);
   const date = useMemo(() => dateIn(labels), [labels]);
   const [hydrated, setHydrated] = useState(false);
@@ -177,7 +183,7 @@ function Manager({ siteId, siteName, members: initialMembers, invites: initialIn
         <div className="field">
           <label htmlFor="site-invite-role">{t('site.common.role')}</label>
           <RoleSelect id="site-invite-role" value={role} onChange={setRole} disabled={busy || !hydrated} />
-          <p className="muted text-sm">{SITE_ROLE_DESCRIPTIONS[role]}</p>
+          <p className="muted text-sm">{siteRoleDescription(role, r)}</p>
         </div>
         {role === 'editor' && <ContentTypeChoice idPrefix="site-invite-content" options={contentTypes} value={content} onChange={setContent} disabled={busy || !hydrated} labels={labels} />}
         <CapabilityChecks idPrefix="site-invite" value={capabilities} onChange={setCapabilities} disabled={busy || !hydrated} t={t} />
@@ -216,7 +222,7 @@ function Manager({ siteId, siteName, members: initialMembers, invites: initialIn
               <li key={item.id} className="site-people__row" data-site-invite={item.email}>
                 <div>
                   <strong>{item.email}</strong>
-                  <div className="muted text-sm">{grantText(t, item, contentTypes)}</div>
+                  <div className="muted text-sm">{grantText(t, r, item, contentTypes)}</div>
                   <div className="muted text-sm">
                     {item.state === 'active' ? t('site.people.expires', { date: date(item.expires_at) }) : item.state === 'used' ? t('site.people.accepted', { date: date(item.used_at) }) : item.state === 'revoked' ? t('site.people.withdrawn', { date: date(item.revoked_at) }) : t('site.people.expired', { date: date(item.expires_at) })}
                   </div>
@@ -244,7 +250,7 @@ function Manager({ siteId, siteName, members: initialMembers, invites: initialIn
                 <span className="muted text-sm">{date(entry.at)}</span>{' '}
                 <strong>{auditLabel(t, entry.action)}</strong>
                 {entry.target_email && <> · {entry.target_email}</>}
-                {entry.after && <> · {grantText(t, entry.after, contentTypes)}</>}
+                {entry.after && <> · {grantText(t, r, entry.after, contentTypes)}</>}
                 {entry.action === 'access_group_moved' && <> · {t('site.people.audit_moved', { from: groupText(t, entry.from_group), to: groupText(t, entry.to_group) })}</>}
                 <span className="muted text-sm"> {t('site.people.audit_by', { actor: actorText(t, entry.actor) })}</span>
                 {entry.reason && <div className="muted text-sm">{t('site.people.audit_reason', { reason: entry.reason })}</div>}
@@ -258,6 +264,7 @@ function Manager({ siteId, siteName, members: initialMembers, invites: initialIn
 }
 
 function OwnAccess({ siteId, siteName, self, content, labels }: Extract<Props, { mode: 'member' }>) {
+  const r = useRoleWords();
   const t = useMemo(() => clientTranslator(english, labels), [labels]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -272,10 +279,10 @@ function OwnAccess({ siteId, siteName, self, content, labels }: Extract<Props, {
   return (
     <section className="card stack" aria-labelledby="own-access-heading" data-own-site-access>
       <h2 id="own-access-heading" style={{ fontSize: '1.125rem', margin: 0 }}>{t('site.people.your_access')}</h2>
-      <p style={{ margin: 0 }}><strong>{SITE_ROLE_LABELS[self.role]}</strong> — {content ?? SITE_ROLE_DESCRIPTIONS[self.role]}</p>
+      <p style={{ margin: 0 }}><strong>{siteRoleName(self.role, r)}</strong> — {content ?? siteRoleDescription(self.role, r)}</p>
       {self.capabilities.length > 0 && (
         <ul style={{ margin: 0 }}>
-          {self.capabilities.map(capability => <li key={capability}>{SITE_CAPABILITY_LABELS[capability]}: {SITE_CAPABILITY_DESCRIPTIONS[capability]}</li>)}
+          {self.capabilities.map(capability => <li key={capability}>{siteCapabilityName(capability, r)}: {siteCapabilityDescription(capability, r)}</li>)}
         </ul>
       )}
       <p className="muted text-sm" style={{ margin: 0 }}>{t('site.people.invited_only')}</p>
@@ -286,5 +293,5 @@ function OwnAccess({ siteId, siteName, self, content, labels }: Extract<Props, {
 }
 
 export default function SiteMembersManager(props: Props) {
-  return props.mode === 'manager' ? <Manager {...props} /> : <OwnAccess {...props} />;
+  return <SharedLabels.Provider value={props.labels ?? null}>{props.mode === 'manager' ? <Manager {...props} /> : <OwnAccess {...props} />}</SharedLabels.Provider>;
 }

@@ -42,5 +42,5 @@ const label = words(`forms.workflows.type.${type}.label`, def.label);
     </div>
   </div>
 
-  <StartWorkflow client:load siteId={siteId} type={type} importStorage={importStorage} labels={labelsFor(language, 'forms.common.', 'forms.workflows.start.', `forms.workflows.field.${type}.`, 'forms.workflows.option.')} />
+  <StartWorkflow client:load siteId={siteId} type={type} importStorage={importStorage} labels={labelsFor(language, 'forms.common.', 'forms.workflows.start.', `forms.workflows.field.${type}.`, 'forms.workflows.option.', 'core.publish.', 'core.common.')} />
 </AppLayout>

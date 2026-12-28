@@ -15,7 +15,7 @@ import { readNamespaceIndex } from '../../../../lib/site-records/store';
 import AppFiles from '../../../../components/AppFiles.tsx';
 import { readAppFiles } from '../../../../lib/app-files/view';
 import { listContentSources } from '../../../../lib/app-content/service';
-import { kindCopy, namesContentTypes, recordTypeView } from '../../../../components/site-records-model';
+import { kindCopy, namesContentTypes, recordTypeView, recordWordsFor } from '../../../../components/site-records-model';
 import { siteContentTypes } from '../../../../lib/app-records/load';
 import { NOTEBOOK_NAMESPACE, siteRecordPermits } from '@typeroll/shared';
 import { labelsFor, translator } from '../../../../i18n';
@@ -28,6 +28,7 @@ const { site, versionId, owner_org_id: orgId, permission } = ctx;
 const siteId = site.id;
 const language = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
 const t = translator(language);
+const recordWords = recordWordsFor(t, language);
 const scope = { orgId, siteId };
 
 const readable = (await siteRecordTypes(scope)).filter(definition => siteRecordPermits(permission, definition.permissions.read));
@@ -63,7 +64,7 @@ const groups = [
 const href = (definition: { namespace: string; type: string }) => definition.namespace === NOTEBOOK_NAMESPACE
   ? `/app/sites/${encodeURIComponent(siteId)}/notebook?kind=${encodeURIComponent(definition.type)}`
   : `/app/sites/${encodeURIComponent(siteId)}/notebook?namespace=${encodeURIComponent(definition.namespace)}&kind=${encodeURIComponent(definition.type)}`;
-const copy = kindCopy(active);
+const copy = kindCopy(active, recordWords);
 // The Site's name is set in bold inside the sentence.
 const [introBefore = '', introAfter = ''] = t('site.notebook.intro').split('{site}');
 Astro.response.headers.set('Cache-Control', 'private, no-store');
@@ -90,7 +91,7 @@ Astro.response.headers.set('Cache-Control', 'private, no-store');
             const current = definition.type === active.type && definition.namespace === active.namespace;
             return (
               <a href={href(definition)} aria-current={current ? 'page' : undefined} data-notebook-nav={definition.type} data-notebook-namespace={definition.namespace}>
-                <span>{kindCopy(definition).title}</span>
+                <span>{kindCopy(definition, recordWords).title}</span>
                 {count !== null && <span class="notebook-nav__count" aria-label={t('site.notebook.entry_count', { count })}>{count}</span>}
                 {definition.shape === 'document' && !stats && <span class="notebook-nav__count">{t('site.notebook.empty')}</span>}
               </a>
@@ -101,7 +102,7 @@ Astro.response.headers.set('Cache-Control', 'private, no-store');
     </nav>
     <div class="notebook-content">
       <h2>{copy.title}</h2>
-      <Notebook client:load siteId={siteId} view={view} pages={pages} labels={labelsFor(language, 'site.notebook.', 'site.common.')} />
+      <Notebook client:load siteId={siteId} view={view} pages={pages} labels={labelsFor(language, 'site.notebook.', 'site.common.', 'site.shared.notebook.', 'content.shared.records.')} />
       {source && <p style="margin-top: 1.5rem;"><a class="btn btn--secondary" href={`/app/sites/${encodeURIComponent(siteId)}/sources/${encodeURIComponent(source.id)}`}>{source.action_label}</a></p>}
       {files && <div class="app-page" style="margin-top: 1.5rem;"><AppFiles client:load siteId={siteId} initial={files} canRewrite={permission === 'admin'} labels={labelsFor(language, 'site.extensions.files.', 'site.common.')} /></div>}
     </div>

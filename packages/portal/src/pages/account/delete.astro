@@ -30,7 +30,7 @@ const askPassword = ownAccount && await needsPassword(session);
 const message = result === 'email_mismatch' ? t('core.account_delete.email_mismatch')
   : result === PASSWORD_INCORRECT ? t('core.account_delete.password_incorrect')
   : result === 'try_again' ? t('core.account_delete.try_again')
-  : result === 'try_again_signed_out' ? partlyDoneMessage(Astro.url.searchParams)
+  : result === 'try_again_signed_out' ? partlyDoneMessage(Astro.url.searchParams, t)
   : null;
 ---
 <MarketingLayout title={t('core.account_delete.title')}>

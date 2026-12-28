@@ -42,7 +42,8 @@ const initialMode = Astro.url.searchParams.get('mode') === 'signup' ? 'signup' :
 const errorCode = Astro.url.searchParams.get('error');
 // A small reference for support; the message itself names no code.
 const errorReference = signInErrorReference(errorCode);
-const providerOnly = providerOnlyLogin(mode, Astro.url.searchParams, { attempts });
+const { language, t } = corePage(Astro);
+const providerOnly = providerOnlyLogin(mode, Astro.url.searchParams, { attempts, t });
 if (providerOnly) Astro.response.headers.set('Cache-Control', 'no-store');
 if (providerOnly?.kind === 'unavailable') Astro.response.status = 503;
 if (providerOnly?.kind === 'start' && mode.kind === 'provider_only') {
@@ -65,8 +66,7 @@ const externalSignIn = oidc ? { providerId: oidc.providerId, name: oidc.name, si
 const password = passwordSignInConfig();
 // The OIDC button's error page names its provider; GitHub's does not.
 const failedProvider = externalSignIn && Astro.url.searchParams.get('provider') === externalSignIn.providerId ? externalSignIn.name : 'GitHub';
-const initialError = oauthErrorMessage(errorCode, { provider: failedProvider, passwordSignIn: password.signIn });
-const { language, t } = corePage(Astro);
+const initialError = oauthErrorMessage(errorCode, { provider: failedProvider, passwordSignIn: password.signIn, t });
 const reference = errorReference ? t('core.login.reference', { reference: errorReference }) : null;
 const code = (text: string, name: string) => { const [before, after] = around(text, name); return { before, after }; };
 const enableSecret = code(t('core.login.dev_enable_accounts'), 'secret');

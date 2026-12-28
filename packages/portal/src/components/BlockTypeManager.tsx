@@ -9,9 +9,40 @@ import BlockTypeEditor from './BlockTypeEditor';
 import { GlobalBlocksContext, RenderVersionContext, SiteStylesContext } from './editor-context';
 import type { GlobalBlockSummary } from './editor-context';
 import { blankComposedDefinition, blankTemplateDefinition, blockTypeMode, suggestTypeName } from '../lib/block-type-builder';
-import { useContentT, withContentLabels } from './content-i18n';
+import { useContentT, withContentLabels, type ContentKey, type ContentT } from './content-i18n';
+import { blockLabels, type BlockLabelTable, type BlockLabels } from '../i18n/block-labels';
 import './BlockPageEditor.css';
 import './BlockTypeBuilder.css';
+
+/** The built-in starters' own words (shared BLOCK_TYPE_STARTERS), by their English text; their field labels are the built-in blocks' words. */
+export const STARTER_TEXT_KEYS: Readonly<Record<string, ContentKey>> = {
+  'Icon list': 'content.editor.starter.icon_list.label',
+  'A list where each item has an icon, a heading and a line of text, and can link somewhere.': 'content.editor.starter.icon_list.description',
+  'Short benefits or contact options, each with an icon.': 'content.editor.starter.icon_list.about',
+  'Feature cards': 'content.editor.starter.feature_cards.label',
+  'A grid of cards with an image, a heading, a short text and an optional link.': 'content.editor.starter.feature_cards.description',
+  'Services, products or articles shown as cards.': 'content.editor.starter.feature_cards.about',
+  'Numbered steps': 'content.editor.starter.steps.label',
+  'A short process: numbered steps with a heading and a text each.': 'content.editor.starter.steps.description',
+  'How something works, in order.': 'content.editor.starter.steps.about',
+  'A page on the site or an address. The whole item becomes a link.': 'content.editor.starter.link_help',
+};
+
+/**
+ * A built-in starting point in the person's interface language: its card, and
+ * the name, description and field labels the new block type starts with (the
+ * author changes them freely before saving). Ids, field names and the
+ * composition are untouched. English without labels.
+ */
+export function localizedStarter<T extends Partial<BlockType>>(definition: T, t: ContentT, labels: BlockLabels): T {
+  const say = (english: string) => (Object.hasOwn(STARTER_TEXT_KEYS, english) ? t(STARTER_TEXT_KEYS[english]!) : labels.text(english));
+  return {
+    ...definition,
+    ...(definition.label ? { label: say(definition.label) } : {}),
+    ...(definition.description ? { description: say(definition.description) } : {}),
+    ...(definition.schema ? { schema: labels.fields(definition.schema, say) } : {}),
+  };
+}
 
 type View = { kind: 'empty' } | { kind: 'choose' } | { kind: 'new'; initial: Partial<BlockType>; seq: number } | { kind: 'edit'; id: string; notice?: string };
 
@@ -33,8 +64,10 @@ function writeUrl(view: View): void {
   window.history.replaceState(null, '', url);
 }
 
-function BlockTypeManager({ siteId, siteStyles = [], renderVersion, globalBlocks = [] }: {
+function BlockTypeManager({ siteId, siteStyles = [], renderVersion, globalBlocks = [], blockLabels: labelTable }: {
   siteId: string;
+  /** The built-in block types' words in the person's interface language (blockLabelTableFor()); English without it. */
+  blockLabels?: BlockLabelTable | null;
   siteStyles?: SiteStyle[];
   renderVersion?: number;
   globalBlocks?: GlobalBlockSummary[];
@@ -57,10 +90,10 @@ function BlockTypeManager({ siteId, siteStyles = [], renderVersion, globalBlocks
 
   const registry = useMemo(() => {
     const map = new Map<string, BlockType>();
-    for (const type of CORE_BLOCK_TYPES) map.set(type.id, type);
+    for (const type of blockLabels(labelTable).types(CORE_BLOCK_TYPES)) map.set(type.id, type);
     for (const type of types ?? []) map.set(type.id, type);
     return map;
-  }, [types]);
+  }, [types, labelTable]);
   const takenNames = useMemo(() => [...registry.values()].map(type => type.name).concat((types ?? []).map(type => type.id)), [registry, types]);
   const start = (definition: Partial<BlockType>) => {
     const initial = structuredClone(definition);
@@ -92,7 +125,7 @@ function BlockTypeManager({ siteId, siteStyles = [], renderVersion, globalBlocks
         </ul>
       </aside>
       <main className="bb-main">
-        {view.kind === 'choose' && <StarterChooser siteId={siteId} types={types ?? []} onChoose={start} />}
+        {view.kind === 'choose' && <StarterChooser siteId={siteId} types={types ?? []} onChoose={start} labels={blockLabels(labelTable)} />}
         {view.kind === 'new' && (
           <BlockTypeEditor key={`new-${view.seq}`} siteId={siteId} saved={null} initial={view.initial} registry={registry} renderVersion={renderVersion}
             onSaved={async saved => { await refresh(); setView({ kind: 'edit', id: saved.id, notice: t('content.block_types.editor.created') }); }}
@@ -123,7 +156,7 @@ function BlockTypeManager({ siteId, siteStyles = [], renderVersion, globalBlocks
 
 export default withContentLabels(BlockTypeManager);
 
-function StarterChooser({ siteId, types, onChoose }: { siteId: string; types: BlockType[]; onChoose: (definition: Partial<BlockType>) => void }) {
+function StarterChooser({ siteId, types, onChoose, labels }: { siteId: string; types: BlockType[]; onChoose: (definition: Partial<BlockType>) => void; labels: BlockLabels }) {
   const t = useContentT();
   const [starters, setStarters] = useState<BlockTypeStarter[] | null>(null);
   const [copyFrom, setCopyFrom] = useState('');
@@ -139,10 +172,10 @@ function StarterChooser({ siteId, types, onChoose }: { siteId: string; types: Bl
       <section className="bb-card" aria-labelledby="bb-start-blank">
         <h3 id="bb-start-blank">{t('content.block_types.starter.empty')}</h3>
         <div className="bb-starters">
-          <button type="button" className="bb-starter" onClick={() => onChoose(blankComposedDefinition())}>
+          <button type="button" className="bb-starter" onClick={() => onChoose(localizedStarter(blankComposedDefinition(), t, labels))}>
             <strong>{t('content.block_types.mode.composed')}</strong><span>{t('content.block_types.starter.composed_help')}</span><em>{t('content.block_types.starter.recommended')}</em>
           </button>
-          <button type="button" className="bb-starter" onClick={() => onChoose(blankTemplateDefinition())}>
+          <button type="button" className="bb-starter" onClick={() => onChoose(localizedStarter(blankTemplateDefinition(), t, labels))}>
             <strong>{t('content.block_types.mode.template')}</strong><span>{t('content.block_types.starter.template_help')}</span><em>{t('content.block_types.starter.advanced')}</em>
           </button>
         </div>
@@ -151,11 +184,14 @@ function StarterChooser({ siteId, types, onChoose }: { siteId: string; types: Bl
         <h3 id="bb-start-starter">{t('content.block_types.starter.from_starter')}</h3>
         {!starters ? <p>{t('content.common.loading')}</p> : (
           <div className="bb-starters">
-            {starters.map(starter => (
-              <button key={starter.id} type="button" className="bb-starter" onClick={() => onChoose(starter.definition)}>
-                <strong>{starter.label}</strong><span>{starter.description}</span>
-              </button>
-            ))}
+            {starters.map(starter => {
+              const card = localizedStarter({ label: starter.label, description: starter.description }, t, labels);
+              return (
+                <button key={starter.id} type="button" className="bb-starter" onClick={() => onChoose(localizedStarter(starter.definition, t, labels))}>
+                  <strong>{card.label}</strong><span>{card.description}</span>
+                </button>
+              );
+            })}
           </div>
         )}
       </section>

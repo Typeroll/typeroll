@@ -21,6 +21,9 @@ export const CORE_SECTIONS = {
   PublishingCloudflareConnection: ['cloudflare', 'cloudflare_update'],
   ConnectionMenu: ['connection_menu'],
   HostingGroups: ['hosting', 'cloudflare', 'cloudflare_update', 'connection_menu'],
+  // switchQuestion() of github-return.ts, and the Cloudflare status words of cloudflare-return.ts.
+  PublishingGithubConnection: ['github_return'],
+  PublishingConnections: ['cloudflare', 'cloudflare_update', 'connection_menu', 'github_return'],
   SiteHostingGroup: ['hosting'],
   AccessInvitations: ['invitations'],
   // inviteProblems(), inviteStateLabel() and memberApiError() of members-model.ts.

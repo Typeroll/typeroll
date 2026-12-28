@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { CORE_BLOCK_TYPES, type BlockChange } from '@typeroll/shared';
 import { englishContent, useContentT, type ContentT } from './content-i18n';
+import { blockLabels, type BlockLabelTable } from '../i18n/block-labels';
 import { editorCanvasSandbox, isEditorCanvasMessage, useEditorCanvasId } from '../lib/editor-canvas-frame';
 
 interface Props {
@@ -20,6 +21,8 @@ interface Props {
   previewUrl: string;
   previewOrigin?: string | null;
   onClose: () => void;
+  /** The built-in block types' words in the person's interface language; English without it. */
+  blockLabels?: BlockLabelTable | null;
 }
 
 interface Summary {
@@ -40,15 +43,15 @@ const CORE_TYPES = new Map(CORE_BLOCK_TYPES.map(type => [type.id, type]));
 /** One change as a chip reads it: "Changed: Heading (Subtitle)", with the block's own name when it has one. */
 const KIND_KEY = { added: 'content.publish.review.added', changed: 'content.publish.review.changed', moved: 'content.publish.review.moved', removed: 'content.publish.review.removed' } as const;
 
-export function changeLabel(change: BlockChange, t: ContentT = englishContent): string {
-  const type = CORE_TYPES.get(change.type);
+export function changeLabel(change: BlockChange, t: ContentT = englishContent, labels?: BlockLabelTable | null): string {
+  const type = blockLabels(labels).type(CORE_TYPES.get(change.type));
   const what = change.name || type?.label || change.type.replace(/^core\//, '');
   const fields = change.kind === 'changed' && change.fields?.length
     ? ` (${change.fields.map(field => field === 'name' ? t('content.common.name') : type?.schema?.find(entry => entry.name === field)?.label ?? field).join(', ')})` : '';
   return `${t(KIND_KEY[change.kind])}: ${what}${fields}`;
 }
 
-export default function ReviewChanges({ siteId, pageId, previewUrl, previewOrigin, onClose, changesUrl }: Props) {
+export default function ReviewChanges({ siteId, pageId, previewUrl, previewOrigin, onClose, changesUrl, blockLabels: labelTable }: Props) {
   const t = useContentT();
   const [summary, setSummary] = useState<Summary | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -134,7 +137,7 @@ export default function ReviewChanges({ siteId, pageId, previewUrl, previewOrigi
           ))}
           {changes.map((c, i) => (
             <span key={i} style={chip(KIND_LABEL[c.kind].color)} title={c.fields?.join(', ')}>
-              {changeLabel(c, t)}
+              {changeLabel(c, t, labelTable)}
             </span>
           ))}
         </div>

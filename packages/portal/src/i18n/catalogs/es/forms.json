@@ -390,5 +390,9 @@
   "forms.workflows.option.staging": "staging",
   "forms.workflows.option.production": "producción",
   "forms.workflows.option.false": "no",
-  "forms.workflows.option.true": "sí"
+  "forms.workflows.option.true": "sí",
+  "forms.defaults.new_field": "Campo nuevo",
+  "forms.defaults.email_field": "Correo electrónico",
+  "forms.defaults.notification_subject": "Nuevo envío — {name}",
+  "forms.defaults.notification_body": "Ha recibido un nuevo envío."
 }

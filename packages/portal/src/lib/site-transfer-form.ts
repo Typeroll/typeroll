@@ -1,4 +1,6 @@
 import { askInPage, confirmInPage, dangerConfirmation } from './confirm-dialog';
+import { scriptLabels, words, type Words } from '../i18n/model-words';
+import { TRANSFER_ENGLISH } from '../i18n/shared/transfer';
 // Site transfers in the portal (browser side).
 //
 // Site settings › Advanced › Transfer this site: the owner enters the
@@ -30,22 +32,26 @@ export interface TransferInventory {
   confirm?: { method: string; path: string; body: Record<string, unknown> };
 }
 
+/** The words of the transfer scripts and messages; a page writes them as `data-labels` on the card or the list. */
+export type TransferT = Words<typeof TRANSFER_ENGLISH>;
+const ENGLISH: TransferT = words(TRANSFER_ENGLISH);
+
 /** Continue calls one accept may take; far above any real site, it only stops a loop. */
 export const TRANSFER_STEP_LIMIT = 2000;
 /** "Try again" answers (503, or a 409 that says retryable) in a row before the page stops and says so. */
 export const TRANSFER_RETRIES = 3;
 
 /** The inventory's lists as dialog sections: heading and lines, without empty ones. */
-export function transferSections(inventory: TransferInventory): Array<{ heading: string; lines: string[] }> {
+export function transferSections(inventory: TransferInventory, t: TransferT = ENGLISH): Array<{ heading: string; lines: string[] }> {
   const lines = (items: Array<{ message: string }>) => items.map(item => item.message);
   return [
-    { heading: 'Resolve first', lines: lines(inventory.blockers) },
-    { heading: 'Moves to the receiving Organization', lines: lines(inventory.moves) },
-    { heading: 'Stays with this Organization', lines: lines(inventory.stays) },
-    { heading: 'Revoked', lines: lines(inventory.revoked) },
-    { heading: 'The receiver connects again', lines: lines(inventory.needs_reconnect) },
-    { heading: 'Backed up before anything moves', lines: lines(inventory.backup ?? []) },
-    { heading: 'Removed from this Organization afterwards', lines: lines(inventory.removed_from_source ?? []) },
+    { heading: t('site.shared.transfer.section.blockers'), lines: lines(inventory.blockers) },
+    { heading: t('site.shared.transfer.section.moves'), lines: lines(inventory.moves) },
+    { heading: t('site.shared.transfer.section.stays'), lines: lines(inventory.stays) },
+    { heading: t('site.shared.transfer.section.revoked'), lines: lines(inventory.revoked) },
+    { heading: t('site.shared.transfer.section.needs_reconnect'), lines: lines(inventory.needs_reconnect) },
+    { heading: t('site.shared.transfer.section.backup'), lines: lines(inventory.backup ?? []) },
+    { heading: t('site.shared.transfer.section.removed_from_source'), lines: lines(inventory.removed_from_source ?? []) },
   ].filter(section => section.lines.length);
 }
 
@@ -54,20 +60,20 @@ function bodyOf(body: unknown): Record<string, unknown> {
 }
 
 /** A readable sentence for a refused or failed call, from the route's answer. */
-export function transferFailureMessage(status: number, body: unknown): string {
+export function transferFailureMessage(status: number, body: unknown, t: TransferT = ENGLISH): string {
   const { error, code, details } = bodyOf(body) as { error?: string; code?: string; details?: Record<string, unknown> };
-  if (status === 401) return 'Your session has ended. Sign in again and open the transfer again.';
+  if (status === 401) return t('site.shared.transfer.session_ended');
   if (code === 'site_transfer_blocked') {
     const blockers = (details?.blockers as Array<{ message?: string }> | undefined) ?? [];
-    return [error || 'The site cannot be transferred yet.', ...blockers.map(blocker => blocker.message).filter(Boolean)].join(' ');
+    return [error || t('site.shared.transfer.blocked'), ...blockers.map(blocker => blocker.message).filter(Boolean)].join(' ');
   }
-  if (code === 'site_id_taken' && typeof details?.suggested_site_id === 'string') return `${error} For example: ${details.suggested_site_id}.`;
+  if (code === 'site_id_taken' && typeof details?.suggested_site_id === 'string') return t('site.shared.transfer.for_example', { error: String(error), id: details.suggested_site_id });
   if (code === 'site_transfer_verification_failed' || code === 'source_changed_after_verification') {
     const problems = (details?.problems as Array<{ message?: string }> | undefined) ?? [];
     const lines = problems.map(problem => problem.message).filter(Boolean).slice(0, 3);
-    return [error, ...lines, 'Select Continue to copy and verify again.'].filter(Boolean).join(' ');
+    return [error, ...lines, t('site.shared.transfer.verify_again')].filter(Boolean).join(' ');
   }
-  return error || `The request failed (${status || 'network error'}). Try again.`;
+  return error || t('site.shared.transfer.request_failed', { status: status || t('site.shared.transfer.network_error') });
 }
 
 function retryable(status: number, body: unknown): boolean {
@@ -77,13 +83,13 @@ function retryable(status: number, body: unknown): boolean {
   return status === 503 || (status === 409 && details?.retryable === true && !stops.includes(String(bodyOf(body).code)));
 }
 
-export function transferProgressText(body: unknown): string {
-  if (bodyOf(body).status === 'cancelling') return 'Cancelling: removing the receiver\'s copy and unfreezing the site…';
+export function transferProgressText(body: unknown, t: TransferT = ENGLISH): string {
+  if (bodyOf(body).status === 'cancelling') return t('site.shared.transfer.cancelling_copy');
   const transfer = bodyOf(bodyOf(body).transfer);
   const execution = bodyOf(transfer.execution);
   const counts = bodyOf(execution.counts) as { copied?: number; removed?: number };
   const step = typeof execution.step === 'string' ? execution.step.replace(/_/g, ' ') : 'moving';
-  return `Moving the site: ${step}${counts.copied ? ` (${counts.copied} records copied)` : ''}…`;
+  return counts.copied ? t('site.shared.transfer.moving_step_copied', { step, count: counts.copied }) : t('site.shared.transfer.moving_step', { step });
 }
 
 export type TransferRunResult = { ok: true; body: Record<string, unknown> } | { ok: false; status: number; message: string; body: unknown };
@@ -99,7 +105,9 @@ export async function runTransferAction(input: {
   fetchImpl?: typeof fetch;
   onProgress?: (text: string) => void;
   wait?: (ms: number) => Promise<void>;
+  t?: TransferT;
 }): Promise<TransferRunResult> {
+  const t = input.t ?? ENGLISH;
   const fetchImpl = input.fetchImpl ?? fetch;
   const wait = input.wait ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
   let url = input.url;
@@ -116,7 +124,7 @@ export async function runTransferAction(input: {
     if (status === 200 || status === 201) return { ok: true, body: bodyOf(body) };
     if (status === 202) {
       failures = 0;
-      input.onProgress?.(transferProgressText(body));
+      input.onProgress?.(transferProgressText(body, t));
       url = input.continueUrl;
       payload = {};
       continue;
@@ -130,17 +138,17 @@ export async function runTransferAction(input: {
       payload = {};
       continue;
     }
-    return { ok: false, status, message: transferFailureMessage(status, body), body };
+    return { ok: false, status, message: transferFailureMessage(status, body, t), body };
   }
-  return { ok: false, status: 0, message: 'The transfer is taking unusually long. Open it again later and select Continue.', body: null };
+  return { ok: false, status: 0, message: t('site.shared.transfer.too_long'), body: null };
 }
 
 function show(element: HTMLElement | null, visible: boolean): void {
   if (element) element.hidden = !visible;
 }
 
-function renderSections(container: HTMLElement, inventory: TransferInventory): void {
-  container.replaceChildren(...transferSections(inventory).map(section => {
+function renderSections(container: HTMLElement, inventory: TransferInventory, t: TransferT): void {
+  container.replaceChildren(...transferSections(inventory, t).map(section => {
     const wrap = document.createElement('div');
     wrap.className = 'stack';
     const heading = document.createElement('h3');
@@ -163,6 +171,7 @@ export function initializeSiteTransfer(root: ParentNode = document): void {
   const card = root.querySelector<HTMLElement>('[data-site-transfer]');
   if (!card) return;
   const url = card.dataset.transferUrl!;
+  const t = words(TRANSFER_ENGLISH, scriptLabels(card));
   const dialog = card.querySelector<HTMLDialogElement>('dialog')!;
   const target = card.querySelector<HTMLInputElement>('[data-transfer-target]')!;
   const status = card.querySelector<HTMLElement>('[data-transfer-status]')!;
@@ -175,7 +184,7 @@ export function initializeSiteTransfer(root: ParentNode = document): void {
 
   card.querySelector('[data-transfer-open]')?.addEventListener('click', async () => {
     say('');
-    if (!target.value.trim()) { say('Enter the receiving Organization\'s id.', true); return; }
+    if (!target.value.trim()) { say(t('site.shared.transfer.enter_target'), true); return; }
     inventory = null;
     confirm.disabled = true;
     sections.replaceChildren();
@@ -186,13 +195,13 @@ export function initializeSiteTransfer(root: ParentNode = document): void {
       const response = await fetch(`${url}?${query}`, { headers: { accept: 'application/json' } });
       const body = await response.json().catch(() => null);
       show(loading, false);
-      if (!response.ok) { say(transferFailureMessage(response.status, body), true); return; }
+      if (!response.ok) { say(transferFailureMessage(response.status, body, t), true); return; }
       inventory = body as TransferInventory;
-      renderSections(sections, inventory);
+      renderSections(sections, inventory, t);
       confirm.disabled = Boolean(inventory.blockers.length) || !inventory.confirm;
     } catch {
       show(loading, false);
-      say('The inventory could not be read. Try again.', true);
+      say(t('site.shared.transfer.inventory_failed'), true);
     }
   });
   card.querySelector('[data-transfer-cancel]')?.addEventListener('click', () => dialog.close());
@@ -200,21 +209,22 @@ export function initializeSiteTransfer(root: ParentNode = document): void {
     event.preventDefault();
     if (!inventory?.confirm) return;
     confirm.disabled = true;
-    say('Proposing the transfer…');
+    say(t('site.shared.transfer.proposing'));
     const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(inventory.confirm.body) }).catch(() => null);
     const body = response ? await response.json().catch(() => null) : null;
     if (response?.status === 201) {
-      say(String(bodyOf(body).message ?? 'The transfer was proposed.'));
+      say(String(bodyOf(body).message ?? t('site.shared.transfer.proposed')));
       card.querySelector<HTMLElement>('[data-transfer-done]')?.removeAttribute('hidden');
       return;
     }
     confirm.disabled = false;
-    say(transferFailureMessage(response?.status ?? 0, body), true);
+    say(transferFailureMessage(response?.status ?? 0, body, t), true);
   });
 }
 
 /** Account › Site transfers: the action buttons of each transfer. */
 export function initializeSiteTransfers(root: ParentNode = document): void {
+  const t = words(TRANSFER_ENGLISH, scriptLabels(root.querySelector('[data-transfer-labels]')));
   for (const row of root.querySelectorAll<HTMLElement>('[data-transfer-row]')) {
     const base = row.dataset.transferUrl!;
     const status = row.querySelector<HTMLElement>('[data-transfer-row-status]')!;
@@ -229,30 +239,30 @@ export function initializeSiteTransfers(root: ParentNode = document): void {
           const group = row.querySelector<HTMLSelectElement>('[data-transfer-group]')?.value;
           if (siteId) body.new_site_id = siteId;
           if (group) body.hosting_group_id = group;
-          if (!await confirmInPage({ title: 'Accept the transfer and move the site into this Organization?', body: ['The site is frozen while it moves. Typeroll continues by itself, and form posts are kept and delivered afterwards. Either side can cancel until your copy has been verified.'], confirmLabel: 'Accept and move the site' }, button)) return;
+          if (!await confirmInPage({ title: t('site.shared.transfer.accept_title'), body: [t('site.shared.transfer.accept_body')], confirmLabel: t('site.shared.transfer.accept_confirm') }, button)) return;
         }
         if (action === 'confirm_domain_moved') {
           const domain = row.dataset.transferDomain ?? '';
           const hosts = row.dataset.transferHosts || domain;
-          if (!await confirmInPage(dangerConfirmation(`Confirm that ${hosts} no longer point at this Organization's deployment?`, 'Typeroll checks this live. The Pages project, repository and public files are then removed once the receiver has published the site.', 'Confirm the domain moved'), button)) return;
+          if (!await confirmInPage(dangerConfirmation(t('site.shared.transfer.domain_title', { hosts }), t('site.shared.transfer.domain_body'), t('site.shared.transfer.domain_confirm')), button)) return;
           body.confirm = true;
           body.domain = domain;
         }
         if (action === 'decline' || action === 'cancel') {
           const moving = row.dataset.transferStatus === 'executing';
           const answer = await askInPage(action === 'decline'
-            ? { ...dangerConfirmation('Decline the transfer?', 'The site stays with the sending Organization.', 'Decline transfer'), field: { label: 'Reason for the sender (optional)', maxLength: 500 } }
+            ? { ...dangerConfirmation(t('site.shared.transfer.decline_title'), t('site.shared.transfer.decline_body'), t('site.shared.transfer.decline_confirm')), field: { label: t('site.shared.transfer.decline_reason'), maxLength: 500 } }
             : {
-              ...dangerConfirmation('Cancel the transfer?', moving ? 'The receiver\'s copy is removed and the site stays here, unfrozen.' : 'The site stays where it is.', 'Cancel transfer'),
-              cancelLabel: 'Keep the transfer', field: { label: 'Reason (optional)', maxLength: 500 },
+              ...dangerConfirmation(t('site.shared.transfer.cancel_title'), moving ? t('site.shared.transfer.cancel_body_moving') : t('site.shared.transfer.cancel_body'), t('site.shared.transfer.cancel_confirm')),
+              cancelLabel: t('site.shared.transfer.keep'), field: { label: t('site.shared.transfer.cancel_reason'), maxLength: 500 },
             }, button);
           if (!answer) return;
           if (answer.text) body.reason = answer.text;
         }
         for (const other of row.querySelectorAll<HTMLButtonElement>('[data-transfer-action]')) other.disabled = true;
-        say(action === 'cancel' && row.dataset.transferStatus === 'executing' ? 'Cancelling…'
-          : action === 'accept' || (action === 'continue' && row.dataset.transferStatus !== 'completed') ? 'Moving the site…' : 'Saving…');
-        const result = await runTransferAction({ url: `${base}/${action}`, body, continueUrl: `${base}/continue`, onProgress: text => say(text) });
+        say(action === 'cancel' && row.dataset.transferStatus === 'executing' ? t('site.shared.transfer.cancelling')
+          : action === 'accept' || (action === 'continue' && row.dataset.transferStatus !== 'completed') ? t('site.shared.transfer.moving') : t('site.shared.transfer.saving'));
+        const result = await runTransferAction({ url: `${base}/${action}`, body, continueUrl: `${base}/continue`, onProgress: text => say(text), t });
         if (result.ok) { window.location.reload(); return; }
         for (const other of row.querySelectorAll<HTMLButtonElement>('[data-transfer-action]')) other.disabled = false;
         say(result.message, true);

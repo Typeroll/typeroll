@@ -28,6 +28,7 @@ import TemplatePicker from './TemplatePicker';
 import { PageSettingsActions } from './PageActions';
 import { editorCanvasSandbox, isEditorCanvasMessage, useEditorCanvasId } from '../lib/editor-canvas-frame';
 import { useContentLanguage, useContentT, withContentLabels } from './content-i18n';
+import { usePublishWords } from './publish-words';
 import { slotted } from './field-text';
 
 // Inline parser — keeps this file client-bundleable (the server-side
@@ -91,6 +92,7 @@ const STATUS_KEYS = { draft: 'content.html_editor.status_draft', published: 'con
 function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewOrigin, liveUrl, lastDeployedAt: initialDeployedAt, visibility: initialVisibility = null, aiChatEnabled = false, chatLabels, contentTypeHasExcerpt = false, ownPageOptional = false, structureLocked = false, canWrite = true, permission }: Props) {
   const t = useContentT();
   const language = useContentLanguage();
+  const words = usePublishWords();
   const lastDeployedAt = useLastDeployedAt(initialDeployedAt);
   const { visibility, setVisibility, retry: retryVisibility, retrying } = useVisibility(siteId, page.id, initialVisibility);
   // Edits autosave to a server-side working copy; the canonical page only
@@ -293,7 +295,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
         setDraft((d) => ({ ...d, date_updated: stamp }));
         setVisibility(responseData.visibility);
         if (announce) announceSaved({ status: sent.status, page_id: page.id, visibility: responseData.visibility });
-        setLayoutWarnings([...(responseData.field_notices ?? []), ...(responseData.layout_warnings ?? []).map((warning: { message: string }) => warning.message), ...savedLinkWarnings(responseData.validation_issues)]);
+        setLayoutWarnings([...(responseData.field_notices ?? []), ...(responseData.layout_warnings ?? []).map((warning: { message: string }) => warning.message), ...savedLinkWarnings(responseData.validation_issues, words.core)]);
         setSeoWarnings(Array.isArray(responseData.seo_warnings) ? responseData.seo_warnings : []);
         setStatus('saved');
         reloadPreview();
@@ -378,7 +380,7 @@ function HtmlPageEditorSession({ siteId, page, workingCopy, previewUrl, previewO
     }
   }
 
-  const saveText = saveLabel({ status: draft.status, live: false });
+  const saveText = saveLabel({ status: draft.status, live: false }, words.visibility);
   const deviceWidths: Record<Device, string> = {
     desktop: '100%',
     tablet: '768px',

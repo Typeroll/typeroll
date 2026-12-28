@@ -1,7 +1,9 @@
 // Small helpers for the publishing screens' words (content area, group `publish`).
-import { Fragment, createElement, type ReactNode } from 'react';
+import { Fragment, createElement, useMemo, type ReactNode } from 'react';
 import type { InterfaceLanguage } from '@typeroll/shared';
-import { englishContent, type ContentT } from './content-i18n';
+import { englishContent, useContentLanguage, useContentT, type ContentKey, type ContentT } from './content-i18n';
+import { ENGLISH as ENGLISH_CORE, type CoreKey, type CoreT } from './publishing-text';
+import { visibilityTranslator, type VisibilityTranslator } from '../lib/visibility';
 
 /**
  * A translated sentence with elements in it: each `{name}` left in `text` is
@@ -29,4 +31,39 @@ export function timeAgo(iso: string, t: ContentT = englishContent, language: Int
   const days = options.floor ? Math.floor(diff / 86_400_000) : Math.round(hours / 24);
   if (options.dateAfterDays !== undefined && days >= options.dateAfterDays) return new Date(at).toLocaleDateString(dateLocale(language));
   return t('content.publish.time.days_ago', { n: days });
+}
+
+export interface PublishWords {
+  /** The words the publishing controls share with the rest of the portal (`core.publish.`, `core.common.`). */
+  core: CoreT;
+  /** What visitors see (`system.visibility.`, lib/visibility.ts). */
+  visibility: VisibilityTranslator;
+  /** The locale for a time the component writes itself; the browser's own for English, as before. */
+  locale: string | undefined;
+}
+
+const ENGLISH_VISIBILITY = visibilityTranslator();
+const ENGLISH_WORDS: PublishWords = { core: ENGLISH_CORE, visibility: ENGLISH_VISIBILITY, locale: undefined };
+
+/**
+ * The shared words a content component needs beside its own: the publish question, the steps of a
+ * publication and what visitors see. They come with the page's `labels` when the page asked for the
+ * `publish` group (lib/content-labels.ts adds `core.publish.`, `core.common.` and `system.visibility.`
+ * to it); a message the labels lack is read in English, never as a key.
+ */
+export function usePublishWords(): PublishWords {
+  const t = useContentT(), language = useContentLanguage();
+  return useMemo(() => {
+    if (language === 'en') return ENGLISH_WORDS;
+    // The labels' translator answers with the key itself for a message it was not given.
+    const given = (key: string, values?: Readonly<Record<string, string | number>>): string | null => {
+      const text = t(key as ContentKey, values);
+      return text === key ? null : text;
+    };
+    return {
+      core: (key: CoreKey, values) => given(key, values) ?? ENGLISH_CORE(key, values),
+      visibility: (key, values) => given(key, values) ?? ENGLISH_VISIBILITY(key, values),
+      locale: dateLocale(language),
+    };
+  }, [t, language]);
 }

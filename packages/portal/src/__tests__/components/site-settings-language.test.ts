@@ -74,7 +74,7 @@ describe('the Site settings page', () => {
   it('gives its components and its script their words', () => {
     for (const component of ['OnColorFields', 'SiteFontSettings', 'TypographyPreview', 'RenderVersionSettings', 'SiteAccessGroup'])
       expect(page, component).toMatch(new RegExp(`<${component} [^>]*labels=\\{settingsLabels\\}`));
-    expect(page).toContain("const settingsLabels = labelsFor(language, 'site.settings.', 'site.common.');");
+    expect(page).toContain("const settingsLabels = labelsFor(language, 'site.settings.', 'site.common.', 'site.shared.fonts.');");
     expect(page).toContain('labels={domainLabels}');
     expect(page).toContain('labels={publishingLabels}');
     expect(page).toContain('data-words={JSON.stringify(scriptWords)}');

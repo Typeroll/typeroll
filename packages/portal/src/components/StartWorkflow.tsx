@@ -3,6 +3,7 @@ import type { WorkflowType } from '@typeroll/shared';
 import { LIVE_DOMAIN_CONFIRMATION_CODE, type PublicationTargetsView } from './liveDomainConfirmation';
 import { publicationConfirmation } from './publishConfirmation';
 import { confirmInPage } from '../lib/confirm-dialog';
+import { coreT } from './publishing-text';
 import { formsTranslator, hasFormsText, type Labels } from './forms-i18n';
 
 interface FieldDef {
@@ -101,7 +102,7 @@ export default function StartWorkflow({ siteId, type, importStorage, labels }: P
       // A production rebuild of a cut-over site publishes to its live domain: name it before confirming.
       if (!res.ok && data.code === LIVE_DOMAIN_CONFIRMATION_CODE && Array.isArray(data.live_domains)) {
         const targets: PublicationTargetsView = { production: true, live_domains: data.live_domains, targets: Array.isArray(data.targets) ? data.targets : data.live_domains };
-        if (!await confirmInPage(publicationConfirmation(targets))) { setBusy(false); return; }
+        if (!await confirmInPage(publicationConfirmation(targets, coreT(labels)))) { setBusy(false); return; }
         res = await send({ ...config, confirm_live_domains: true });
         data = await res.json();
       }

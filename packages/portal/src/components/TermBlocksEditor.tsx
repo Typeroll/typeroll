@@ -9,14 +9,17 @@ import { useEffect, useMemo, useState } from 'react';
 import { CORE_BLOCK_TYPES, type Block, type BlockType } from '@typeroll/shared';
 import BlockTypeCompositionEditor from './BlockTypeCompositionEditor';
 import { useContentT } from './content-i18n';
+import { blockLabels, type BlockLabelTable } from '../i18n/block-labels';
 import './BlockPageEditor.css';
 import './BlockTypeBuilder.css';
 
 type Place = 'blocks_before' | 'blocks_after';
 export interface TermBlocks { blocks_before: Block[]; blocks_after: Block[] }
 
-export default function TermBlocksEditor({ siteId, termLabel, initial, previewHref, busy, onSave, onCancel }: {
+export default function TermBlocksEditor({ siteId, termLabel, initial, previewHref, busy, onSave, onCancel, blockLabels: labelTable }: {
   siteId: string;
+  /** The built-in block types' words in the person's interface language (blockLabelTableFor()); English without it. */
+  blockLabels?: BlockLabelTable | null;
   termLabel: string;
   initial: TermBlocks;
   /** The archive page in the site preview, as last saved. */
@@ -35,10 +38,10 @@ export default function TermBlocksEditor({ siteId, termLabel, initial, previewHr
   }, [siteId]);
   const registry = useMemo(() => {
     const map = new Map<string, BlockType>();
-    for (const type of CORE_BLOCK_TYPES) map.set(type.id, type);
+    for (const type of blockLabels(labelTable).types(CORE_BLOCK_TYPES)) map.set(type.id, type);
     for (const type of types ?? []) map.set(type.id, type);
     return map;
-  }, [types]);
+  }, [types, labelTable]);
   const changed = JSON.stringify(draft) !== JSON.stringify(initial);
   const tab = (key: Place, label: string) => (
     <button type="button" role="tab" aria-selected={place === key} onClick={() => setPlace(key)}>{label} ({draft[key].length})</button>

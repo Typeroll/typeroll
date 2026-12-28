@@ -33,5 +33,5 @@ Astro.response.headers.set('Cache-Control', 'private, no-store');
     <h1>{view?.action_label ?? t('site.sources.fetch')}</h1>
     {view && <p class="muted">{t('site.sources.from_with', { source: view.source_name, app: view.app.name })}</p>}
   </div></div>
-  {view ? <ContentSource client:load siteId={site.id} initial={view} labels={labelsFor(language, 'site.sources.', 'site.common.')} /> : <p class="records-error">{problem}</p>}
+  {view ? <ContentSource client:load siteId={site.id} initial={view} labels={labelsFor(language, 'site.sources.', 'site.common.', 'system.visibility.')} /> : <p class="records-error">{problem}</p>}
 </AppLayout>

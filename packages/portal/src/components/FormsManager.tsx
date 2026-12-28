@@ -27,13 +27,15 @@ interface Props {
   canDeleteSubmissions?: boolean;
   /** Open the new-form panel at once (`?new=1`, the Form block's "Create form…" link). */
   startCreating?: boolean;
+  /** The label of the field a new form starts with, in the Site's language. */
+  emailFieldLabel?: string;
   /** The component's words in the person's interface language; English when left out. */
   labels?: Labels;
 }
 
 const ID_RE = /^[a-z][a-z0-9_-]{0,62}$/;
 
-export default function FormsManager({ siteId, initialForms, canWrite, canDeleteSubmissions = false, startCreating = false, labels }: Props) {
+export default function FormsManager({ siteId, initialForms, canWrite, canDeleteSubmissions = false, startCreating = false, emailFieldLabel = 'Email', labels }: Props) {
   const t = formsTranslator(labels);
   const [forms, setForms] = useState<FormRow[]>(initialForms);
   const [creating, setCreating] = useState(startCreating && canWrite);
@@ -62,7 +64,7 @@ export default function FormsManager({ siteId, initialForms, canWrite, canDelete
           name: name.trim() || fid,
           // A form needs at least one field; seed a sensible default the admin
           // can rename in the form's simple field builder.
-          fields: [{ name: 'email', type: 'email', label: 'Email', required: true }],
+          fields: [{ name: 'email', type: 'email', label: emailFieldLabel, required: true }],
         }),
       });
       const data = await res.json();

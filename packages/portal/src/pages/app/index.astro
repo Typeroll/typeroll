@@ -7,7 +7,8 @@ import { getSession } from '../../lib/auth';
 import { getStore } from '../../lib/datastore';
 import { hydrateSharedSites, listPendingShares } from '../../lib/shares';
 import { SITE_UNAVAILABLE_PARAM, siteOwnerLink } from '../../lib/access';
-import { paths, isArchivedSite, isDemoSite, SITE_ROLE_LABELS, SITE_CAPABILITY_LABELS } from '@typeroll/shared';
+import { paths, isArchivedSite, isDemoSite } from '@typeroll/shared';
+import { permissionName, siteCapabilityName, siteRoleName } from '../../i18n/roles';
 import { listSiteMemberships } from '../../lib/site-member-access';
 import { pageNavigation } from '../../lib/access-provider/navigation';
 import { currentAccessGroup, preferredAccessGroup, sitesInCurrentGroup } from '../../lib/access-provider/current-group';
@@ -161,7 +162,7 @@ const [ownerBefore, ownerAfter] = around(t('core.dashboard.ambiguous_owner'), 'o
             <div style="min-width: 0; overflow-wrap: anywhere;">
               <strong>{share.site_name}</strong>
               <div class="muted text-sm">
-                {t('core.dashboard.pending.from', { organization: share.owner_org_name })} (<code>{share.owner_org_id}</code>) · {t('core.dashboard.pending.site_id')} <code>{share.site_id}</code> · <span class={`perm perm--${share.permission}`}>{share.permission}</span>
+                {t('core.dashboard.pending.from', { organization: share.owner_org_name })} (<code>{share.owner_org_id}</code>) · {t('core.dashboard.pending.site_id')} <code>{share.site_id}</code> · <span class={`perm perm--${share.permission}`}>{permissionName(share.permission, t)}</span>
               </div>
             </div>
             {answersShares ? (
@@ -219,7 +220,7 @@ const [ownerBefore, ownerAfter] = around(t('core.dashboard.ambiguous_owner'), 'o
               <div style="margin-top: 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;">
                 <span class="status status--demo">{t('core.dashboard.badge.demo')}</span>
                 {site.share && <span class="muted text-sm">{t('core.dashboard.shared_with_you')}</span>}
-                {site.share && <span class={`perm perm--${site.share.permission}`}>{site.share.permission}</span>}
+                {site.share && <span class={`perm perm--${site.share.permission}`}>{permissionName(site.share.permission, t)}</span>}
                 {isArchivedSite(site) && <span class="status status--archived">{t('core.dashboard.badge.archived')}</span>}
                 {createdOn(site) && <span class="muted text-sm">{t('core.dashboard.created', { date: createdOn(site) })}</span>}
               </div>
@@ -289,7 +290,7 @@ const [ownerBefore, ownerAfter] = around(t('core.dashboard.ambiguous_owner'), 'o
                 <p class="muted text-sm" style="margin-top: 0.25rem; overflow-wrap: anywhere;" data-site-address>{addresses.get(`${share.owner_org_id}/${site.id}`)}</p>
                 <div style="margin-top: 1rem; display: flex; gap: 0.5rem; align-items: center;">
                   <span class={`status status--${domainState(site)}`}>{domainLabel(site)}</span>
-                  <span class={`perm perm--${share.permission}`}>{share.permission}</span>
+                  <span class={`perm perm--${share.permission}`}>{permissionName(share.permission, t)}</span>
                 </div>
                 {share.label && <p class="muted text-sm" style="margin-top: 0.5rem; font-style: italic;">{share.label}</p>}
               </a>
@@ -308,8 +309,8 @@ const [ownerBefore, ownerAfter] = around(t('core.dashboard.ambiguous_owner'), 'o
                 <p class="muted text-sm" style="margin-top: 0.25rem; overflow-wrap: anywhere;" data-site-address>{addresses.get(`${ownerOrgId}/${site.id}`)}</p>
                 <div style="margin-top: 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;">
                   <span class={`status status--${domainState(site)}`}>{domainLabel(site)}</span>
-                  <span class="perm perm--invited">{SITE_ROLE_LABELS[grant.role]}</span>
-                  {grant.capabilities.map(capability => <span class="muted text-sm">{SITE_CAPABILITY_LABELS[capability]}</span>)}
+                  <span class="perm perm--invited">{siteRoleName(grant.role, t)}</span>
+                  {grant.capabilities.map(capability => <span class="muted text-sm">{siteCapabilityName(capability, t)}</span>)}
                 </div>
               </a>
             ))}

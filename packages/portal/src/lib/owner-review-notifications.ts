@@ -3,6 +3,9 @@ import { createHash } from 'node:crypto';
 import { getStore } from './datastore';
 import { decryptSecret } from './secret-crypto';
 import { DeliveryError, readDelivery, sendApplicationEmail } from './email/delivery';
+import { siteMailLanguage } from './mail-language';
+import { formSiteLanguage } from './forms/default-texts';
+import { reviewExpiry, reviewMailWords } from './owner-review-language';
 import { readOwnerProposal, ownerFieldDescriptor, proposalPath, reviewSettingsPath, ProposalError, type ProposalScope, type ReviewSettings, type OwnerProposal } from './owner-proposals';
 
 /** Explicit, bounded outbox dispatch. Ambiguous in-flight delivery is not timed out and resent. */
@@ -26,8 +29,11 @@ export async function notifyOwnerReviewer(scope: ProposalScope, id: string, issu
     for (const [key, value] of Object.entries({ org: scope.orgId, site: scope.siteId, version: scope.versionId, proposal: id })) url.searchParams.set(key, value);
     url.hash = decryptSecret(proposal.review.encrypted_token);
     const { fields } = await ownerFieldDescriptor(scope, proposal.page_id);
+    // In the reviewer's language, else the Site's (lib/mail-language.ts).
+    const language = await siteMailLanguage({ recipientEmail: settings.recipient, siteLanguage: await formSiteLanguage(scope.orgId, scope.siteId) });
     const message = ownerReviewMessage({ title: proposal.title, before: proposal.before, changes: proposal.changes,
-      labels: Object.fromEntries(fields.map(field => [field.name, field.label || field.name])), url: url.href, expiresAt: proposal.review.expires_at });
+      labels: Object.fromEntries(fields.map(field => [field.name, field.label || field.name])), url: url.href, expiresAt: proposal.review.expires_at,
+      words: reviewMailWords(language), expires: reviewExpiry(language, proposal.review.expires_at) });
     const result = await sendApplicationEmail({ ...scope, installationId: 'core-owner-review' }, {
       idempotency_key: createHash('sha256').update(`${scope.versionId}:${id}:${proposal.review.hash}:${notification.attempts}`).digest('hex'),
       to: settings.recipient, ...message,

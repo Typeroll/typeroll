@@ -24,7 +24,7 @@ const canEdit = ctx.permission !== 'read';
 const canEditCss = ctx.design;
 const interfaceLanguage = Astro.locals.interfaceLanguage ?? requestedInterfaceLanguage(Astro.cookies.get(LANGUAGE_COOKIE)?.value, Astro.request.headers.get('accept-language'));
 const t = translator(interfaceLanguage);
-const labels = labelsFor(interfaceLanguage, 'media.');
+const labels = labelsFor(interfaceLanguage, 'media.', 'content.shared.css.');
 const [introBefore = '', introAfter = ''] = t('media.styles.intro').split('{style}');
 ---
 <AppLayout title={t('media.styles.page_title', { site: site.name })} siteId={site.id}>

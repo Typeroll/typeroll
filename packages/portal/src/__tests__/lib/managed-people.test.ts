@@ -94,9 +94,9 @@ describe('the pages', () => {
 
   it('render inside the portal shell with the provider’s list instead of Core’s controls', () => {
     for (const [file, list] of [
-      ['pages/app/settings/members.astro', 'managedOrganizationMembers(orgId, session.userId)'],
-      ['pages/app/settings/people.astro', 'managedSiteAccess(orgId, session.userId)'],
-      ['pages/app/sites/[siteId]/settings/people.astro', 'managedSitePeople(orgId, site, ctx.session.userId)'],
+      ['pages/app/settings/members.astro', 'managedOrganizationMembers(orgId, session.userId, t)'],
+      ['pages/app/settings/people.astro', 'managedSiteAccess(orgId, session.userId, t)'],
+      ['pages/app/sites/[siteId]/settings/people.astro', 'managedSitePeople(orgId, site, ctx.session.userId, t)'],
     ]) {
       const page = read(file!);
       expect(page).toContain('<AppLayout');

@@ -21,6 +21,7 @@ import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../lib/
 import { contentTypeOptions } from '../../../../../lib/content-type-options';
 import { contentTypeLabels } from '../../../../../components/ContentTypeChoice';
 import { contentPage } from '../../../../../lib/content-labels';
+import { blockLabelTableFor } from '../../../../../i18n/block-label-table';
 
 const ctx = await loadSiteContext(Astro);
 if ('redirect' in ctx) return Astro.redirect(ctx.redirect);
@@ -96,7 +97,7 @@ const slugText = slugNotice ? i18n.t(slugNotice.address ? 'content.editor.page.s
 ---
 <AppLayout title={`${page.title} — ${site.name}`} siteId={siteId} bare>
   {page.content_mode === 'blocks' || recordOnly ? (
-    <BlockPageEditor labels={i18n.labels('editor', 'fields', 'publish', 'pages', 'collection', 'partials', 'templates', 'block_types', 'taxonomies')} responsiveBreakpoints={editorSettings?.responsive_breakpoints} siteStyles={editorSettings?.styles ?? []} renderVersion={resolveRenderVersion(editorSettings?.render_version)} siteFonts={editorSettings?.fonts} siteColors={editorSettings?.colors} globalBlocks={globalBlocks} blockTemplates={blockTemplates} canManageBlockTypes={permission !== 'read' && !locked} structureLocked={locked} address={address} canWrite={permission !== 'read'} permission={permission} client:load siteId={siteId} page={page} contentType={contentType ?? undefined} workingCopy={workingCopy} previewUrl={previewUrl} previewOrigin={previewOrigin} liveUrl={liveUrl} visibility={visibility} lastDeployedAt={lastDeployedAt} />
+    <BlockPageEditor labels={i18n.labels('editor', 'fields', 'publish', 'pages', 'collection', 'partials', 'templates', 'block_types', 'taxonomies')} responsiveBreakpoints={editorSettings?.responsive_breakpoints} siteStyles={editorSettings?.styles ?? []} renderVersion={resolveRenderVersion(editorSettings?.render_version)} siteFonts={editorSettings?.fonts} siteColors={editorSettings?.colors} globalBlocks={globalBlocks} blockTemplates={blockTemplates} canManageBlockTypes={permission !== 'read' && !locked} structureLocked={locked} address={address} canWrite={permission !== 'read'} permission={permission} client:load siteId={siteId} page={page} contentType={contentType ?? undefined} workingCopy={workingCopy} previewUrl={previewUrl} previewOrigin={previewOrigin} liveUrl={liveUrl} visibility={visibility} lastDeployedAt={lastDeployedAt} blockLabels={blockLabelTableFor(i18n.language)} />
   ) : (
     <HtmlPageEditor client:load labels={i18n.labels('html_editor', 'fields', 'editor', 'publish', 'pages')} structureLocked={locked} canWrite={permission !== 'read'} permission={permission} siteId={siteId} aiChatEnabled={aiChatEnabled} chatLabels={aiChatEnabled ? chatLabels(language) : undefined} ownPageOptional={Boolean(contentType && contentType.id !== 'page' && contentType.route_template)} contentTypeHasExcerpt={contentType?.fields.some(field => field.name === 'excerpt') ?? false} page={page} workingCopy={workingCopy} previewUrl={previewUrl} previewOrigin={previewOrigin} liveUrl={liveUrl} visibility={visibility} lastDeployedAt={lastDeployedAt} />
   )}

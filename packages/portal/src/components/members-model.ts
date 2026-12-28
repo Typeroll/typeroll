@@ -2,7 +2,8 @@
 // roles a row may offer, invite request bodies and readable API errors.
 // OrganizationMembers.tsx stays thin around these.
 
-import { ASSIGNABLE_ROLES, ORGANIZATION_ROLES, ROLE_DESCRIPTIONS, ROLE_LABELS, type MemberRole } from '@typeroll/shared';
+import { ASSIGNABLE_ROLES, ORGANIZATION_ROLES, type MemberRole } from '@typeroll/shared';
+import { organizationRoleDescription, organizationRoleName, type RolesT } from '../i18n/roles';
 import { clientTranslator, type Labels } from '../i18n/client';
 import english from '../i18n/catalogs/en/core.json' with { type: 'json' };
 
@@ -52,8 +53,9 @@ export function roleOptions(current: MemberRole, actor?: MemberRole): MemberRole
   return current === 'owner' || actor === 'owner' ? ['owner', ...ASSIGNABLE_ROLES] : [...ASSIGNABLE_ROLES];
 }
 
-export const roleLabel = (role: MemberRole) => ROLE_LABELS[role] ?? role;
-export const roleDescription = (role: MemberRole) => ROLE_DESCRIPTIONS[role] ?? '';
+/** A role's name and what it may do, in the person's language when given the role words (i18n/roles). */
+export const roleLabel = (role: MemberRole, t?: RolesT) => organizationRoleName(role, t);
+export const roleDescription = (role: MemberRole, t?: RolesT) => organizationRoleDescription(role, t);
 
 export const DEFAULT_INVITE_ROLE: MemberRole = 'editor';
 

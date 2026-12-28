@@ -7,6 +7,7 @@
 
 import { confirmInPage } from '../lib/confirm-dialog';
 import { publicationConfirmation } from './publishConfirmation';
+import { ENGLISH, type CoreT } from './publishing-text';
 
 export interface PublicationTargetsView {
   production: boolean;
@@ -18,10 +19,12 @@ export const LIVE_DOMAIN_CONFIRMATION_CODE = 'live_domain_confirmation_required'
 
 /**
  * POST a deploy. When the server reports live domains this confirmation did
- * not name (the site went live after the page loaded), ask again with them.
+ * not name (the site went live after the page loaded), ask again with them:
+ * with `confirmLive`, or else the portal's own question in the language of `t`.
  */
 export async function postDeploy(siteId: string, body: Record<string, unknown>,
-  confirmLive: (targets: PublicationTargetsView) => boolean | Promise<boolean> = targets => confirmInPage(publicationConfirmation(targets))): Promise<{ res: Response; data: any; cancelled?: true }> {
+  confirmLive?: ((targets: PublicationTargetsView) => boolean | Promise<boolean>) | null, t: CoreT = ENGLISH): Promise<{ res: Response; data: any; cancelled?: true }> {
+  confirmLive ??= targets => confirmInPage(publicationConfirmation(targets, t));
   const send = (payload: Record<string, unknown>) => fetch(`/api/sites/${siteId}/deploy`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   });

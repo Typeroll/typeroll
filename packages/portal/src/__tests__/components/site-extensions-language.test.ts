@@ -62,7 +62,7 @@ describe('the extensions area of the site catalog', () => {
     expect(admin).toContain("t('site.extensions.admin.provided_by', { developer: manifest.developer.name })");
     expect(admin).toContain('<h1>{page.label}</h1>');
     const fetched = page('sources/[installationId].astro');
-    expect(fetched).toContain("labels={labelsFor(language, 'site.sources.', 'site.common.')}");
+    expect(fetched).toContain("labels={labelsFor(language, 'site.sources.', 'site.common.', 'system.visibility.')}");
     expect(fetched).toContain("view?.action_label ?? t('site.sources.fetch')");
   });
 });

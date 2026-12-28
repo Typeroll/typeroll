@@ -9,6 +9,15 @@ import {
 } from '@typeroll/shared';
 import { formatBytes } from './font-library-model';
 import { confirmInPage, type ConfirmationText } from '../lib/confirm-dialog';
+import type { Labels } from '../i18n/client';
+import { words, type Words } from '../i18n/model-words';
+import { PACKAGES_ENGLISH } from '../i18n/shared/packages';
+
+/** The words of this model. Every function that writes text takes one and reads English without it. */
+export type PackagesT = Words<typeof PACKAGES_ENGLISH>;
+const ENGLISH: PackagesT = words(PACKAGES_ENGLISH);
+/** The words for a component's `labels` (SHARED_LABELS.packages in i18n/shared-labels); English without them. */
+export const packageWords = (labels?: Labels | null): PackagesT => !labels || labels.language === 'en' ? ENGLISH : words(PACKAGES_ENGLISH, labels);
 
 export { formatBytes };
 
@@ -100,11 +109,11 @@ export interface PackageImportOptions {
 export const ACCEPTED_PACKAGE_FILES = `${SITE_PACKAGE_EXTENSION},application/zip,application/vnd.typeroll.package+zip`;
 
 /** Why a chosen file can't be a package, or null. */
-export function packageFileProblem(file: Pick<File, 'name' | 'size'> | null): string | null {
-  if (!file) return 'Choose a .typeroll file.';
-  if (!file.name.toLowerCase().endsWith(SITE_PACKAGE_EXTENSION)) return `Choose a Typeroll package: a file ending in ${SITE_PACKAGE_EXTENSION}.`;
-  if (file.size === 0) return 'The file is empty.';
-  if (file.size > PACKAGE_LIMITS.zip_bytes) return `The file is ${formatBytes(file.size)}; a package can be at most ${formatBytes(PACKAGE_LIMITS.zip_bytes)}.`;
+export function packageFileProblem(file: Pick<File, 'name' | 'size'> | null, t: PackagesT = ENGLISH): string | null {
+  if (!file) return t('core.template.blocker.file');
+  if (!file.name.toLowerCase().endsWith(SITE_PACKAGE_EXTENSION)) return t('core.template.file.wrong_type', { extension: SITE_PACKAGE_EXTENSION });
+  if (file.size === 0) return t('core.template.file.empty');
+  if (file.size > PACKAGE_LIMITS.zip_bytes) return t('core.template.file.too_big', { size: formatBytes(file.size), limit: formatBytes(PACKAGE_LIMITS.zip_bytes) });
   return null;
 }
 
@@ -136,18 +145,19 @@ export function importOptions(state: { design: PackageDesignMode; includeFonts: 
   return options;
 }
 
-const SCRIPT_SECTION_LABELS: Record<PackageScriptEntry['section'], string> = {
-  block_types: 'Block type', block_templates: 'Block template', page_templates: 'Page template', global_blocks: 'Global block', pages: 'Page', placed_blocks: 'Placed blocks',
-};
+const SCRIPT_SECTION_KEYS = {
+  block_types: 'core.template.scripts.section.block_types', block_templates: 'core.template.scripts.section.block_templates', page_templates: 'core.template.scripts.section.page_templates',
+  global_blocks: 'core.template.scripts.section.global_blocks', pages: 'core.template.scripts.section.pages', placed_blocks: 'core.shared.packages.scripts.section.placed_blocks',
+} as const satisfies Record<PackageScriptEntry['section'], keyof typeof PACKAGES_ENGLISH>;
 
 /** "Block type countdown: its script (1.2 KB)", "Block template hero: JavaScript of a core/embed block (40 B)". */
-export function scriptsConfirmation(scripts: readonly PackageScriptEntry[]): ConfirmationText {
-  const lines = scriptLines({ scripts: [...scripts] });
+export function scriptsConfirmation(scripts: readonly PackageScriptEntry[], t: PackagesT = ENGLISH): ConfirmationText {
+  const lines = scriptLines({ scripts: [...scripts] }, t);
   return {
-    title: 'Add JavaScript to the site?',
-    body: ['This adds JavaScript that runs in your visitors’ browsers. Allow it only if you trust where it came from.'],
-    items: [...lines.slice(0, 10), ...(lines.length > 10 ? [`…and ${lines.length - 10} more`] : [])],
-    confirmLabel: 'Allow and continue',
+    title: t('core.shared.packages.scripts.confirm_title'),
+    body: [t('core.shared.packages.scripts.confirm_body')],
+    items: [...lines.slice(0, 10), ...(lines.length > 10 ? [t('core.shared.packages.scripts.more', { count: lines.length - 10 })] : [])],
+    confirmLabel: t('core.shared.packages.scripts.confirm_label'),
     live: true,
   };
 }
@@ -168,6 +178,8 @@ export function scriptsRefusal(body: unknown): PackageScriptEntry[] | null {
 export async function postWithScriptConsent(url: string, body: Record<string, unknown>, options: {
   fetchImpl?: typeof fetch;
   confirm?: (question: ConfirmationText) => boolean | Promise<boolean>;
+  /** The question's words (packageWords()); English without them. */
+  words?: PackagesT;
 } = {}): Promise<{ response: Response; body: unknown }> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const send = async (payload: Record<string, unknown>) => {
@@ -177,15 +189,19 @@ export async function postWithScriptConsent(url: string, body: Record<string, un
   const first = await send(body);
   const scripts = first.response.ok ? null : scriptsRefusal(first.body);
   if (!scripts) return first;
-  if (!await (options.confirm ?? confirmInPage)(scriptsConfirmation(scripts))) return first;
+  if (!await (options.confirm ?? confirmInPage)(scriptsConfirmation(scripts, options.words))) return first;
   return send({ ...body, allow_scripts: true });
 }
 
 /** Lines for a list of scripts. */
-export function scriptLines(plan: Pick<InspectPlan, 'scripts'>): string[] {
-  return (plan.scripts ?? []).map(script => `${script.section === 'placed_blocks' ? 'Pasted or inserted blocks' : `${SCRIPT_SECTION_LABELS[script.section] ?? script.section} ${script.id}`}: ${script.kind === 'block_type_script'
-    ? (script.path === '/script' ? 'its script' : `a script for newer render versions (${script.path})`)
-    : `JavaScript of ${script.block_type ? `a ${script.block_type} block` : 'a block'}`} (${formatBytes(script.bytes)})`);
+export function scriptLines(plan: Pick<InspectPlan, 'scripts'>, t: PackagesT = ENGLISH): string[] {
+  return (plan.scripts ?? []).map(script => t('core.template.scripts.line', {
+    where: script.section === 'placed_blocks' ? t('core.template.scripts.placed_blocks') : `${SCRIPT_SECTION_KEYS[script.section] ? t(SCRIPT_SECTION_KEYS[script.section]) : script.section} ${script.id}`,
+    what: script.kind === 'block_type_script'
+      ? (script.path === '/script' ? t('core.template.scripts.own') : t('core.template.scripts.newer', { path: script.path }))
+      : script.block_type ? t('core.template.scripts.of_block_type', { type: script.block_type }) : t('core.template.scripts.of_block'),
+    size: formatBytes(script.bytes),
+  }));
 }
 
 // ── Signature ─────────────────────────────────────────────────────────────
@@ -193,24 +209,24 @@ export function scriptLines(plan: Pick<InspectPlan, 'scripts'>): string[] {
 export interface SignatureNotice { tone: 'ok' | 'warn' | 'danger'; label: string; text: string; blocks: boolean }
 
 /** How the signature reads, and whether it stops the import. */
-export function signatureNotice(signature: InspectResult['signature'], author?: InspectedPackage['author']): SignatureNotice {
-  const claimed = author?.name ? `It says it comes from ${author.name}, but that is not verified.` : 'It does not say who made it.';
+export function signatureNotice(signature: InspectResult['signature'], author?: InspectedPackage['author'], t: PackagesT = ENGLISH): SignatureNotice {
+  const claimed = author?.name ? t('core.template.signature.claimed', { author: author.name }) : t('core.template.signature.unclaimed');
   switch (signature.status) {
     case 'verified':
-      return { tone: 'ok', label: 'Verified', text: `Signed by ${signature.publisher ?? 'a trusted publisher'}, a trusted publisher. The file is unchanged since it was signed.`, blocks: false };
+      return { tone: 'ok', label: t('core.template.signature.verified'), text: t('core.template.signature.verified_text', { publisher: signature.publisher ?? t('core.template.signature.trusted_publisher') }), blocks: false };
     case 'unknown_key':
-      return { tone: 'warn', label: 'Unknown key', text: `Signed with a key this Typeroll does not know. ${claimed} Import it only if you trust where you got it.`, blocks: false };
+      return { tone: 'warn', label: t('core.template.signature.unknown_key'), text: t('core.template.signature.unknown_key_text', { claimed }), blocks: false };
     case 'invalid':
-      return { tone: 'danger', label: 'Invalid signature', text: 'The signature does not match the file: it was changed after it was signed, or the signature is broken. It can’t be imported.', blocks: true };
+      return { tone: 'danger', label: t('core.template.signature.invalid'), text: t('core.shared.packages.signature.invalid_text'), blocks: true };
     default:
-      return { tone: 'warn', label: 'Unsigned', text: `Nobody signed this package. ${claimed} Import it only if you trust where you got it.`, blocks: false };
+      return { tone: 'warn', label: t('core.template.signature.unsigned'), text: t('core.template.signature.unsigned_text', { claimed }), blocks: false };
   }
 }
 
 /** The publisher line: the verified publisher, else the author the file names. */
-export function publisherLine(result: Pick<InspectResult, 'signature' | 'package'>): string {
+export function publisherLine(result: Pick<InspectResult, 'signature' | 'package'>, t: PackagesT = ENGLISH): string {
   if (result.signature.status === 'verified' && result.signature.publisher) return result.signature.publisher;
-  return result.package.author?.name ? `${result.package.author.name} (not verified)` : 'Not stated';
+  return result.package.author?.name ? t('core.template.publisher.not_verified', { author: result.package.author.name }) : t('core.template.publisher.not_stated');
 }
 
 // ── Summary ───────────────────────────────────────────────────────────────
@@ -230,12 +246,18 @@ const COUNT_LABELS: Array<[PackageCountKey, string, string]> = [
 ];
 
 /** "3 block templates", "1 style"… for the counts above zero. */
-export function countLines(counts: InspectedPackage['counts']): string[] {
-  return COUNT_LABELS.flatMap(([key, one, many]) => {
+export function countLines(counts: InspectedPackage['counts'], t: PackagesT = ENGLISH): string[] {
+  return COUNT_LABELS.flatMap(([key]) => {
     const n = counts[key] ?? 0;
-    return n > 0 ? [`${n} ${n === 1 ? one : many}`] : [];
+    return n > 0 ? [t(COUNT_KEYS[key], { count: n })] : [];
   });
 }
+
+const COUNT_KEYS = {
+  block_templates: 'core.shared.packages.count.block_templates', page_templates: 'core.shared.packages.count.page_templates', global_blocks: 'core.template.count.global_blocks',
+  block_types: 'core.shared.packages.count.block_types', styles: 'core.shared.packages.count.styles', menus: 'core.template.count.menus', pages: 'core.template.pages',
+  media: 'core.template.count.media', fonts: 'core.shared.packages.count.fonts',
+} as const satisfies Record<PackageCountKey, Parameters<PackagesT>[0]>;
 
 // ── The plan ──────────────────────────────────────────────────────────────
 
@@ -260,41 +282,44 @@ export interface PlanGroup { section: PlanSection; label: string; rows: PlanRow[
 const GLOBAL_KIND: Record<string, string> = { header: 'Header', footer: 'Footer', free: 'Shared block' };
 
 /** What happens to one entry: "Create", "Reuse existing", "Rename → hero-2", "Replace", "Skip". */
-export function actionLabel(action: PlannedAction, to: string): string {
+export function actionLabel(action: PlannedAction, to: string, t: PackagesT = ENGLISH): string {
   switch (action) {
-    case 'create': return 'Create';
-    case 'reuse': return 'Reuse existing';
-    case 'rename': return `Rename → ${to}`;
-    case 'replace': return 'Replace';
-    default: return 'Skip';
+    case 'create': return t('core.shared.packages.action.create');
+    case 'reuse': return t('core.shared.packages.action.reuse');
+    case 'rename': return t('core.shared.packages.action.rename', { id: to });
+    case 'replace': return t('core.shared.packages.action.replace');
+    default: return t('core.shared.packages.action.skip');
   }
 }
 
-function actionDetail(section: PlanSection, action: PlannedAction): string | undefined {
-  const thing = section === 'styles' ? 'style' : section === 'block_types' ? 'block type' : 'entry';
-  if (action === 'reuse') return section === 'site_field_groups' ? 'The site already has the same settings page.' : `The site already has an identical ${thing}.`;
-  if (action === 'rename') return section === 'styles'
-    ? 'The site has a different style with this id; the import adds this one beside it, and the imported blocks use it.'
-    : `The site already uses this id for another ${thing}; this one gets a new id.`;
-  if (action === 'replace') return 'Replaces the site’s own style for this element.';
-  if (action === 'skip') return 'The site already has a different version; the site’s own stays.';
+function actionDetail(section: PlanSection, action: PlannedAction, t: PackagesT): string | undefined {
+  const thing = section === 'styles' ? 'style' : section === 'block_types' ? 'block_type' : 'entry';
+  if (action === 'reuse') return section === 'site_field_groups' ? t('core.shared.packages.detail.reuse_settings_page') : t(`core.shared.packages.detail.reuse_${thing}`);
+  if (action === 'rename') return section === 'styles' ? t('core.shared.packages.detail.rename_style') : t(thing === 'block_type' ? 'core.shared.packages.detail.rename_block_type' : 'core.shared.packages.detail.rename_entry');
+  if (action === 'replace') return t('core.shared.packages.detail.replace');
+  if (action === 'skip') return t('core.shared.packages.detail.skip');
   return undefined;
 }
 
+/** A section's heading in the plan and the report. */
+export function planSectionLabel(section: PlanSection, t: PackagesT = ENGLISH): string {
+  return t(`core.shared.packages.section.${section}`);
+}
+
 /** The plan grouped by kind, in reading order, without empty groups. */
-export function planGroups(plan: InspectPlan): PlanGroup[] {
+export function planGroups(plan: InspectPlan, t: PackagesT = ENGLISH): PlanGroup[] {
   return PLAN_ORDER.flatMap(section => {
     const rows: PlanRow[] = section === 'site_field_groups'
-      ? (plan.site_field_groups ?? []).map(entry => ({ key: `${section}.${entry.id}`, name: entry.id, id: entry.id, action: entry.action, actionLabel: actionLabel(entry.action, entry.id), detail: actionDetail(section, entry.action) }))
+      ? (plan.site_field_groups ?? []).map(entry => ({ key: `${section}.${entry.id}`, name: entry.id, id: entry.id, action: entry.action, actionLabel: actionLabel(entry.action, entry.id, t), detail: actionDetail(section, entry.action, t) }))
       : ((plan[section] ?? []) as Array<PlanEntry & { name?: string; kind?: string }>).map(entry => ({
         key: `${section}.${entry.from}`,
-        name: section === 'global_blocks' && entry.kind && entry.kind !== 'free' ? `${entry.name ?? entry.from} (${GLOBAL_KIND[entry.kind]})` : entry.name ?? entry.from,
+        name: section === 'global_blocks' && entry.kind && entry.kind !== 'free' ? `${entry.name ?? entry.from} (${entry.kind === 'header' || entry.kind === 'footer' ? t(`core.shared.packages.global.${entry.kind}`) : GLOBAL_KIND[entry.kind]})` : entry.name ?? entry.from,
         id: entry.action === 'rename' ? entry.from : entry.to,
         action: entry.action,
-        actionLabel: actionLabel(entry.action, entry.to),
-        detail: actionDetail(section, entry.action),
+        actionLabel: actionLabel(entry.action, entry.to, t),
+        detail: actionDetail(section, entry.action, t),
       }));
-    return rows.length ? [{ section, label: PLAN_SECTION_LABELS[section], rows }] : [];
+    return rows.length ? [{ section, label: planSectionLabel(section, t), rows }] : [];
   });
 }
 
@@ -305,10 +330,10 @@ export function fontLine(font: InspectPlan['fonts'][number]): string {
 }
 
 /** The design settings a whole-look import replaces, as names. */
-export function designLines(design: InspectPlan['design']): string[] {
+export function designLines(design: InspectPlan['design'], t: PackagesT = ENGLISH): string[] {
   if (!design) return [];
-  const names: Record<string, string> = { colors: 'Colours', typography: 'Typography', design_scales: 'Spacing and size scales', content_widths: 'Content widths', fonts: 'Font roles' };
-  return Object.keys(design).filter(key => design[key] !== undefined && design[key] !== null && names[key]).map(key => names[key]);
+  const names = { colors: 'core.shared.packages.design.colors', typography: 'core.shared.packages.design.typography', design_scales: 'core.shared.packages.design.design_scales', content_widths: 'core.shared.packages.design.content_widths', fonts: 'core.shared.packages.design.fonts' } as const;
+  return Object.keys(design).filter((key): key is keyof typeof names => design[key] !== undefined && design[key] !== null && key in names).map(key => t(names[key]));
 }
 
 // ── Choosing entries ──────────────────────────────────────────────────────
@@ -341,13 +366,13 @@ export function onlyFromSelection(entries: readonly ChoosableEntry[], chosen: Re
 // ── What stops the import ─────────────────────────────────────────────────
 
 /** Reasons the Import button is disabled; empty when it can run. */
-export function importBlockers(input: { result: InspectResult; isAdmin: boolean; fontLicenceConfirmed: boolean; scriptsAllowed?: boolean; only?: string[] }): string[] {
+export function importBlockers(input: { result: InspectResult; isAdmin: boolean; fontLicenceConfirmed: boolean; scriptsAllowed?: boolean; only?: string[] }, t: PackagesT = ENGLISH): string[] {
   const reasons: string[] = [];
-  if (signatureNotice(input.result.signature).blocks) reasons.push('The signature is invalid, so the package can’t be imported.');
-  if (input.result.needs.admin && !input.isAdmin) reasons.push('This import changes the site’s look; only an administrator or builder can import it.');
-  if (input.result.needs.font_licence && !input.fontLicenceConfirmed) reasons.push('Confirm the font licence first.');
-  if (input.result.needs.scripts && !input.scriptsAllowed) reasons.push('Review the package’s JavaScript and allow it first.');
-  if (input.only && input.only.length === 0) reasons.push('Choose at least one entry.');
+  if (signatureNotice(input.result.signature).blocks) reasons.push(t('core.shared.packages.blocker.signature'));
+  if (input.result.needs.admin && !input.isAdmin) reasons.push(t('core.shared.packages.blocker.admin'));
+  if (input.result.needs.font_licence && !input.fontLicenceConfirmed) reasons.push(t('core.shared.packages.blocker.font_licence'));
+  if (input.result.needs.scripts && !input.scriptsAllowed) reasons.push(t('core.shared.packages.blocker.scripts'));
+  if (input.only && input.only.length === 0) reasons.push(t('core.shared.packages.blocker.entries'));
   return reasons;
 }
 
@@ -365,10 +390,17 @@ const detailText = (detail: unknown): string => {
   return String(detail);
 };
 
-/** The error message and its details (validation errors) from a 4xx/5xx body. */
-export function packageApiError(body: unknown, status: number, action: string): PackageApiError {
+const DOING_PREFIX = 'core.shared.packages.doing.';
+const DOING_KEYS = new Map((Object.entries(PACKAGES_ENGLISH) as Array<[keyof typeof PACKAGES_ENGLISH, string]>).filter(([key]) => key.startsWith(DOING_PREFIX)).map(([key, text]) => [text, key]));
+
+/**
+ * The error message and its details (validation errors) from a 4xx/5xx body. `action` is what was being done,
+ * in English ("The import", "Saving to the collection"): the phrases this model knows read in the person's language.
+ */
+export function packageApiError(body: unknown, status: number, action: string, t: PackagesT = ENGLISH): PackageApiError {
   const record = body && typeof body === 'object' ? body as Record<string, unknown> : {};
-  const message = typeof record.error === 'string' && record.error ? record.error : status === 413 ? 'The file is too large.' : `${action} failed (${status}).`;
+  const doing = DOING_KEYS.get(action);
+  const message = typeof record.error === 'string' && record.error ? record.error : status === 413 ? t('core.template.error.too_large') : t('core.shared.packages.failed', { action: doing ? t(doing) : action, status });
   const raw = record.details;
   const details = Array.isArray(raw) ? raw.map(detailText) : raw && typeof raw === 'object' ? Object.entries(raw).map(([key, value]) => `${key}: ${detailText(value)}`) : typeof raw === 'string' ? [raw] : [];
   return { message, details };
@@ -378,6 +410,10 @@ export function packageApiError(body: unknown, status: number, action: string): 
 
 const REPORT_LABELS: Record<string, string> = {
   ...PLAN_SECTION_LABELS, site_fields: 'Site fields', media: 'Media files', fonts: 'Font files', design: 'Design settings',
+};
+const reportLabel = (section: string, t: PackagesT): string | undefined => {
+  const key = `core.shared.packages.section.${section}`;
+  return key in PACKAGES_ENGLISH ? t(key as keyof typeof PACKAGES_ENGLISH) : REPORT_LABELS[section];
 };
 
 const REPORT_ORDER = ['block_templates', 'page_templates', 'global_blocks', 'pages', 'menus', 'site_field_groups', 'site_fields', 'block_types', 'styles', 'media', 'fonts', 'design'];
@@ -442,7 +478,7 @@ function reportEntries(value: unknown): { count: number; ids: Array<{ id: string
 }
 
 /** The import report by kind, with links to where each entry is managed. */
-export function reportSections(input: ImportReport, siteId: string): ReportSection[] {
+export function reportSections(input: ImportReport, siteId: string, t: PackagesT = ENGLISH): ReportSection[] {
   const report = normaliseReport(input);
   const keys = new Set([...Object.keys(report.created ?? {}), ...Object.keys(report.reused ?? {}), ...Object.keys(report.renamed ?? {})]);
   const ordered = [...REPORT_ORDER.filter(key => keys.has(key)), ...[...keys].filter(key => !REPORT_ORDER.includes(key)).sort()];
@@ -455,24 +491,24 @@ export function reportSections(input: ImportReport, siteId: string): ReportSecti
     const link = (entry: { id: string; label: string }) => ({ label: entry.label, href: entryHref(siteId, section, entry.id) });
     return [{
       section,
-      label: REPORT_LABELS[section] ?? section.replace(/_/g, ' ').replace(/^./, char => char.toUpperCase()),
+      label: reportLabel(section, t) ?? section.replace(/_/g, ' ').replace(/^./, char => char.toUpperCase()),
       href: sectionHref(siteId, section),
       created: created.ids.map(link),
       reused: reused.count,
-      renamed: renamed.ids.map(entry => ({ ...link(entry), label: entry.from && entry.from !== entry.id ? `${entry.label} (was ${entry.from})` : entry.label })),
+      renamed: renamed.ids.map(entry => ({ ...link(entry), label: entry.from && entry.from !== entry.id ? t('core.shared.packages.report.was', { name: entry.label, id: entry.from }) : entry.label })),
       count,
     }];
   });
 }
 
 /** "2 created, 1 reused, 1 renamed". */
-export function reportCounts(section: ReportSection, input: ImportReport): string {
+export function reportCounts(section: ReportSection, input: ImportReport, t: PackagesT = ENGLISH): string {
   const report = normaliseReport(input);
   const parts: string[] = [];
   const created = reportEntries(report.created?.[section.section]).count;
   const renamed = reportEntries(report.renamed?.[section.section]).count;
-  if (created) parts.push(`${created} created`);
-  if (section.reused) parts.push(`${section.reused} reused`);
-  if (renamed) parts.push(`${renamed} renamed`);
+  if (created) parts.push(t('core.shared.packages.report.created', { count: created }));
+  if (section.reused) parts.push(t('core.shared.packages.report.reused', { count: section.reused }));
+  if (renamed) parts.push(t('core.shared.packages.report.renamed', { count: renamed }));
   return parts.join(', ');
 }

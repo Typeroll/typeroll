@@ -4,12 +4,13 @@ import type { AstroGlobal } from 'astro';
 import type { InterfaceLanguage } from '@typeroll/shared';
 import { labelsFor, translator, type Translator } from '../i18n';
 import type { Labels } from '../i18n/client';
+import { SHARED_LABELS } from '../i18n/shared-labels';
 import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from './interface-language';
 
 /**
  * The groups of the content catalog, each `content.<group>.`. A mounted
  * component gets its own group and those of the components it renders;
- * `common` is always included.
+ * `common` and `shared` (the Notebook lists and the CSS editor inside the editors) are always included.
  */
 export type ContentGroup =
   | 'editor' | 'fields' | 'html_editor' | 'publish' | 'overview' | 'pages'
@@ -29,6 +30,6 @@ export function contentPage(astro: Pick<AstroGlobal, 'locals' | 'cookies' | 'req
   return {
     language,
     t: translator(language),
-    labels: (...groups) => (language === 'en' ? undefined : labelsFor(language, 'content.common.', ...groups.map(group => `content.${group}.`))),
+    labels: (...groups) => (language === 'en' ? undefined : labelsFor(language, 'content.common.', 'content.shared.', ...groups.map(group => `content.${group}.`), ...(groups.includes('publish') ? ['core.publish.', 'core.common.', 'system.visibility.'] : []), ...(groups.includes('collection') ? SHARED_LABELS.packages : []))),
   };
 }

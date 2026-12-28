@@ -24,6 +24,7 @@ import './BlockPageEditor.css';
 import './TemplateEditor.css';
 import type { Block, BlockType, PageTemplate, SiteStyle } from '@typeroll/shared';
 import { CORE_BLOCK_TYPES, TEMPLATE_CONTENT_SLOT_TYPE_ID } from '@typeroll/shared';
+import { blockLabels, type BlockLabelTable } from '../i18n/block-labels';
 import { Plus, GripVertical, ArrowLeft, History, Trash2 } from 'lucide-react';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import { BlockLibrary, BlockTree, BlockFieldForm, DeviceToggle, DEFAULT_BP, ICONS, blockLabel } from './BlockPageEditor';
@@ -41,6 +42,8 @@ import { dangerQuestion, rich } from './template-rich-text';
 
 interface Props {
   responsiveBreakpoints?: import('@typeroll/shared').ResponsiveBreakpoints | null;
+  /** The built-in block types' words in the person's interface language (blockLabelTableFor()); English without it. */
+  blockLabels?: BlockLabelTable | null;
   siteId: string;
   template: PageTemplate;
   siteStyles?: SiteStyle[];
@@ -77,7 +80,7 @@ const findIn = findBlockIn;
 
 type UsageResponse = Partial<BlockUsage> & { auto_injected?: boolean };
 
-function TemplateEditor({ siteId, template, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, kind = 'page_template', partialKind = 'free', globalBlocks = [], pendingDraft = false, preview = null, previewOrigin = null }: Props) {
+function TemplateEditor({ siteId, template, responsiveBreakpoints, siteStyles, renderVersion, siteFonts, siteColors, kind = 'page_template', partialKind = 'free', globalBlocks = [], pendingDraft = false, preview = null, previewOrigin = null, blockLabels: labelTable }: Props) {
   const t = useContentT();
   const [draftPending, setDraftPending] = useState(pendingDraft);
   const isGlobal = kind === 'global_block';
@@ -157,10 +160,10 @@ function TemplateEditor({ siteId, template, responsiveBreakpoints, siteStyles, r
 
   const registry = useMemo(() => {
     const m = new Map<string, BlockType>();
-    for (const bt of CORE_BLOCK_TYPES) m.set(bt.id, bt);
+    for (const bt of blockLabels(labelTable).types(CORE_BLOCK_TYPES)) m.set(bt.id, bt);
     for (const bt of customTypes) m.set(bt.id, bt);
     return m;
-  }, [customTypes]);
+  }, [customTypes, labelTable]);
 
   const selected = useMemo(() => {
     if (!selectedId) return null;

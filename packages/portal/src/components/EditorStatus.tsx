@@ -19,6 +19,7 @@ import { EDITED_EVENT } from './saved-notice';
 import { DEPLOY_JOB_EVENT } from './DeployHistory';
 import { DEPLOY_RETRY_EVENT, noPublishText, retryLabel, retryTitle, uploadMismatch, uploadMismatchText, uploadRecoveryText, uploadRetryText, uploadedPartsText, usePublicationRetry, verificationRetryText } from './publicationRetry';
 import { useContentT } from './content-i18n';
+import { usePublishWords } from './publish-words';
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 export type PublishStatus = 'draft' | 'review' | 'unlisted' | 'published' | string;
@@ -46,16 +47,16 @@ const TONE: Partial<Record<Visibility['state'], string>> = { visible: 'var(--col
 
 export function DocStatus({ save, dirty, error, pubStatus, visibility, compact = false, onRetry, retrying = false, docUpdatedAt, lastDeployedAt }: IndicatorProps) {
   // Written in the reader's own time zone, which only the browser knows: the server's HTML has the ISO time.
-  const t = useContentT();
+  const t = useContentT(), words = usePublishWords();
   const [local, setLocal] = useState(false);
   useEffect(() => { setLocal(true); }, []);
   useEffect(() => { if (dirty) window.dispatchEvent(new Event(EDITED_EVENT)); }, [dirty]);
   if (save === 'saving') return <span className="muted text-sm">{t('content.common.saving')}</span>;
   if (save === 'error') return <span className="text-sm" style={{ color: 'var(--color-danger)' }}>{error ?? t('content.publish.editor_status.error')}</span>;
   const shown = visibility ?? publicationVisibility({ status: pubStatus, updatedAt: docUpdatedAt, publishedAt: lastDeployedAt });
-  const time = local ? (iso: string) => visibleTime(iso) : (iso: string) => iso;
-  const full = dirty ? unsavedMessage(shown) : visibilityMessage(shown, { time, brief: true });
-  const short = dirty ? t('content.common.unsaved_changes') : visibilityShort(shown, time);
+  const time = local ? (iso: string) => visibleTime(iso, words.locale) : (iso: string) => iso;
+  const full = dirty ? unsavedMessage(shown, words.visibility) : visibilityMessage(shown, { time, brief: true, t: words.visibility });
+  const short = dirty ? t('content.common.unsaved_changes') : visibilityShort(shown, time, words.visibility);
   return (
     <span className="text-sm doc-status" data-visibility={dirty ? 'unsaved' : shown.state} style={{ color: 'var(--color-text-muted)' }} title={full}>
       <span aria-hidden="true" style={{ color: dirty ? '#f6c177' : TONE[shown.state] ?? 'var(--color-text-muted)' }}>● </span>
@@ -82,10 +83,10 @@ interface DeployButtonProps {
 
 
 export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgress, staticPreview = false }: DeployButtonProps) {
-  const t = useContentT();
-  const { setup, error: setupError, refresh } = usePublishingReadiness(siteId);
+  const t = useContentT(), { core } = usePublishWords();
+  const { setup, error: setupError, refresh } = usePublishingReadiness(siteId, true, core('core.publish.setup_check_failed'));
   const [err, setErr] = useState<string | null>(null);
-  const { job, setJob, watch, canPublish } = useDeployProgress(siteId, setErr, onDeployed);
+  const { job, setJob, watch, canPublish } = useDeployProgress(siteId, setErr, onDeployed, true, core('core.publish.deploy_failed'));
   // Publishing and its retries need `publish` (can_publish). A retry is offered only once the server says
   // this person holds it; the deploy button is hidden once it says they do not.
   const mayPublish = canPublish !== false;
@@ -134,7 +135,7 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
     // The running publication, which this page goes on showing when no new one starts.
     const before = busy ? job : null;
     try {
-      const started = await startPublication(siteId, current, { returnFocus: control, onConfirmed: () => setJob({ status: 'queued', phase: 'starting' }) });
+      const started = await startPublication(siteId, current, { returnFocus: control, t: core, onConfirmed: () => setJob({ status: 'queued', phase: 'starting' }) });
       if ('cancelled' in started) { setJob(before); return; }
       if ('setupRequired' in started) { await refresh(); setJob(before); return; }
       watch(started.jobId);
@@ -149,13 +150,13 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
     if (!job) return t(pendingDeploy ? 'content.publish.editor_status.publish_arrow' : 'content.publish.editor_status.publish_again');
     if (job.status === 'queued') return t('content.publish.editor_status.queued');
     if (job.phase === 'distributing') return t('content.publish.editor_status.distributing');
-    if (job.status === 'running') { const phase = customerPhase(job); return phase ? `${phase}…` : t('content.publish.editor_status.running'); }
+    if (job.status === 'running') { const phase = customerPhase(job, core); return phase ? `${phase}…` : t('content.publish.editor_status.running'); }
     if (job.status === 'succeeded') return t(upToDate ? 'content.publish.editor_status.published_done' : pendingDeploy ? 'content.publish.editor_status.publish_arrow' : 'content.publish.editor_status.publish_again');
     return t('content.publish.editor_status.rebuild');
   })();
-  const notice = busy ? customerVerificationNotice(job, siteId) : null;
+  const notice = busy ? customerVerificationNotice(job, siteId, core) : null;
   const uploadRecovery = uploadRecoveryText(job, t);
-  const queued = busy ? customerQueueNotice(job) : null;
+  const queued = busy ? customerQueueNotice(job, core) : null;
 
   return (
     <>
@@ -198,7 +199,7 @@ export function DeployButton({ siteId, pendingDeploy = true, onDeployed, onProgr
             <p>{verificationRetryText(t)}</p>
             <details><summary>{t('content.publish.editor_status.technical_details')}</summary><p>{err}</p></details>
           </div>
-        ) : <DeployErrorView error={customerDeployError(job, err, siteId)} className="deploy-error text-sm" />)}
+        ) : <DeployErrorView error={customerDeployError(job, err, siteId, core)} className="deploy-error text-sm" />)}
         {err && setup?.ready && job?.status === 'failed' && <BuildFailureDetails failure={job.failure} />}
       </div>
       <style>{`

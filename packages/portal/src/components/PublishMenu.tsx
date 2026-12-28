@@ -34,6 +34,8 @@ import { dateLocale, timeAgo } from './publish-words';
 import { PublicationLinkWarnings } from './PublicationLinkWarnings';
 import { PublicationReceiptView } from './PublicationReceiptView';
 import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
+import { englishPublishing, type PublishingT } from '../lib/publishing/publishing-words';
+import { usePublishWords } from './publish-words';
 
 export interface StatusOption {
   value: string;
@@ -210,11 +212,11 @@ export function changeSummary(changes: Pick<ChangesResponse, 'total' | 'changes'
 }
 
 /** The comparison and build details behind "Technical details". */
-function impactDetails(impact: PublicationImpact, total: number, t: ContentT): string[] {
+function impactDetails(impact: PublicationImpact, total: number, t: ContentT, core: PublishingT = englishPublishing): string[] {
   const lines = [impact.comparison === 'baseline_unavailable'
     ? t('content.publish.impact.unavailable')
     : t('content.publish.impact.counts', { changed: impact.changed_pages + impact.added_pages, removed: impact.removed_pages, total })];
-  if (impact.build_forecast) lines.push(forecastSummary(impact.build_forecast));
+  if (impact.build_forecast) lines.push(forecastSummary(impact.build_forecast, core));
   if (impact.metadata_only > 0) lines.push(t('content.publish.impact.metadata_only', { n: impact.metadata_only }));
   if (impact.reasons.includes('toolchain_changed')) lines.push(t('content.publish.impact.toolchain'));
   lines.push(t('content.publish.impact.note'));
@@ -303,11 +305,11 @@ export function deployableChangeCount(changes: Pick<ChangesResponse, 'total' | '
 }
 
 /** The publish button's label and whether it is the finished, disabled state. */
-export function deployButtonState(input: { job: { status: string; phase?: string; pages_cache_retention?: unknown[] } | null; changes: ChangesResponse | null; lastDeployedAt?: string | null; ranHere: boolean }, t: ContentT = englishContent): { label: string; done: boolean } {
+export function deployButtonState(input: { job: { status: string; phase?: string; pages_cache_retention?: unknown[] } | null; changes: ChangesResponse | null; lastDeployedAt?: string | null; ranHere: boolean }, t: ContentT = englishContent, core: PublishingT = englishPublishing): { label: string; done: boolean } {
   const { job, changes } = input;
   if (job?.status === 'queued') return { label: t('content.publish.button.queued'), done: false };
   if (job?.phase === 'distributing') return { label: t('content.publish.button.distributing'), done: false };
-  if (job?.status === 'running') { const phase = customerPhase(job); return { label: phase ? `${phase}…` : t('content.publish.button.building'), done: false }; }
+  if (job?.status === 'running') { const phase = customerPhase(job, core); return { label: phase ? `${phase}…` : t('content.publish.button.building'), done: false }; }
   const neverDeployed = changes ? changes.never_deployed : !input.lastDeployedAt;
   const count = changes && !neverDeployed ? deployableChangeCount(changes) : null;
   // The change list this menu loaded predates a publication that just finished
@@ -355,7 +357,7 @@ export default function PublishMenu({
   onReviewChanges,
   saveInToolbar = false,
 }: PublishMenuProps) {
-  const t = useContentT(), language = useContentLanguage();
+  const t = useContentT(), language = useContentLanguage(), { core, visibility: visibilityT, locale } = usePublishWords();
   const rel = (iso: string) => timeAgo(iso, t, language);
   const statusOptions = localizedStatusOptions(givenStatusOptions, t);
   const statusHintId = useId();
@@ -368,8 +370,8 @@ export default function PublishMenu({
   const [plan, setPlan] = useState<PlanResponse | null>(null);
 
   const [deployErr, setDeployErr] = useState<string | null>(null);
-  const { setup: publishingSetup, error: setupError, refresh: refreshSetup } = usePublishingReadiness(siteId, open);
-  const { job, setJob, watch, canPublish } = useDeployProgress(siteId, setDeployErr, undefined, !hasUnsaved && !saving);
+  const { setup: publishingSetup, error: setupError, refresh: refreshSetup } = usePublishingReadiness(siteId, open, core('core.publish.setup_check_failed'));
+  const { job, setJob, watch, canPublish } = useDeployProgress(siteId, setDeployErr, undefined, !hasUnsaved && !saving, core('core.publish.deploy_failed'));
   // Publishing and its retries need `publish` (can_publish), as on the site overview.
   const mayPublish = canPublish !== false;
   const retrying = usePublicationRetry(siteId, job, setJob, watch, setDeployErr);
@@ -450,7 +452,7 @@ export default function PublishMenu({
     // The running publication, which this page goes on showing when no new one starts.
     const before = busy ? job : null;
     try {
-      const started = await startPublication(siteId, setup, { returnFocus: control, onConfirmed: () => setJob({ status: 'queued', phase: 'starting' }) });
+      const started = await startPublication(siteId, setup, { returnFocus: control, t: core, onConfirmed: () => setJob({ status: 'queued', phase: 'starting' }) });
       if ('cancelled' in started) { setJob(before); return; }
       if ('setupRequired' in started) { await refreshSetup(); setJob(before); return; }
       watch(started.jobId);
@@ -466,10 +468,10 @@ export default function PublishMenu({
   // above the deploy button. Each requirement is shown once.
   const listedRequirements = new Set(mayPublish ? (publishingSetup?.required ?? []).map(item => item.code) : []);
   const planBlockers = (plan?.blockers ?? []).filter(item => !listedRequirements.has(item.code));
-  const deployState = deployButtonState({ job, changes, lastDeployedAt, ranHere: ranHere.current }, t);
+  const deployState = deployButtonState({ job, changes, lastDeployedAt, ranHere: ranHere.current }, t, core);
   // After a refused retry the one action left is a normal publication.
   const deployLabel = retrying.refusal ? t('content.publish.button.publish_again') : deployState.label;
-  const notice = busy ? customerVerificationNotice(job, siteId) : null;
+  const notice = busy ? customerVerificationNotice(job, siteId, core) : null;
   const neverDeployed = changes ? changes.never_deployed : !lastDeployedAt;
 
   async function handleDiscard() {
@@ -572,7 +574,7 @@ export default function PublishMenu({
               ))}
             </select>
             {problem && <p role="alert" className="pmenu__hint pmenu__hint--error">{problem}</p>}
-            {visibility && !hasUnsaved && <p className="pmenu__hint pmenu__now" data-visibility-now>{visibilityMessage(visibility, { time: visibleTime })}</p>}
+            {visibility && !hasUnsaved && <p className="pmenu__hint pmenu__now" data-visibility-now>{visibilityMessage(visibility, { time: iso => visibleTime(iso, locale), t: visibilityT })}</p>}
             <p id={statusHintId} className="pmenu__hint">
               {statusOptions.find((option) => option.value === pubStatus)?.description ?? t('content.publish.menu.drafts_left_out')}
             </p>
@@ -621,8 +623,8 @@ export default function PublishMenu({
               </div>)}
             </details>}
             {job?.render_report && <p role="status" className="pmenu__hint">{t('content.publish.menu.rebuilt', { rendered: job.render_report.rendered, reused: job.render_report.reused })}</p>}
-            {job?.render_report?.cache && cacheSummary(job.render_report.cache) && <details className="pmenu__hint pmenu__tech" data-render-cache><summary>{t('content.publish.technical_details')}</summary><p>{cacheSummary(job.render_report.cache)}</p></details>}
-            {busy && customerQueueNotice(job) && <p className="pmenu__hint" role="status">{customerQueueNotice(job)} {t('content.publish.menu.no_need_again')}</p>}
+            {job?.render_report?.cache && cacheSummary(job.render_report.cache, core) && <details className="pmenu__hint pmenu__tech" data-render-cache><summary>{t('content.publish.technical_details')}</summary><p>{cacheSummary(job.render_report.cache, core)}</p></details>}
+            {busy && customerQueueNotice(job, core) && <p className="pmenu__hint" role="status">{customerQueueNotice(job, core)} {t('content.publish.menu.no_need_again')}</p>}
             {job?.build_progress && !job.build_progress.queue && <p className="pmenu__hint" role="status">{job.build_progress.step.replaceAll('_', ' ')} — {(job.build_progress.media_continuations ?? 0) > 0 ? `${t('content.publish.menu.progress_part', { n: job.build_progress.media_continuations! + 1 })}${job.build_progress.retries ? `, ${t('content.publish.menu.progress_retried', { n: job.build_progress.retries })}` : ''}` : t('content.publish.menu.progress_attempt', { n: job.build_progress.attempt })}{job.build_progress.total > 0 ? ` · ${t('content.publish.menu.progress_files', { done: job.build_progress.completed, total: job.build_progress.total })}` : ''}</p>}
             {job?.phase === 'distributing' && <p className="pmenu__hint" role="status">{t('content.publish.menu.distributing')}</p>}
             {changesLoading && <p className="pmenu__hint">{t('content.publish.menu.checking_changes')}</p>}
@@ -635,7 +637,7 @@ export default function PublishMenu({
                 <p className="pmenu__summary">{changeSummary(changes, t)}</p>
                 <details className="pmenu__tech" data-impact-details>
                   <summary>{t('content.publish.technical_details')}</summary>
-                  {impactDetails(changes.impact, changes.total, t).map((line, index) => <p key={index}>{line}</p>)}
+                  {impactDetails(changes.impact, changes.total, t, core).map((line, index) => <p key={index}>{line}</p>)}
                 </details>
               </div>
             )}
@@ -672,7 +674,7 @@ export default function PublishMenu({
             {plan && (planBlockers.length > 0 || plan.notes.length > 0 || plan.estimate) && (
               <div className="pmenu__plan" aria-label={t('content.publish.menu.before_publish')}>
                 {planBlockers.map(item => <p key={item.code} className="pmenu__hint pmenu__hint--error">{item.message}</p>)}
-                {plan.notes.map(item => { const note = customerPlanNote(item); return (
+                {plan.notes.map(item => { const note = customerPlanNote(item, core); return (
                   <p key={item.code} className="pmenu__hint">{note.text}{note.technical && <span className="pmenu__technical">{t('content.publish.technical_details')}: {note.technical}</span>}</p>
                 ); })}
                 {plan.estimate && (
@@ -714,7 +716,7 @@ export default function PublishMenu({
                 {uploadRetry && uploadedPartsText(job, t) && <p className="pmenu__hint">{uploadedPartsText(job, t)}</p>}
                 <details className="pmenu__hint"><summary>{t('content.publish.technical_details')}</summary><p>{deployErr}</p></details>
               </div>
-            ) : deployErr && <div className="pmenu__error"><DeployErrorView error={customerDeployError(job, deployErr, siteId)} className="pmenu__hint pmenu__hint--error" /></div>}
+            ) : deployErr && <div className="pmenu__error"><DeployErrorView error={customerDeployError(job, deployErr, siteId, core)} className="pmenu__hint pmenu__hint--error" /></div>}
             {!changesLoading && changes && changes.total > 0 && (
               <details className="pmenu__change-details">
                 <summary>

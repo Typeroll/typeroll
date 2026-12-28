@@ -12,7 +12,7 @@ import { getSessionIdentity } from '../../lib/auth';
 import { describeInvite, ORGANIZATION_INVITE_PATH } from '../../lib/invite';
 import { safeReturnPath } from '../../lib/return-path';
 import { hasSiteMemberships } from '../../lib/site-member-access';
-import { ROLE_DESCRIPTIONS, ROLE_LABELS } from '@typeroll/shared';
+import { organizationRoleDescription, organizationRoleName } from '../../i18n/roles';
 import { corePage } from '../../i18n/core-page';
 import { coreLabels } from '../../i18n/core';
 import { around } from '../../i18n/around';
@@ -61,7 +61,7 @@ const acceptLabels = coreLabels(language, 'join');
           </div>
           <dl class="organization-invite__terms">
             <dt>{t('core.join.role')}</dt>
-            <dd><strong>{ROLE_LABELS[invite.role]}</strong> — {ROLE_DESCRIPTIONS[invite.role]}</dd>
+            <dd><strong>{organizationRoleName(invite.role, t)}</strong> — {organizationRoleDescription(invite.role, t)}</dd>
             {invite.email && <><dt>{t('core.join.invited')}</dt><dd>{invite.email}</dd></>}
           </dl>
           {!identity ? (

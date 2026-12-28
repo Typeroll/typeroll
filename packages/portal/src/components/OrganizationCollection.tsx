@@ -15,6 +15,7 @@ import {
 import { ACCEPTED_PACKAGE_FILES, packageApiError, packageFileProblem, postWithScriptConsent, reportCounts, reportSections, type PackageApiError } from './package-import-model';
 import type { Exportable } from './package-export-model';
 import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
+import { usePackageWords } from './package-words';
 import { useContentT, withContentLabels } from './content-i18n';
 
 interface PageChoice { id: string; title: string; url?: string; content_type?: string }
@@ -41,6 +42,7 @@ const failure = (caught: unknown, fallback: string): PackageApiError => ({ messa
 
 function OrganizationCollection({ siteId, canEdit, available = true, siteNames = {}, initial }: Props) {
   const t = useContentT();
+  const pt = usePackageWords();
   const api = collectionApi(siteId);
   const domId = useSafeId();
   const [load, setLoad] = useState<Load>(!available ? 'unavailable' : initial ? 'ready' : 'loading');
@@ -67,7 +69,7 @@ function OrganizationCollection({ siteId, canEdit, available = true, siteNames =
       const body = await readJson(response);
       if (!live) return;
       if (response.status === 404 || response.status === 403) { setLoad('unavailable'); return; }
-      if (!response.ok || !Array.isArray(body?.entries)) { setLoadError(packageApiError(body, response.status, 'Loading the collection').message); setLoad('error'); return; }
+      if (!response.ok || !Array.isArray(body?.entries)) { setLoadError(packageApiError(body, response.status, 'Loading the collection', pt).message); setLoad('error'); return; }
       setEntries(body!.entries as CollectionEntryView[]);
       setLoad('ready');
     }, caught => { if (live) { setLoadError(failure(caught, t('content.collection.error.load')).message); setLoad('error'); } });
@@ -92,7 +94,7 @@ function OrganizationCollection({ siteId, canEdit, available = true, siteNames =
     try {
       const response = await fetch(`/api/sites/${encodeURIComponent(siteId)}/pages?include_unrouted=true`, { headers: { accept: 'application/json' } });
       const body = await readJson(response);
-      if (!response.ok || !Array.isArray(body?.pages)) { setError(packageApiError(body, response.status, 'Loading the pages')); setPages([]); return; }
+      if (!response.ok || !Array.isArray(body?.pages)) { setError(packageApiError(body, response.status, 'Loading the pages', pt)); setPages([]); return; }
       setPages(body!.pages as PageChoice[]);
     } catch (caught) { setError(failure(caught, t('content.collection.error.load_pages'))); setPages([]); }
   }
@@ -102,10 +104,10 @@ function OrganizationCollection({ siteId, canEdit, available = true, siteNames =
     setDone(null);
     try {
       // JavaScript in the entry is shown and allowed first (package_scripts_confirmation_required).
-      const sent = await postWithScriptConsent(`${api}/${encodeURIComponent(entry.id)}/insert`, insertBody(target) as Record<string, unknown>);
+      const sent = await postWithScriptConsent(`${api}/${encodeURIComponent(entry.id)}/insert`, insertBody(target) as Record<string, unknown>, { words: pt });
       const response = sent.response;
       const body = sent.body as CollectionInsertResult | null;
-      if (!response.ok || !body?.report) { setError(packageApiError(body, response.status, 'Inserting')); return; }
+      if (!response.ok || !body?.report) { setError(packageApiError(body, response.status, 'Inserting', pt)); return; }
       const pageTitle = target.target === 'page' ? pages?.find(page => page.id === target.page_id)?.title : undefined;
       setDone({ entry, target, result: body, pageTitle });
       setPlacing(null);
@@ -120,7 +122,7 @@ function OrganizationCollection({ siteId, canEdit, available = true, siteNames =
     try {
       const response = await fetch(`${api}/${encodeURIComponent(entry.id)}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) });
       const body = await readJson(response);
-      if (!response.ok || !body?.entry) { setError(packageApiError(body, response.status, 'Saving')); return; }
+      if (!response.ok || !body?.entry) { setError(packageApiError(body, response.status, 'Saving', pt)); return; }
       replace(body.entry as CollectionEntryView);
       setEditing(null);
       setNotice(t('content.collection.notice.saved'));
@@ -134,7 +136,7 @@ function OrganizationCollection({ siteId, canEdit, available = true, siteNames =
     try {
       const response = await fetch(`${api}/${encodeURIComponent(entry.id)}`, { method: 'DELETE' });
       const body = await readJson(response);
-      if (!response.ok) { setError(packageApiError(body, response.status, 'Deleting')); return; }
+      if (!response.ok) { setError(packageApiError(body, response.status, 'Deleting', pt)); return; }
       setEntries(list => list.filter(item => item.id !== entry.id));
       if (done?.entry.id === entry.id) setDone(null);
       setNotice(t('content.collection.notice.deleted', { name: entry.name }));
@@ -144,7 +146,7 @@ function OrganizationCollection({ siteId, canEdit, available = true, siteNames =
 
   async function importFile(file: File | null) {
     setImported(null);
-    const problem = packageFileProblem(file);
+    const problem = packageFileProblem(file, pt);
     if (problem || !file) { setError({ message: problem ?? t('content.collection.error.choose_file'), details: [] }); return; }
     begin('import');
     try {
@@ -152,7 +154,7 @@ function OrganizationCollection({ siteId, canEdit, available = true, siteNames =
       data.set('file', file, file.name);
       const response = await fetch(`${api}/import`, { method: 'POST', body: data });
       const body = await readJson(response);
-      if (!response.ok || !Array.isArray(body?.entries)) { setError(packageApiError(body, response.status, 'The import')); return; }
+      if (!response.ok || !Array.isArray(body?.entries)) { setError(packageApiError(body, response.status, 'The import', pt)); return; }
       const added = body!.entries as CollectionEntryView[];
       added.forEach(replace);
       setImported({ count: added.length, warnings: Array.isArray(body!.warnings) ? (body!.warnings as unknown[]).map(String) : [] });
@@ -323,6 +325,7 @@ function EntryEditor({ entry, categories, busy, onSave, onCancel }: { entry: Col
 
 function SaveFromSite({ siteId, api, categories, onSaved, onCancel }: { siteId: string; api: string; categories: string[]; onSaved: (entry: CollectionEntryView) => void; onCancel: () => void }) {
   const t = useContentT();
+  const pt = usePackageWords();
   const id = useSafeId();
   const [exportable, setExportable] = useState<Exportable | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -336,7 +339,7 @@ function SaveFromSite({ siteId, api, categories, onSaved, onCancel }: { siteId: 
     fetch(`/api/sites/${encodeURIComponent(siteId)}/packages/exportable`, { headers: { accept: 'application/json' } }).then(async response => {
       const body = await readJson(response);
       if (!live) return;
-      if (!response.ok || !body) { setLoadError(packageApiError(body, response.status, 'Loading what this site has').message); return; }
+      if (!response.ok || !body) { setLoadError(packageApiError(body, response.status, 'Loading what this site has', pt).message); return; }
       setExportable(body as unknown as Exportable);
     }, caught => { if (live) setLoadError(failure(caught, t('content.collection.error.load_exportable')).message); });
     return () => { live = false; };
@@ -354,7 +357,7 @@ function SaveFromSite({ siteId, api, categories, onSaved, onCancel }: { siteId: 
     try {
       const response = await fetch(`${api}/save`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(saveBody(chosen, fields)) });
       const body = await readJson(response);
-      if (!response.ok || !body?.entry) { setError(packageApiError(body, response.status, 'Saving to the collection')); return; }
+      if (!response.ok || !body?.entry) { setError(packageApiError(body, response.status, 'Saving to the collection', pt)); return; }
       onSaved(body.entry as CollectionEntryView);
     } catch (caught) { setError(failure(caught, t('content.collection.error.save_to'))); }
     finally { setBusy(false); }
@@ -396,9 +399,10 @@ function SaveFromSite({ siteId, api, categories, onSaved, onCancel }: { siteId: 
 /** What an insert created, reused and renamed, with links into the site. */
 export function InsertReport({ siteId, done, onClose }: { siteId: string; done: InsertDone; onClose?: () => void }) {
   const t = useContentT();
+  const pt = usePackageWords();
   const { entry, target, result, pageTitle } = done;
   const report = result.report;
-  const sections = reportSections(report, siteId);
+  const sections = reportSections(report, siteId, pt);
   const renamed = renamedStyles(report);
   const pageId = target.target === 'page' ? target.page_id : undefined;
   const pageHref = pageId ? `/app/sites/${encodeURIComponent(siteId)}/pages/${encodeURIComponent(pageId)}` : undefined;
@@ -415,7 +419,7 @@ export function InsertReport({ siteId, done, onClose }: { siteId: string; done: 
         {sections.map(section => (
           <li key={section.section}>
             {section.href ? <a href={section.href}><strong>{section.label}</strong></a> : <strong>{section.label}</strong>}
-            {' '}<span className="muted text-sm">{reportCounts(section, report)}</span>
+            {' '}<span className="muted text-sm">{reportCounts(section, report, pt)}</span>
             {(section.created.length > 0 || section.renamed.length > 0) && <ul className="pk-report__items">
               {[...section.created, ...section.renamed].slice(0, 30).map((item, index) => <li key={index}>{item.href ? <a href={item.href}>{item.label}</a> : item.label}</li>)}
             </ul>}

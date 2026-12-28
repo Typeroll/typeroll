@@ -10,7 +10,7 @@ import SiteInviteAccept from '../../components/SiteInviteAccept.tsx';
 import { externalAccessActive } from '../../lib/access-provider';
 import { getSessionIdentity } from '../../lib/auth';
 import { describeSiteInvite, siteInviteTokenFromInput } from '../../lib/site-members';
-import { SITE_CAPABILITY_LABELS, SITE_ROLE_DESCRIPTIONS, SITE_ROLE_LABELS } from '@typeroll/shared';
+import { siteCapabilityName, siteRoleDescription, siteRoleName } from '../../i18n/roles';
 import { corePage } from '../../i18n/core-page';
 import { coreLabels } from '../../i18n/core';
 import { around } from '../../i18n/around';
@@ -50,9 +50,9 @@ const emailMatches = identity && invite ? identity.email.trim().toLowerCase() ==
           </div>
           <dl class="site-invite__terms">
             <dt>{t('core.join.role')}</dt>
-            <dd><strong>{SITE_ROLE_LABELS[invite.role]}</strong> — {SITE_ROLE_DESCRIPTIONS[invite.role]}</dd>
+            <dd><strong>{siteRoleName(invite.role, t)}</strong> — {siteRoleDescription(invite.role, t)}</dd>
             {invite.content_types && <><dt>{t('core.join.site.can_change')}</dt><dd>{t('core.join.site.can_change_value', { types: invite.content_types.map(type => type.label).join(', ') || t('core.join.site.nothing_yet') })}</dd></>}
-            {invite.capabilities.length > 0 && <><dt>{t('core.join.site.also')}</dt><dd>{invite.capabilities.map(capability => SITE_CAPABILITY_LABELS[capability]).join(', ')}</dd></>}
+            {invite.capabilities.length > 0 && <><dt>{t('core.join.site.also')}</dt><dd>{invite.capabilities.map(capability => siteCapabilityName(capability, t)).join(', ')}</dd></>}
           </dl>
           {!identity ? (
             <div class="stack">

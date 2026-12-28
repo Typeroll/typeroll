@@ -80,7 +80,10 @@ describe('a refusal', () => {
     const unknown = { error: 'Missing pageId' };
     expect(localizeApiBody(unknown, 'sv')).toBe(unknown);
     expect(localizeApiBody('Not found', 'sv')).toBe('Not found');
-    expect(localizeApiBody([{ error: 'Not found' }], 'sv')).toEqual([{ error: 'Not found' }]);
+    // A row of a list is answered like the answer itself.
+    expect(localizeApiBody([{ error: 'Not found' }], 'sv')).toEqual([{ error: 'Hittades inte' }]);
+    const rows = [{ error: 'Missing pageId' }];
+    expect(localizeApiBody(rows, 'sv')).toBe(rows);
   });
 });
 
@@ -89,11 +92,13 @@ describe('what visitors see, in an answer', () => {
 
   it('is said in the caller\'s language wherever the routes put it', () => {
     expect(localizeApiBody({ ok: true, visibility }, 'sv')).toEqual({ ok: true, visibility: { ...visibility, message: `Synlig på sajten sedan ${at}.` } });
-    const batch = { results: [{ page_id: 'a', ok: true, visibility }, { page_id: 'b', ok: false, error: 'Page not found' }] };
+    const batch = { results: [{ page_id: 'a', ok: true, visibility }, { page_id: 'b', ok: false, error: 'Missing pageId' }, { page_id: 'c', ok: false, error: 'Page not found' }] };
     const localized = localizeApiBody(batch, 'nl');
     expect(localized.results[0]!.visibility!.message).toBe(`Zichtbaar op de site sinds ${at}.`);
     // A row that did not change is the row the route wrote.
     expect(localized.results[1]).toBe(batch.results[1]);
+    // A row's own refusal is said in the caller's language too.
+    expect(localized.results[2]).toEqual({ page_id: 'c', ok: false, error: 'Pagina niet gevonden' });
     expect(localizeApiBody({ pages: [{ id: 'a', visibility: null }] }, 'sv')).toEqual({ pages: [{ id: 'a', visibility: null }] });
   });
 

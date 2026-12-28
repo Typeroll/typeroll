@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { words } from '../i18n/model-words';
+import { TRANSFER_ENGLISH } from '../i18n/shared/transfer';
 import { transferFailureMessage, transferSections, type TransferInventory } from '../lib/site-transfer-form';
 import { clientTranslator, type Labels } from '../i18n/client';
 import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
@@ -13,6 +15,7 @@ export interface ManagedOrganization { id: string; name: string; groups: Array<{
 
 export function SiteMoveProposal({ siteId, domain, organizations, labels }: { siteId: string; domain: string | null; organizations: ManagedOrganization[]; labels?: Labels }) {
   const t = clientTranslator(english, labels);
+  const tw = words(TRANSFER_ENGLISH, labels);
   const url = `/api/sites/${encodeURIComponent(siteId)}/transfer`;
   const [target, setTarget] = useState('');
   const [moveDomain, setMoveDomain] = useState(Boolean(domain));
@@ -34,7 +37,7 @@ export function SiteMoveProposal({ siteId, domain, organizations, labels }: { si
     const response = await fetch(`${url}?${query}`, { cache: 'no-store', headers: { accept: 'application/json' } }).catch(() => null);
     const body = response ? await response.json().catch(() => null) : null;
     setBusy(false);
-    if (!response?.ok) { setError(transferFailureMessage(response?.status ?? 0, body)); return; }
+    if (!response?.ok) { setError(transferFailureMessage(response?.status ?? 0, body, tw)); return; }
     setInventory(body as TransferInventory);
     setGroup(own?.groups[0]?.id ?? '');
   };
@@ -47,7 +50,7 @@ export function SiteMoveProposal({ siteId, domain, organizations, labels }: { si
     const id = (body as { transfer?: { id?: string } } | null)?.transfer?.id;
     if (response?.ok && id) { window.location.assign(moveDomain ? `/app/settings/transfers/${encodeURIComponent(id)}` : `/app/settings/transfers?transfer=${encodeURIComponent(id)}`); return; }
     setBusy(false);
-    setError(transferFailureMessage(response?.status ?? 0, body));
+    setError(transferFailureMessage(response?.status ?? 0, body, tw));
   };
 
   return <div className="stack site-move" data-site-move-proposal>
@@ -68,7 +71,7 @@ export function SiteMoveProposal({ siteId, domain, organizations, labels }: { si
 
     {inventory && <section className="card stack" aria-label={t('site.move.review')}>
       <h2>{t('site.move.review')}</h2>
-      {transferSections(inventory).map(section => <div className="stack" key={section.heading}>
+      {transferSections(inventory, tw).map(section => <div className="stack" key={section.heading}>
         <h3>{section.heading}</h3>
         <ul>{section.lines.map(line => <li key={line}>{line}</li>)}</ul>
       </div>)}

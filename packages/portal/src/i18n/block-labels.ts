@@ -29,14 +29,35 @@ export interface BlockLabels {
   types<T extends BlockType>(types: readonly T[]): T[];
   /** One field of a block type; `path` is its place in the schema ("items.title"), by default its own name. */
   field(type: Pick<BlockType, 'id' | 'origin'> | null | undefined, field: FieldDefinition, path?: string): FieldDefinition;
+  /**
+   * A text of another built-in definition (a block type starter's field
+   * label) as the built-in block types word it; a text they do not have comes
+   * back as it is. Never for a Site's own words.
+   */
+  text(english: string): string;
+  /** Fields of another built-in definition, their labels, help, placeholders and option labels through `text` (or the given wording). */
+  fields(fields: readonly FieldDefinition[], text?: (english: string) => string): FieldDefinition[];
 }
 
 const UNCHANGED: BlockLabels = {
   type: <T extends BlockType>(type: T | null | undefined) => type as T,
   types: <T extends BlockType>(types: readonly T[]) => [...types],
   field: (_type, field) => field,
+  text: english => english,
+  fields: (fields, text) => (text ? definitionFields(fields, text) : [...fields]),
 };
 const helpers = new WeakMap<BlockLabelTable, BlockLabels>();
+
+function definitionFields(fields: readonly FieldDefinition[], text: (english: string) => string): FieldDefinition[] {
+  return fields.map(field => ({
+    ...field,
+    label: text(field.label),
+    ...(field.help ? { help: text(field.help) } : {}),
+    ...(field.placeholder ? { placeholder: text(field.placeholder) } : {}),
+    ...(field.option_labels ? { option_labels: field.option_labels.map(label => text(label)) } : {}),
+    ...(field.fields ? { fields: definitionFields(field.fields, text) } : {}),
+  }));
+}
 
 /** The block labels of a language's table (`blockLabelTableFor(language)`); none gives the definitions' own English. */
 export function blockLabels(table?: BlockLabelTable | null): BlockLabels {
@@ -55,6 +76,8 @@ export function blockLabels(table?: BlockLabelTable | null): BlockLabels {
     type: one as BlockLabels['type'],
     types: types => types.map(type => one(type)!),
     field: (type, field, path) => localizeBlockField(type, field, table, path),
+    text: english => (Object.hasOwn(table.texts, english) ? table.texts[english]! : english),
+    fields: (fields, text) => definitionFields(fields, text ?? made.text),
   };
   helpers.set(table, made);
   return made;

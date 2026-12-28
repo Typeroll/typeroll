@@ -7,6 +7,7 @@ import { slugError, type PageAddressSource } from '../lib/page-address';
 import { confirmInPage, type ConfirmationText } from '../lib/confirm-dialog';
 import { announceSaved, announceSavedOnNextPage } from './saved-notice';
 import { seenByVisitors, type Visibility } from '../lib/visibility';
+import { usePublishWords } from './publish-words';
 import { englishContent, useContentT, withContentLabels, type ContentT } from './content-i18n';
 import { rich } from './publish-words';
 
@@ -74,7 +75,7 @@ export async function deletePage(siteId: string, page: PageActionTarget, listUrl
 }
 
 export function PageAddressForm({ siteId, page, disabled = false, onSaved }: { siteId: string; page: PageActionTarget; disabled?: boolean; onSaved: (address: string | null, redirects: Array<{ from_path: string; to_path: string }>, value: string) => void }) {
-  const t = useContentT();
+  const t = useContentT(), core = usePublishWords().core;
   const id = useId();
   const byPath = page.source === 'path';
   const [value, setValue] = useState(byPath ? page.path ?? page.address ?? '' : page.slug);
@@ -84,7 +85,7 @@ export function PageAddressForm({ siteId, page, disabled = false, onSaved }: { s
   if (page.source === 'none') return <p className="muted text-sm">{t('content.pages.actions.address_none', { type: page.content_type_label.toLowerCase() })}</p>;
   if (page.source === 'fields') return <p className="muted text-sm">{rich(t('content.pages.actions.address_fields', { type: page.content_type_label.toLowerCase() }), { address: <code>{page.address}</code>, pattern: <code>{page.route_template}</code> })}</p>;
   const trimmed = value.trim();
-  const local = byPath ? (trimmed.startsWith('/') && trimmed.length > 1 ? null : t('content.pages.actions.path_invalid')) : slugError(trimmed);
+  const local = byPath ? (trimmed.startsWith('/') && trimmed.length > 1 ? null : t('content.pages.actions.path_invalid')) : slugError(trimmed, core);
   const next = byPath ? trimmed : page.pattern?.replace('{slug}', trimmed || '…') ?? `/${trimmed}`;
   const unchanged = byPath ? trimmed === (page.path ?? page.address) : trimmed === page.slug;
   const shownError = error || (trimmed && !unchanged ? local ?? '' : '');

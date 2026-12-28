@@ -1,7 +1,7 @@
 import { useContext, useEffect, useId, useState, type ReactNode } from 'react';
 import type { BlockPart, BlockType, Breakpoint, FieldDefinition, ImageGuide, ResponsiveBreakpoints, SiteStyle } from '@typeroll/shared';
 import {
-  COLOR_TOKENS, TOKEN_SCALES, tokenScale, scaleValue, validColor, ownColorNames, BREAKPOINTS, BREAKPOINTS_ABOVE_MOBILE, blockPartRef, instanceStyleParts, partStylesNeedRenderVersion, PART_SCOPE_ROOTS_RENDER_VERSION, resolveBreakpointWidths, responsiveBreakpointsError, styleFitsPart, stylesForTarget,
+  COLOR_TOKENS, TOKEN_SCALES, tokenScale, scaleValue, validColor, ownColorNames, BREAKPOINTS_ABOVE_MOBILE, blockPartRef, instanceStyleParts, partStylesNeedRenderVersion, PART_SCOPE_ROOTS_RENDER_VERSION, resolveBreakpointWidths, responsiveBreakpointsError, styleFitsPart, stylesForTarget,
 } from '@typeroll/shared';
 import { Monitor } from 'lucide-react';
 import RichTextInput from './RichTextInput';
@@ -19,7 +19,8 @@ import { CategoryFieldPicker, ContentTypesChecklist } from './ListSourcePickers'
 
 import { EditedBlockDataContext, EditedBlockTypeContext, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext } from './editor-context';
 import { fontRoleChoices, isFontRoleField } from './font-picker-model';
-import { englishContent, useContentT, type ContentT } from './content-i18n';
+import { englishContent, useContentT, type ContentKey, type ContentT } from './content-i18n';
+import englishMessages from '../i18n/catalogs/en/content.json' with { type: 'json' };
 import { slotted } from './field-text';
 export { EditedBlockDataContext, EditedBlockTypeContext, fieldAvailable, GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext } from './editor-context';
 
@@ -583,7 +584,7 @@ function ResponsiveBadge({
   onReset: () => void;
 }) {
   const t = useContentT();
-  const label = BREAKPOINTS[activeBp].label;
+  const label = t(BREAKPOINT_LABEL_KEYS[activeBp]);
   return (
     <span style={respBadge} title={t('content.fields.input.responsive.title', { breakpoint: label })}>
       <Monitor size={10} style={{ opacity: 0.7 }} />
@@ -596,6 +597,12 @@ function ResponsiveBadge({
     </span>
   );
 }
+
+/** The breakpoints' names (shared BREAKPOINTS[…].label) in the person's language. */
+export const BREAKPOINT_LABEL_KEYS = {
+  mobile: 'content.fields.breakpoint.mobile', tablet: 'content.fields.breakpoint.tablet', laptop: 'content.fields.breakpoint.laptop',
+  desktop: 'content.fields.breakpoint.desktop', wide: 'content.fields.breakpoint.wide',
+} as const satisfies Record<Breakpoint, ContentKey>;
 
 // Words for option values a field definition does not label itself.
 const OPTION_WORDS: Record<string, string> = {
@@ -615,6 +622,19 @@ const FONT_WEIGHT_KEYS = {
 } as const;
 
 /**
+ * The option values the built-in block types leave unlabelled ("narrow",
+ * "space-between", "date_published"), worded in each language as
+ * `content.fields.option.value_<value>`. The English entry is what the value
+ * reads as anyway. A Site's own option with the same value reads the same.
+ */
+const OPTION_VALUE_KEY_PREFIX = 'content.fields.option.value_';
+function optionValueKey(value: string): ContentKey | null {
+  if (value !== value.toLowerCase()) return null;
+  const key = `${OPTION_VALUE_KEY_PREFIX}${value.replace(/[-_ ]+/g, '_')}`;
+  return Object.hasOwn(englishMessages, key) ? key as ContentKey : null;
+}
+
+/**
  * A readable name for a stored option value that has no label of its own:
  * "two-columns" becomes "Two columns", "h2" "Heading 2", "sm" "Small". Values
  * with digits or symbols (16:9, 768, 1px, video/mp4) read best as written.
@@ -630,6 +650,8 @@ export function humanizeOptionValue(value: string, fieldName = '', t: ContentT =
   const word = OPTION_WORDS[value.toLowerCase()];
   if (word) return word.charAt(0).toUpperCase() + word.slice(1);
   if (!/^[a-z][a-z0-9]*(?:[-_ ][a-z0-9]+)*$/i.test(value)) return value;
+  const valueKey = optionValueKey(value);
+  if (valueKey) return t(valueKey);
   const text = value.split(/[-_ ]+/).map(part => OPTION_WORDS[part.toLowerCase()] ?? part).join(' ');
   return text.charAt(0).toUpperCase() + text.slice(1);
 }

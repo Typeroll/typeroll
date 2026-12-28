@@ -235,7 +235,7 @@ describe('workflows', () => {
     const detail = read('../../pages/app/sites/[siteId]/workflows/[workflowId].astro');
     expect(detail).toContain("labels={labelsFor(language, 'forms.common.', 'forms.workflows.detail.', 'forms.workflows.status.')}");
     expect(detail).toContain("label: words(`forms.workflows.step.${wf.type}.${s.name}`, s.label)");
-    expect(read('../../pages/app/sites/[siteId]/workflows/new.astro')).toContain("labels={labelsFor(language, 'forms.common.', 'forms.workflows.start.', `forms.workflows.field.${type}.`, 'forms.workflows.option.')}");
+    expect(read('../../pages/app/sites/[siteId]/workflows/new.astro')).toContain("labels={labelsFor(language, 'forms.common.', 'forms.workflows.start.', `forms.workflows.field.${type}.`, 'forms.workflows.option.', 'core.publish.', 'core.common.')}");
     const t = translator('sv') as typeof en;
     expect(t('forms.workflows.heading')).toBe(translator('sv')('nav.workflows'));
     expect(t('forms.workflows.type.site_planning.label')).toBe('Planera en ny sajt');

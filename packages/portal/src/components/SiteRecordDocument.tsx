@@ -26,6 +26,7 @@ const DOCUMENT_ID = 'default';
 
 export default function SiteRecordDocument({ siteId, view, labels }: SiteRecordDocumentProps) {
   const t = clientTranslator(english, labels);
+  const locale = labels && labels.language !== 'en' ? labels.language : undefined;
   const { definition } = view;
   const baseId = useId();
   const [document, setDocument] = useState<DocumentView | null>(null);
@@ -72,7 +73,7 @@ export default function SiteRecordDocument({ siteId, view, labels }: SiteRecordD
     <div className="records-document" data-record-document={definition.type}>
       <p className="records-muted records-document__meta">
         {document.exists
-          ? document.updated_by ? t('site.notebook.document.last_changed_by', { when: formatWhen(document.updated_at), who: document.updated_by }) : t('site.notebook.document.last_changed', { when: formatWhen(document.updated_at) })
+          ? document.updated_by ? t('site.notebook.document.last_changed_by', { when: formatWhen(document.updated_at, locale), who: document.updated_by }) : t('site.notebook.document.last_changed', { when: formatWhen(document.updated_at, locale) })
           : view.writable ? t('site.notebook.document.nothing_yet_writable') : t('site.notebook.document.nothing_yet')}
       </p>
       {status && <p className="records-status" role="status">{status}</p>}

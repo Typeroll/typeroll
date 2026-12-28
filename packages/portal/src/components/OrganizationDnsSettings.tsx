@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { SiteDnsOverviewEntry, SiteDnsProtectionRule } from '@typeroll/shared';
 import { RuleForm, ruleText } from './SiteDnsRecords';
+import { coreT } from './publishing-text';
 import { formatLocale, orgTranslator, type Labels, type OrgKey } from './org-i18n';
 
 interface Props { orgId: string; organizationName: string; labels?: Labels }
@@ -82,7 +83,7 @@ export default function OrganizationDnsSettings({ orgId, organizationName, label
             {protection.rules.map(rule => (
               <li key={rule.id} className="dns-list__row">
                 <div>
-                  <strong className="dns-mono">{ruleText(rule)}</strong>
+                  <strong className="dns-mono">{ruleText(rule, coreT(labels))}</strong>
                   <div className="muted text-sm">{rule.reason}</div>
                 </div>
                 <button type="button" className="btn btn--secondary btn--sm" disabled={busy} aria-label={t('org.dns.remove_rule', { name: rule.name })}

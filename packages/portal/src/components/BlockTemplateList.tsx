@@ -5,6 +5,7 @@ import { collectionApi, collectionPageHref, templateSaveKind } from './collectio
 import { packageApiError } from './package-import-model';
 import { TemplateDesignFindings, type TemplateDesignFindingView } from './TemplateDesignFindings';
 import { confirmInPage } from '../lib/confirm-dialog';
+import { usePackageWords } from './package-words';
 import { useContentT, withContentLabels } from './content-i18n';
 import { dangerQuestion, rich } from './template-rich-text';
 
@@ -21,6 +22,7 @@ interface Props {
 /** The site's block templates: rename, describe, delete or save to the organization collection. Templates are saved from a block in the page editor. */
 function BlockTemplateList({ siteId, initial, canEdit, canUseCollection = false, findings: initialFindings = {} }: Props) {
   const t = useContentT();
+  const pt = usePackageWords();
   const [templates, setTemplates] = useState(initial);
   const [findings, setFindings] = useState(initialFindings);
   const [editing, setEditing] = useState<string | null>(null);
@@ -37,7 +39,7 @@ function BlockTemplateList({ siteId, initial, canEdit, canUseCollection = false,
     try {
       const res = await fetch(`${collectionApi(siteId)}/save`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: templateSaveKind(template), id: template.id }) });
       const body = await res.json().catch(() => null) as { entry?: { name?: string } } | null;
-      if (!res.ok || !body?.entry) { setMessage(packageApiError(body, res.status, 'Saving to the collection').message); return; }
+      if (!res.ok || !body?.entry) { setMessage(packageApiError(body, res.status, 'Saving to the collection', pt).message); return; }
       setSavedTo(body.entry.name ?? template.name);
     } catch (caught) {
       setMessage(caught instanceof Error ? caught.message : t('content.partials.block_templates.collection_failed'));
@@ -79,10 +81,10 @@ function BlockTemplateList({ siteId, initial, canEdit, canUseCollection = false,
       {template.preview
         ? <img className="gb-card__preview" src={template.preview} alt="" loading="lazy" />
         : <div className="gb-card__icon" aria-hidden="true">⧉</div>}
-      <h3 className="gb-card__title">{template.name}{templateKindLabel(template) && <span className="gb-card__kind">{templateKindLabel(template)}</span>}</h3>
+      <h3 className="gb-card__title">{template.name}{templateKindLabel(template) && <span className="gb-card__kind">{templateKindLabel(template, t)}</span>}</h3>
       {template.description && <p className="text-sm gb-card__meta">{template.description}</p>}
       <p className="text-sm gb-card__meta">{t('content.partials.block_templates.block_count', { count: template.blocks.length })} · <code className="inline-code">{template.id}</code></p>
-      {importedFromLabel(template) && <p className="text-sm muted gb-card__meta" title={template.imported_from?.author ? t('content.partials.block_templates.by_author', { author: template.imported_from.author }) : undefined}>{importedFromLabel(template)}</p>}
+      {importedFromLabel(template) && <p className="text-sm muted gb-card__meta" title={template.imported_from?.author ? t('content.partials.block_templates.by_author', { author: template.imported_from.author }) : undefined}>{importedFromLabel(template, t)}</p>}
       {findings[template.id]?.length ? <details className="text-sm gb-card__meta">
         <summary>{t('content.partials.design.count', { count: findings[template.id].length })}</summary>
         <TemplateDesignFindings siteId={siteId} template={template} findings={findings[template.id]} canEdit={canEdit}

@@ -4,6 +4,7 @@ import AppLayout from '../../../../../layouts/AppLayout.astro';
 import TemplateEditor from '../../../../../components/TemplateEditor.tsx';
 import { loadSiteContext } from '../../../../../lib/access';
 import { contentPage } from '../../../../../lib/content-labels';
+import { blockLabelTableFor } from '../../../../../i18n/block-label-table';
 import { getStore } from '../../../../../lib/datastore';
 import { templatePreviewPage } from '../../../../../lib/editor-preview-page';
 import { isolatedPreviewOrigin } from '../../../../../lib/preview-origin';
@@ -31,5 +32,5 @@ const globalBlockSummaries = (await vstore.partials(orgId, siteId, versionId)).f
 const i18n = contentPage(Astro);
 ---
 <AppLayout title={`${template.label} — ${i18n.t('content.templates.editor.page_title')} — ${site.name}`} siteId={siteId} bare>
-  <TemplateEditor labels={i18n.labels('templates', 'partials', 'editor', 'fields', 'publish', 'pages', 'taxonomies', 'collection')} globalBlocks={globalBlockSummaries} responsiveBreakpoints={templateSettings?.responsive_breakpoints} siteStyles={templateSettings?.styles ?? []} renderVersion={resolveRenderVersion(templateSettings?.render_version)} siteFonts={templateSettings?.fonts} siteColors={templateSettings?.colors} client:load siteId={siteId} template={template} preview={preview} previewOrigin={previewOrigin} />
+  <TemplateEditor labels={i18n.labels('templates', 'partials', 'editor', 'fields', 'publish', 'pages', 'taxonomies', 'collection')} globalBlocks={globalBlockSummaries} responsiveBreakpoints={templateSettings?.responsive_breakpoints} siteStyles={templateSettings?.styles ?? []} renderVersion={resolveRenderVersion(templateSettings?.render_version)} siteFonts={templateSettings?.fonts} siteColors={templateSettings?.colors} client:load siteId={siteId} template={template} preview={preview} previewOrigin={previewOrigin} blockLabels={blockLabelTableFor(i18n.language)} />
 </AppLayout>

@@ -14,14 +14,17 @@ import {
 } from './taxonomy-ui';
 import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 import { useContentT } from './content-i18n';
+import type { BlockLabelTable } from '../i18n/block-labels';
 
 // The block editor loads only when someone edits a term's page content.
 const TermBlocksEditor = lazy(() => import('./TermBlocksEditor'));
 
 interface InUsePage { page_id: string; title: string; working_copy?: boolean }
 
-export default function TaxonomyEditor({ siteId, taxonomyId, readOnly = false, categorySetting, onChanged, onDeleted }: {
+export default function TaxonomyEditor({ siteId, taxonomyId, readOnly = false, categorySetting, onChanged, onDeleted, blockLabels }: {
   siteId: string;
+  /** The built-in block types' words in the person's interface language, for a category's own blocks; English without it. */
+  blockLabels?: BlockLabelTable | null;
   taxonomyId: string;
   /** Viewers see the taxonomy without the buttons that change it. */
   readOnly?: boolean;
@@ -122,7 +125,7 @@ export default function TaxonomyEditor({ siteId, taxonomyId, readOnly = false, c
           onSave={patch => act(() => taxonomyRequest(termUrl(term), 'PATCH', patch), result => { setEditing(null); return `${t('content.taxonomies.editor.saved_term', { label: result.term.label })} ${redirectText(result.redirects)}`.trim(); }, term.id)}
           onCancel={() => setEditing(null)} />}
         {editingContent === term.id && <Suspense fallback={<p className="muted text-sm">{t('content.taxonomies.editor.loading_blocks')}</p>}>
-          <TermBlocksEditor siteId={siteId} termLabel={term.label} busy={busy}
+          <TermBlocksEditor siteId={siteId} termLabel={term.label} busy={busy} blockLabels={blockLabels}
             initial={{ blocks_before: term.blocks_before ?? [], blocks_after: term.blocks_after ?? [] }}
             previewHref={`/api/sites/${encodeURIComponent(siteId)}/preview/browse${archiveAddress(summary.archive_path, encodeURIComponent(term.slug))}`}
             onSave={blocks => act(() => taxonomyRequest(termUrl(term), 'PATCH', blocks), result => { setEditingContent(null); return t('content.taxonomies.editor.saved_content', { label: result.term.label }); }, term.id)}

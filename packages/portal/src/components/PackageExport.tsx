@@ -10,7 +10,9 @@ import {
   EXPORT_SECTIONS, downloadFilename, exportBody, exportProblems, fontGroups, fontsApply, initialExportDraft, withName,
   type ExportDraft, type ExportField, type ExportSection, type Exportable,
 } from './package-export-model';
-import { packageApiError, type PackageApiError } from './package-import-model';
+import { packageApiError, packageWords, type PackageApiError } from './package-import-model';
+import { words } from '../i18n/model-words';
+import { EXPORT_ENGLISH } from '../i18n/shared/export';
 import { clientTranslator, type Labels } from '../i18n/client';
 import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
 
@@ -43,6 +45,7 @@ export function saveBlob(blob: Blob, filename: string) {
 
 export default function PackageExport({ siteId, canEdit, isAdmin, language, initial, labels }: Props) {
   const t = clientTranslator(english, labels);
+  const pt = packageWords(labels);
   // The file ending is set as code inside the sentence.
   const [introBefore = '', introAfter = ''] = t('site.packages.export.intro').split('{file}');
   const api = `/api/sites/${encodeURIComponent(siteId)}/packages`;
@@ -62,7 +65,7 @@ export default function PackageExport({ siteId, canEdit, isAdmin, language, init
       .then(async response => {
         const body = await response.json().catch(() => null) as Exportable | { error?: string } | null;
         if (cancelled) return;
-        if (!response.ok || !body || !('block_templates' in body)) { setLoadError(packageApiError(body, response.status, 'Loading').message); return; }
+        if (!response.ok || !body || !('block_templates' in body)) { setLoadError(packageApiError(body, response.status, 'Loading', pt).message); return; }
         setExportable(body);
         setDraft(current => ({ ...current, demoMedia: body.media.filter(media => media.demo).map(media => media.id) }));
       })
@@ -77,7 +80,7 @@ export default function PackageExport({ siteId, canEdit, isAdmin, language, init
     </section>;
   }
 
-  const problems = exportProblems(draft, exportable, isAdmin);
+  const problems = exportProblems(draft, exportable, isAdmin, words(EXPORT_ENGLISH, labels));
   const show = (field: ExportField) => touched && problems[field];
   const set = (patch: Partial<ExportDraft>) => { setDraft(current => ({ ...current, ...patch })); setSaved(null); };
   const setMeta = (patch: Partial<ExportDraft['meta']>) => set({ meta: { ...draft.meta, ...patch } });
@@ -98,7 +101,7 @@ export default function PackageExport({ siteId, canEdit, isAdmin, language, init
       const response = await fetch(`${api}/export`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/vnd.typeroll.package+zip, application/json' }, body: JSON.stringify(exportBody(draft, exportable)) });
       if (!response.ok) {
         const body = await response.json().catch(() => null);
-        setError(packageApiError(body, response.status, 'The export'));
+        setError(packageApiError(body, response.status, 'The export', pt));
         return;
       }
       const filename = downloadFilename(response.headers.get('content-disposition'), draft.meta);

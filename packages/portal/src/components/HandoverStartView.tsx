@@ -12,6 +12,7 @@ import { handoverProgress, isHandoverPortalPath, type SiteHandover } from '@type
 import { OpenQuestions, type OpenQuestion } from './OpenQuestions';
 import { useContentLanguage, useContentT, withContentLabels } from './content-i18n';
 import { dateLocale } from './publish-words';
+import { useRecordWords } from './record-words';
 
 export interface HandoverPageLink { id: string; title: string; path?: string }
 
@@ -32,6 +33,7 @@ export interface HandoverStartViewProps {
 const editorHref = (siteId: string, pageId: string) => `/app/sites/${encodeURIComponent(siteId)}/pages/${encodeURIComponent(pageId)}`;
 
 function HandoverStart({ siteId, siteName, handover, startPage, pages, locked, openQuestions }: HandoverStartViewProps) {
+  const { t: recordsT } = useRecordWords();
   const t = useContentT();
   const progress = handoverProgress(handover);
   const items = handover.checklist ?? [];
@@ -62,7 +64,7 @@ function HandoverStart({ siteId, siteName, handover, startPage, pages, locked, o
               </ul>
             </div>
           ) : <div />}
-          {!!openQuestions?.questions.length && <OpenQuestions siteId={siteId} questions={openQuestions.questions} more={openQuestions.more} headingLevel={3} />}
+          {!!openQuestions?.questions.length && <OpenQuestions siteId={siteId} questions={openQuestions.questions} more={openQuestions.more} headingLevel={3} t={recordsT} />}
         </div>
       )}
       {pages.length > 0 && (

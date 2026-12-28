@@ -41,7 +41,7 @@ const sourceSites = (await accessDecisions().visibleOrganizationSites(session.us
 const siteLanguages = await Promise.all(activeSites.slice(0, 50).map(async site =>
   (await getStore().getDoc<SiteSettings>(paths.settings(orgId, site.id)).catch(fallBack('new/getDoc', null)))?.language ?? site.language));
 const suggestedLanguage = suggestedSiteLanguage({ siteLanguages, acceptLanguage: Astro.request.headers.get('accept-language') });
-const languageChoices = siteLanguageChoices(suggestedLanguage);
+const languageChoices = siteLanguageChoices(suggestedLanguage, language);
 const languageHelp = t('core.new_site.language_help');
 // The access group a new site joins (lib/access-provider/site-groups.ts), shown whenever an access provider is
 // bound and the person may create Sites in a group: a choice with more than one, otherwise the one it will be.
@@ -142,7 +142,7 @@ const sourcePackages = siteDesignAccess(access.permission, access.role)
         <label for="wp_url">{t('core.new_site.wp.url')}</label>
         <input id="wp_url" name="wp_url" type="url" required placeholder="https://oldsite.com" />
       </div>
-      {!importStorage.ready && <div role="status" id="migrate-unavailable" class="stack-sm"><p class="muted text-sm">{importStorage.message}</p><a class="btn btn--secondary" href={importStorage.settings_url}>{t('core.new_site.wp.storage')}</a></div>}
+      {!importStorage.ready && <div role="status" id="migrate-unavailable" class="stack-sm"><p class="muted text-sm">{t('core.shared.import_storage.required')}</p><a class="btn btn--secondary" href={importStorage.settings_url}>{t('core.new_site.wp.storage')}</a></div>}
       <button type="submit" class="btn" disabled={!importStorage.ready} aria-describedby={importStorage.ready ? undefined : 'migrate-unavailable'}>{t('core.new_site.wp.start')}</button>
       <p class="muted text-sm ns-busy-status" role="status" data-busy-status></p>
     </form>

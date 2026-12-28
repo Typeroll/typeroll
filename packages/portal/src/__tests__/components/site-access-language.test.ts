@@ -62,7 +62,7 @@ describe('the pages', () => {
       'handover.astro': ["t('site.handover.heading')", "around('site.handover.intro')", "labels={labelsFor(language, 'site.handover.', 'site.common.')}"],
       'owner-review.astro': ["t('site.owner_review.heading')", "t('site.owner_review.save')", 'data-words={JSON.stringify(words)}', 'words.settings_saved'],
       'api-keys.astro': ["t('site.api_keys.intro')", "t('site.api_keys.shared_note')", "labels={labelsFor(language, 'site.api_keys.', 'site.sharing.', 'site.common.', 'core.password_confirmation.', 'core.common.')}"],
-      'people.astro': ["t('site.people.heading')", "t('site.people.nobody_listed')", "labelsFor(language, 'site.people.', 'site.common.', 'core.content_choice.', 'core.common.')", 'labels={labels}', "labels={coreLabels(language, 'invitations', 'content_choice')}"],
+      'people.astro': ["t('site.people.heading')", "t('site.people.nobody_listed')", "labelsFor(language, 'site.people.', 'site.common.', 'core.content_choice.', 'core.common.', 'core.roles.')", 'labels={labels}', "labels={coreLabels(language, 'invitations', 'content_choice')}"],
       'people/[userId].astro': ["t('site.people.content_for', { name })", "labels={labelsFor(language, 'site.people.', 'site.common.')}"],
       'email.astro': ["t('site.email.heading')", "labels={labelsFor(language, 'site.email.')}", "labels={coreLabels(language, 'email_settings')}"],
       'integrations.astro': ["t('site.integrations.intro')", "labels={labelsFor(language, 'site.integrations.', 'site.conversions.', 'site.common.')}"],

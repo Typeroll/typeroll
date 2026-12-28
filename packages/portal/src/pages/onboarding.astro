@@ -60,7 +60,7 @@ const oidc = managed && isAccountSignInConfigured() ? oidcSignInConfig() : null;
 const signUpPath = oidc?.signUp && !session.orgId
   ? `/signup/provider?${new URLSearchParams({ ...siteMember ? { add: '1' } : {}, ...next ? { next } : {} })}`.replace(/\?$/, '')
   : null;
-const signUpError = oidc ? oauthErrorMessage(Astro.url.searchParams.get('error'), { provider: oidc.name, passwordSignIn: false }) : null;
+const signUpError = oidc ? oauthErrorMessage(Astro.url.searchParams.get('error'), { provider: oidc.name, passwordSignIn: false, t }) : null;
 const heading = session.orgId ? t('core.onboarding.heading_join') : otherOrganizations.length ? t('core.onboarding.heading_choose') : t('core.onboarding.heading_none');
 const [beforeEmail, afterEmail] = around(t(managed && !session.orgId && !otherOrganizations.length ? 'core.onboarding.signed_in_not_shared' : 'core.onboarding.signed_in_as'), 'address');
 const formLabels = coreLabels(language, 'onboarding.form');

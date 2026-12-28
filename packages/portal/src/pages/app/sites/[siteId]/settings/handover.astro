@@ -4,6 +4,7 @@ import { loadSiteContext } from '../../../../../lib/access';
 import { vstore } from '../../../../../lib/version-store';
 import HandoverEditor from '../../../../../components/HandoverEditor.tsx';
 import { OpenQuestions } from '../../../../../components/OpenQuestions.tsx';
+import { recordWordsFor } from '../../../../../components/site-records-model';
 import { openNotebookQuestions } from '../../../../../lib/notebook-open-questions';
 import '../../../../../components/SiteRecords.css';
 import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../lib/interface-language';
@@ -39,7 +40,7 @@ const openQuestions = await openNotebookQuestions({ orgId, siteId }, permission,
 
   <div class="handover-with-questions" style="max-width: 1180px;">
     <HandoverEditor client:load siteId={siteId} initial={settings?.handover ?? null} pages={pages} labels={labelsFor(language, 'site.handover.', 'site.common.')} />
-    <OpenQuestions siteId={siteId} questions={openQuestions.questions} more={openQuestions.more} />
+    <OpenQuestions siteId={siteId} questions={openQuestions.questions} more={openQuestions.more} t={recordWordsFor(t, language)} />
   </div>
 
   <p class="text-sm muted" style="margin-top: 1.5rem;">

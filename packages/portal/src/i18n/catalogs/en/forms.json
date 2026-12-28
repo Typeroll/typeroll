@@ -384,5 +384,9 @@
   "forms.workflows.option.staging": "staging",
   "forms.workflows.option.production": "production",
   "forms.workflows.option.false": "false",
-  "forms.workflows.option.true": "true"
+  "forms.workflows.option.true": "true",
+  "forms.defaults.new_field": "New field",
+  "forms.defaults.email_field": "Email",
+  "forms.defaults.notification_subject": "New submission — {name}",
+  "forms.defaults.notification_body": "You received a new submission."
 }

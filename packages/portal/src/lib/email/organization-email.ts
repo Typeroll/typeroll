@@ -7,6 +7,8 @@ import { buildConnector, EmailConnectorInputError, maskConnector } from './conne
 import { providerDescriptors, sendViaConnector } from './index';
 import { resolveSmtpHost, SmtpConfigError } from './providers/smtp';
 import { organizationEmailPath, emailSettingsRevision } from './configuration';
+import { translator } from '../../i18n';
+import { mailLanguage } from '../mail-language';
 
 export class OrganizationEmailError extends Error {
   constructor(message: string, readonly status = 400, readonly code?: string) { super(message); }
@@ -62,7 +64,9 @@ export async function testOrganizationEmail(orgId: string, to: unknown) {
   const account = await getStore().getDoc<OrganizationEmailSettings>(organizationEmailPath(orgId));
   if (!account?.email) throw new OrganizationEmailError('Configure an organization email account first');
   if ((await readOrganizationAccess(orgId)).own_smtp && account.email.type !== 'smtp') throw new OrganizationEmailError('Use your own SMTP account with free Cloud access');
-  const result = await sendViaConnector(account.email, { from: account.email.from, to, subject: 'Organization email test', text: 'This is a test of your organization email account in Typeroll.' });
+  // In the recipient's language, else that of the person testing (lib/mail-language.ts).
+  const t = translator(await mailLanguage({ recipientEmail: to }));
+  const result = await sendViaConnector(account.email, { from: account.email.from, to, subject: t('system.email.test.organization_subject'), text: t('system.email.test.organization_text') });
   if (!result.ok) throw new OrganizationEmailError('The test email could not be confirmed', 502);
   return { ok: true, id: result.id };
 }

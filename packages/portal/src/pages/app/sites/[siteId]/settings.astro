@@ -56,7 +56,7 @@ const scaleInput = (value: unknown): string => value && typeof value === 'object
 const settings = (await vstore.settings(orgId, siteId, versionId)) ?? defaultSiteSettings;
 const archived = isArchivedSite(site);
 const siteLanguage = settings.language || 'en';
-const languageChoices = siteLanguageChoices(siteLanguage);
+const languageChoices = siteLanguageChoices(siteLanguage, language);
 const render = renderVersionStatus(settings.render_version);
 const renderVersion = resolveRenderVersion(settings.render_version);
 // Same gate as POST /api/sites/{siteId}/render-version: design work.
@@ -104,8 +104,10 @@ const scriptWords = {
   descriptions: Object.fromEntries(SITE_SETTINGS_SECTIONS.map(item => [item.id, tk(`site.settings.section.${item.id}.description`)])),
 };
 const domainLabels = labelsFor(language, 'site.domains.', 'site.common.');
-const publishingLabels = labelsFor(language, 'core.common.', 'core.domains.', 'core.domain_guide.', 'core.domain_setup.', 'core.domain_status.', 'core.connection_menu.', 'core.cloudflare.', 'core.cloudflare_update.', 'core.hosting.', 'media.example.');
-const settingsLabels = labelsFor(language, 'site.settings.', 'site.common.');
+const publishingLabels = labelsFor(language, 'core.common.', 'core.domains.', 'core.domain_guide.', 'core.domain_setup.', 'core.domain_status.', 'core.connection_menu.', 'core.cloudflare.', 'core.cloudflare_update.', 'core.hosting.', 'core.domain_onboarding.', 'media.example.');
+// The words of the Advanced section's scripts (archive, transfer, delete); English is in the scripts themselves.
+const scriptLabels = (prefix: string) => language === 'en' ? undefined : JSON.stringify(labelsFor(language, prefix));
+const settingsLabels = labelsFor(language, 'site.settings.', 'site.common.', 'site.shared.fonts.');
 ---
 <AppLayout title={t('site.settings.page_title', { site: site.name })} siteId={siteId}>
   <div class="app-header">
@@ -714,7 +716,7 @@ const settingsLabels = labelsFor(language, 'site.settings.', 'site.common.');
           {site.lifecycle?.reason && (
             <p class="muted text-sm" style="margin: 0; font-style: italic;">{site.lifecycle.reason}</p>
           )}
-          <form method="POST" action={`/api/sites/${siteId}/lifecycle`} class="stack" data-site-lifecycle="restore" data-site-id={siteId}>
+          <form method="POST" action={`/api/sites/${siteId}/lifecycle`} class="stack" data-site-lifecycle="restore" data-labels={scriptLabels('site.shared.lifecycle.')} data-site-id={siteId}>
             <input type="hidden" name="action" value="restore" />
             <div><button type="submit" class="btn">{t('site.settings.lifecycle.restore')}</button></div>
             <p class="text-sm lifecycle-status" role="status" data-lifecycle-status hidden></p>
@@ -726,7 +728,7 @@ const settingsLabels = labelsFor(language, 'site.settings.', 'site.common.');
           {domainBlocksArchiving ? (
             <p class="muted text-sm" style="margin: 0;">{t('site.settings.lifecycle.domain_blocks', { domain: site.domain ?? '' })}{site.publishing_mode !== 'hosted' && <Fragment set:html={t('site.settings.lifecycle.domain_release', { url: esc(`/app/sites/${siteId}/settings?section=publishing`) })} />}</p>
           ) : (
-            <form method="POST" action={`/api/sites/${siteId}/lifecycle`} class="stack" data-site-lifecycle="archive" data-site-id={siteId}
+            <form method="POST" action={`/api/sites/${siteId}/lifecycle`} class="stack" data-site-lifecycle="archive" data-labels={scriptLabels('site.shared.lifecycle.')} data-site-id={siteId}
               data-confirm-dialog="archive-confirm" data-confirm-text={t('site.settings.lifecycle.confirm_text', { site: site.name })}>
               <input type="hidden" name="action" value="archive" />
               <label class="text-sm" for="archive-reason">{t('site.settings.lifecycle.reason')}</label>
@@ -751,7 +753,7 @@ const settingsLabels = labelsFor(language, 'site.settings.', 'site.common.');
   </div>
 
   {canDeleteSite && <div data-settings-section="advanced" hidden={section !== 'advanced'} style="max-width: 720px; margin-top: 1rem;">
-    <div class="card stack" data-site-transfer data-transfer-url={`/api/sites/${siteId}/transfer`}>
+    <div class="card stack" data-site-transfer data-labels={scriptLabels('site.shared.transfer.')} data-transfer-url={`/api/sites/${siteId}/transfer`}>
       <h2 style="font-size: 1.125rem; margin: 0;">{t('site.settings.transfer.title')}</h2>
       <p class="muted text-sm" style="margin: 0;">
         {t('site.settings.transfer.intro', { site: site.name })}
@@ -783,7 +785,7 @@ const settingsLabels = labelsFor(language, 'site.settings.', 'site.common.');
   </div>}
 
   {canDeleteSite && <div data-settings-section="advanced" hidden={section !== 'advanced'} style="max-width: 720px; margin-top: 1rem;">
-    <div class="card stack" data-site-deletion data-deletion-url={`/api/sites/${siteId}/deletion`}>
+    <div class="card stack" data-site-deletion data-labels={scriptLabels('site.shared.deletion.')} data-deletion-url={`/api/sites/${siteId}/deletion`}>
       <h2 style="font-size: 1.125rem; margin: 0;">{t('site.settings.deletion.title')}</h2>
       <p class="muted text-sm" style="margin: 0;">{archived ? t('site.settings.deletion.intro_archived', { site: site.name }) : t('site.settings.deletion.intro', { site: site.name })}</p>
       <div><button type="button" class="btn btn--danger" data-deletion-open>{t('site.settings.deletion.open')}</button></div>

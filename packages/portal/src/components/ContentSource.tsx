@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { MAX_PER_REQUEST, type ContentSourceView, type SourceFieldView, type SourceProposalView, type SourceResult } from '../lib/app-content/view';
 import { dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
-import { visibilityShort, visibleTime } from '../lib/visibility';
+import { visibilityShort, visibilityTranslator, visibleTime, type VisibilityTranslator } from '../lib/visibility';
 import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
 import { clientTranslator, type ClientTranslator, type Labels } from '../i18n/client';
 import './AppPages.css';
@@ -22,7 +22,10 @@ export default function ContentSource({ siteId, initial, labels }: { siteId: str
   const [view, setView] = useState(initial), [busy, setBusy] = useState<Action | null>(null), [error, setError] = useState('');
   const [results, setResults] = useState<SourceResult[] | null>(null), [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
   const [local, setLocal] = useState(false), feedback = useRef<HTMLDivElement>(null), started = useRef(false);
-  const when = (iso: string) => local ? visibleTime(iso) : iso.slice(0, 16).replace('T', ' ');
+  // What visitors see, in the reader's language when the page's labels hold those words (`system.visibility.`).
+  const locale = labels && labels.language !== 'en' ? labels.language : undefined;
+  const seen = { t: visibilityTranslator(labels), time: (iso: string) => visibleTime(iso, locale) };
+  const when = (iso: string) => local ? visibleTime(iso, locale) : iso.slice(0, 16).replace('T', ' ');
 
   async function request(action: Action, body?: object): Promise<ContentSourceView> {
     let response: Response;
@@ -78,7 +81,7 @@ export default function ContentSource({ siteId, initial, labels }: { siteId: str
     <div ref={feedback} tabIndex={-1} aria-live="polite" className="app-page__section" data-source-feedback>
       {error && <p className="app-page__problem">{error}</p>}
       {!error && view.problem && <p className="app-page__problem"><strong>{view.problem.message}</strong> {view.problem.what_to_do}</p>}
-      {ok.length > 0 && <div className="app-page__done"><strong>{summary(ok, t)}</strong>{shown(ok).length > 0 && <ul>{shown(ok).map(text => <li key={text}>{text}</li>)}</ul>}</div>}
+      {ok.length > 0 && <div className="app-page__done"><strong>{summary(ok, t)}</strong>{shown(ok, seen).length > 0 && <ul>{shown(ok, seen).map(text => <li key={text}>{text}</li>)}</ul>}</div>}
       {failed.length > 0 && <div className="app-page__problem"><strong>{t('site.sources.not_done', { count: failed.length })}</strong><ul>{failed.map((result, index) => <li key={index}>“{result.title}”: {result.message}{result.needs?.length ? <> <button type="button" className="btn btn--secondary btn--sm" disabled={locked} aria-label={t('site.sources.show_named', { names: listed([...result.needs.map(need => need.title), result.title]) })} onClick={() => void run('show', [{ record_ids: [...result.needs!.map(need => need.record_id), result.record_id] }])}>{result.needs.length === 1 ? t('site.sources.show_both') : t('site.sources.show_all', { count: result.needs.length + 1 })}</button></> : null}</li>)}</ul></div>}
       {toCheck.length > 0 && <div className="app-page__warnings"><strong>{t('site.sources.worth_a_look')}</strong><ul>{toCheck.map(text => <li key={text}>{text}</li>)}</ul></div>}
       {results && !results.length && !view.problem && !error && <p className="app-page__done">{changed.length || of('question').length ? t('site.sources.fetched_changes') : t('site.sources.fetched_nothing')}</p>}
@@ -159,9 +162,9 @@ function summary(results: SourceResult[], t: ClientTranslator): string {
   return `${words.flatMap(result => { const n = results.filter(entry => entry.result === result).length; return n ? [t(`site.sources.result.${result}`, { count: n })] : []; }).join(', ')}.`;
 }
 /** What visitors see now, once per answer: a list may update at once, a page waits for a publication. */
-function shown(results: SourceResult[]): string[] {
+function shown(results: SourceResult[], words: { t: VisibilityTranslator; time: (iso: string) => string }): string[] {
   const texts = new Map<string, number>();
-  for (const { result, visibility } of results) if (visibility && (result === 'shown' || (result === 'updated' && visibility.record.status === 'published'))) { const text = visibilityShort(visibility, visibleTime); texts.set(text, (texts.get(text) ?? 0) + 1); }
+  for (const { result, visibility } of results) if (visibility && (result === 'shown' || (result === 'updated' && visibility.record.status === 'published'))) { const text = visibilityShort(visibility, words.time, words.t); texts.set(text, (texts.get(text) ?? 0) + 1); }
   return [...texts].map(([text, n]) => texts.size > 1 ? `${n}: ${text}` : text);
 }
 

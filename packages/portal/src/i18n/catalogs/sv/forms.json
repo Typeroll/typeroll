@@ -385,5 +385,9 @@
   "forms.workflows.option.staging": "staging",
   "forms.workflows.option.production": "produktion",
   "forms.workflows.option.false": "nej",
-  "forms.workflows.option.true": "ja"
+  "forms.workflows.option.true": "ja",
+  "forms.defaults.new_field": "Nytt fält",
+  "forms.defaults.email_field": "E-post",
+  "forms.defaults.notification_subject": "Nytt svar — {name}",
+  "forms.defaults.notification_body": "Du har fått ett nytt svar."
 }

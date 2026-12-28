@@ -3,6 +3,7 @@ import AppLayout from '../../../../../layouts/AppLayout.astro';
 import BlockTypeManager from '../../../../../components/BlockTypeManager.tsx';
 import { loadSiteContext } from '../../../../../lib/access';
 import { contentPage } from '../../../../../lib/content-labels';
+import { blockLabelTableFor } from '../../../../../i18n/block-label-table';
 import { vstore } from '../../../../../lib/version-store';
 import { resolveRenderVersion } from '@typeroll/shared';
 
@@ -24,7 +25,7 @@ const t = i18n.t;
 ---
 <AppLayout title={`${t('content.block_types.manager.title')} — ${site.name}`} siteId={siteId}>
   {canWrite ? (
-    <BlockTypeManager client:load labels={i18n.labels('block_types', 'editor', 'fields', 'partials', 'publish', 'pages', 'taxonomies', 'collection')} siteId={siteId} siteStyles={settings?.styles ?? []} renderVersion={resolveRenderVersion(settings?.render_version)} globalBlocks={globalBlocks} />
+    <BlockTypeManager client:load labels={i18n.labels('block_types', 'editor', 'fields', 'partials', 'publish', 'pages', 'taxonomies', 'collection')} siteId={siteId} siteStyles={settings?.styles ?? []} renderVersion={resolveRenderVersion(settings?.render_version)} globalBlocks={globalBlocks} blockLabels={blockLabelTableFor(i18n.language)} />
   ) : (
     <section class="block-types-denied" aria-labelledby="block-types-denied-title">
       <h1 id="block-types-denied-title">{t('content.block_types.manager.title')}</h1>

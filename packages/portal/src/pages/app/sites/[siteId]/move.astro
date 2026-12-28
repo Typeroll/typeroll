@@ -34,5 +34,5 @@ const organizations: ManagedOrganization[] = await Promise.all(managed.slice(0, 
       <h1>{t('site.move.heading', { site: site.name })}</h1>
     </div>
   </div>
-  <SiteMoveProposal client:load siteId={site.id} domain={domain} organizations={organizations} labels={labelsFor(language, 'site.move.', 'site.common.')} />
+  <SiteMoveProposal client:load siteId={site.id} domain={domain} organizations={organizations} labels={labelsFor(language, 'site.move.', 'site.common.', 'site.shared.transfer.')} />
 </AppLayout>

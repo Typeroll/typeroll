@@ -4,6 +4,8 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import english from '../i18n/catalogs/en/site.json' with { type: 'json' };
+import { words } from '../i18n/model-words';
+import { FONTS_ENGLISH } from '../i18n/shared/fonts';
 import { clientTranslator, type Labels } from '../i18n/client';
 import { FONT_PLAN_RENDER_VERSION, type FontService, type SiteSettings } from '@typeroll/shared';
 import FontPicker from './FontPicker';
@@ -49,7 +51,7 @@ export default function SiteFontSettings({ siteId, fonts, language, renderVersio
   async function add() {
     setServiceError('');
     setServiceNotice('');
-    const parsed = parseServiceInput(serviceInput);
+    const parsed = parseServiceInput(serviceInput, words(FONTS_ENGLISH, labels));
     if ('error' in parsed) { setServiceError(parsed.error); return; }
     setAdding(true);
     try {

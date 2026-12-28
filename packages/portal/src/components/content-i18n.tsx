@@ -8,6 +8,7 @@ import { createContext, createElement, useContext, useMemo, type ComponentType, 
 import type { InterfaceLanguage } from '@typeroll/shared';
 import english from '../i18n/catalogs/en/content.json' with { type: 'json' };
 import { clientTranslator, type ClientTranslator, type Labels } from '../i18n/client';
+import { SharedLabels } from '../i18n/model-words';
 
 type CatalogKey = keyof typeof english;
 /** A key of the content catalog; a plural text is asked for by its base key (`key.one` / `key.other`). */
@@ -27,7 +28,8 @@ const Context = createContext<{ t: ContentT; language: InterfaceLanguage }>({ t:
 
 export function ContentLabelsProvider({ labels, children }: { labels?: Labels | null; children?: ReactNode }) {
   const value = useMemo(() => ({ t: contentTranslator(labels), language: labels?.language ?? 'en' as InterfaceLanguage }), [labels]);
-  return createElement(Context.Provider, { value }, children);
+  // The raw labels too, for shared components under this one that read words of another area (i18n/model-words).
+  return createElement(SharedLabels.Provider, { value: labels ?? null }, createElement(Context.Provider, { value }, children));
 }
 
 /** The content area's translator inside a mounted component. */

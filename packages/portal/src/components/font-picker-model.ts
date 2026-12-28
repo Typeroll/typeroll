@@ -31,6 +31,8 @@ export interface FontOption {
 }
 
 import { englishMediaWords, type MediaTranslator } from '../lib/media/media-words';
+import { words, type Words } from '../i18n/model-words';
+import { FONTS_ENGLISH } from '../i18n/shared/fonts';
 
 export const SYSTEM_FAMILY = 'system';
 /** A role's or a category's name in the person's language; the constants below are the English ones. */
@@ -368,18 +370,18 @@ export type ServiceRequest = { provider: 'adobe'; kit: string } | { provider: 'b
  * project ID (or its use.typekit.net stylesheet), or a Bunny Fonts or
  * Fontshare stylesheet URL.
  */
-export function parseServiceInput(input: string): { request: ServiceRequest } | { error: string } {
+export function parseServiceInput(input: string, t: Words<typeof FONTS_ENGLISH> = words(FONTS_ENGLISH)): { request: ServiceRequest } | { error: string } {
   const value = input.trim();
-  if (!value) return { error: 'Enter an Adobe Fonts web project ID or a stylesheet URL.' };
+  if (!value) return { error: t('site.shared.fonts.service_required') };
   const typekit = /^https:\/\/use\.typekit\.net\/([a-z0-9]+)\.css$/i.exec(value);
   const kit = (typekit?.[1] ?? value).toLowerCase();
   if (typekit || ADOBE_KIT_PATTERN.test(value)) {
-    return ADOBE_KIT_PATTERN.test(kit) ? { request: { provider: 'adobe', kit } } : { error: 'An Adobe Fonts web project ID has 5–12 lowercase letters and digits.' };
+    return ADOBE_KIT_PATTERN.test(kit) ? { request: { provider: 'adobe', kit } } : { error: t('site.shared.fonts.kit_invalid') };
   }
   const provider = fontServiceProvider(value);
   if (provider) return { request: { provider, url: value } };
-  if (/^https?:\/\//i.test(value)) return { error: 'Use a stylesheet from https://fonts.bunny.net/css or https://api.fontshare.com/v2/css, or an Adobe Fonts web project ID.' };
-  return { error: 'An Adobe Fonts web project ID has 5–12 lowercase letters and digits, such as abc1def.' };
+  if (/^https?:\/\//i.test(value)) return { error: t('site.shared.fonts.url_unsupported') };
+  return { error: t('site.shared.fonts.kit_example') };
 }
 
 export const serviceKey = (service: ServiceRequest | FontService) => service.provider === 'adobe' ? `adobe:${service.kit}` : `${service.provider}:${service.url}`;

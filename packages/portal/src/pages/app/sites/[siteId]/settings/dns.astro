@@ -10,6 +10,7 @@ import SiteDnsRecords from '../../../../../components/SiteDnsRecords.tsx';
 import '../../../../../styles/site-dns.css';
 import { LANGUAGE_COOKIE, requestedInterfaceLanguage } from '../../../../../lib/interface-language';
 import { translator } from '../../../../../i18n';
+import { coreLabelsFor } from '../../../../../i18n/core';
 
 Astro.response.headers.set('Cache-Control', 'no-store');
 const ctx = await loadSiteContext(Astro);
@@ -34,7 +35,7 @@ const intro = around('site.dns.intro');
   </div>
 
   <div class="site-dns-page">
-    <SiteDnsRecords client:load siteId={siteId} siteName={site.name} level={level} canConfigure={canConfigure} />
+    <SiteDnsRecords client:load siteId={siteId} siteName={site.name} level={level} canConfigure={canConfigure} labels={coreLabelsFor(language, 'SiteDnsRecords')} />
   </div>
 
   <p class="text-sm muted" style="margin-top: 1.5rem;">
