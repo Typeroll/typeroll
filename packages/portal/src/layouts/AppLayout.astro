@@ -27,6 +27,9 @@ import VersionPicker from '../components/VersionPicker.tsx';
 import Icon from '../components/Icon.astro';
 import { canUseAiChat, AI_SETTINGS_PATH } from '../lib/ai/organization-ai';
 import { siteDesignAccess } from '../lib/member-role';
+import { INTERFACE_LANGUAGES, INTERFACE_LANGUAGE_NAMES } from '@typeroll/shared';
+import { pageInterfaceLanguage } from '../lib/interface-language';
+import { translator } from '../i18n';
 
 interface Props {
   title?: string;
@@ -54,6 +57,9 @@ const { title = 'Typeroll', siteId, accessSiteId, bare = false, preloaded } = As
 
 const session = await getSession(Astro.cookies);
 if (!session) return Astro.redirect('/login');
+// The person's own interface language; a Site's language is for its visitors.
+const language = await pageInterfaceLanguage(Astro, session.userId);
+const t = translator(language);
 // A person without an organization reaches the app only as a site member
 // (middleware lets them through to /app and their sites). They never see the
 // owning organization's navigation, members, keys or settings.
@@ -179,42 +185,42 @@ const siteLink = (path: string, label: string, icon: string, extra: Partial<Side
   ({ href: `${sitePath}${path}`, label, icon, active: isActive(`${sitePath}${path}`), ...extra });
 const siteNavigation: SidebarGroup[] = siteId ? [
   { id: 'site', links: [
-    siteLink('', 'Overview', 'LayoutDashboard', { active: isActive(sitePath, true) }),
-    ...(aiChatEnabled ? [siteLink('/ai', 'AI Chat', 'Sparkles', { accent: true })] : []),
+    siteLink('', t('nav.overview'), 'LayoutDashboard', { active: isActive(sitePath, true) }),
+    ...(aiChatEnabled ? [siteLink('/ai', t('nav.ai_chat'), 'Sparkles', { accent: true })] : []),
   ] },
-  { id: 'content', label: 'Content', links: [
-    siteLink('/pages', 'Pages', 'FileText', { active: isActive(`${sitePath}/pages`) || isActive(`${sitePath}/content-types`) }),
-    siteLink('/media', 'Media', 'Image'),
-    siteLink('/forms', 'Forms', 'Inbox'),
-    siteLink('/menus', 'Menus', 'ListTree'),
-    siteLink('/taxonomies', 'Categories and tags', 'Tags'),
-    siteLink('/site-fields', 'Site fields', 'SlidersHorizontal'),
-    siteLink('/snippets', 'Snippets', 'Radio'),
-    ...(showApps && !activeSiteMember ? [siteLink('/workflows', 'Workflows', 'Workflow')] : []),
+  { id: 'content', label: t('nav.group.content'), links: [
+    siteLink('/pages', t('nav.pages'), 'FileText', { active: isActive(`${sitePath}/pages`) || isActive(`${sitePath}/content-types`) }),
+    siteLink('/media', t('nav.media'), 'Image'),
+    siteLink('/forms', t('nav.forms'), 'Inbox'),
+    siteLink('/menus', t('nav.menus'), 'ListTree'),
+    siteLink('/taxonomies', t('nav.taxonomies'), 'Tags'),
+    siteLink('/site-fields', t('nav.site_fields'), 'SlidersHorizontal'),
+    siteLink('/snippets', t('nav.snippets'), 'Radio'),
+    ...(showApps && !activeSiteMember ? [siteLink('/workflows', t('nav.workflows'), 'Workflow')] : []),
   ] },
-  { id: 'design', label: 'Design', links: [
-    siteLink('/templates', 'Page templates', 'FileSymlink'),
-    siteLink('/partials', 'Global blocks', 'Component'),
-    siteLink('/blocks', 'Block types', 'Box'),
-    siteLink('/fonts', 'Fonts', 'Type'),
-    siteLink('/styles', 'Styles', 'Palette'),
-    ...(activeSiteMember ? [] : [siteLink('/packages', 'Packages', 'Package')]),
-    ...(canUseCollection ? [siteLink('/collection', 'Collection', 'Library')] : []),
+  { id: 'design', label: t('nav.group.design'), links: [
+    siteLink('/templates', t('nav.templates'), 'FileSymlink'),
+    siteLink('/partials', t('nav.partials'), 'Component'),
+    siteLink('/blocks', t('nav.blocks'), 'Box'),
+    siteLink('/fonts', t('nav.fonts'), 'Type'),
+    siteLink('/styles', t('nav.styles'), 'Palette'),
+    ...(activeSiteMember ? [] : [siteLink('/packages', t('nav.packages'), 'Package')]),
+    ...(canUseCollection ? [siteLink('/collection', t('nav.collection'), 'Library')] : []),
   ] },
-  { id: 'website', label: 'Website', links: [
-    siteLink('/settings', 'Site settings', 'Settings', {
+  { id: 'website', label: t('nav.group.website'), links: [
+    siteLink('/settings', t('nav.site_settings'), 'Settings', {
       active: !onPublishingSection && isActive(settingsPath) && !isActive(`${settingsPath}/extensions`) && !(canManageSitePeople && isActive(`${settingsPath}/people`)),
       settingsNav: 'settings',
     }),
-    siteLink('/settings?section=publishing', 'Publishing', 'Globe', { active: onPublishingSection, settingsNav: 'publishing' }),
-    ...(canManageSitePeople ? [siteLink('/settings/people', 'People', 'Users')] : []),
+    siteLink('/settings?section=publishing', t('nav.publishing'), 'Globe', { active: onPublishingSection, settingsNav: 'publishing' }),
+    ...(canManageSitePeople ? [siteLink('/settings/people', t('nav.people'), 'Users')] : []),
     // Everyone with access to the Site reads the notebook, viewers too.
-    siteLink('/notebook', 'Notebook', 'NotebookPen'),
-    siteLink('/redirects', 'Redirects', 'ArrowRightLeft'),
-    ...(activeSiteMember ? [] : [siteLink('/migration', 'Migration', 'ArrowDownToLine')]),
-    ...(analyticsEnabled ? [siteLink('/insights', 'Insights', 'ChartLine')] : []),
+    siteLink('/notebook', t('nav.notebook'), 'NotebookPen'),
+    siteLink('/redirects', t('nav.redirects'), 'ArrowRightLeft'),
+    ...(activeSiteMember ? [] : [siteLink('/migration', t('nav.migration'), 'ArrowDownToLine')]),
+    ...(analyticsEnabled ? [siteLink('/insights', t('nav.insights'), 'ChartLine')] : []),
     ...extensionNavItems.map(({ installationId, page }) => siteLink(`/extensions/${installationId}/${page.id}`, page.label, 'AppWindow')),
-    ...(showApps && activePermission === 'admin' ? [siteLink('/settings/extensions', 'Extensions', 'PlugZap')] : []),
+    ...(showApps && activePermission === 'admin' ? [siteLink('/settings/extensions', t('nav.extensions'), 'PlugZap')] : []),
   ] },
 ] : [];
 
@@ -228,7 +234,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
   .join('') || 'U';
 ---
 <!doctype html>
-<html lang="en">
+<html lang={language}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -252,7 +258,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
       <button
         type="button"
         class="app-shell__mobile-bar-toggle"
-        aria-label="Open navigation"
+        aria-label={t('nav.open')}
         aria-expanded="false"
         aria-controls="app-sidebar"
         data-shell-toggle
@@ -267,11 +273,11 @@ const initials = (session.displayName ?? session.email ?? 'U')
         <div class="app-sidebar__scroll" data-scroll-fade>
         <div class="app-sidebar__top">
           <div class="app-sidebar__brand-row">
-            <a href="/app" class="app-sidebar__brand" aria-label="Typeroll — go to dashboard">
+            <a href="/app" class="app-sidebar__brand" aria-label={t('nav.brand')}>
               <img src="/brand/typeroll-main-white.svg" alt="Typeroll" width="248" height="54" />
             </a>
             {/* Only in the phone and tablet drawer, which otherwise closes only by tapping outside it. */}
-            <button type="button" class="app-sidebar__close" aria-label="Close navigation" data-shell-close>
+            <button type="button" class="app-sidebar__close" aria-label={t('nav.close')} data-shell-close>
               <Icon name="X" />
             </button>
           </div>
@@ -295,7 +301,7 @@ const initials = (session.displayName ?? session.email ?? 'U')
           {siteId && <VersionPicker client:load siteId={siteId} versions={siteVersions} currentVersionId={currentVersionId} canManage={!!activeContext && requirePermission(activeContext, 'admin').ok} />}
         </div>
 
-        <nav class="app-sidebar__nav" aria-label="Main navigation" data-scroll-fade>
+        <nav class="app-sidebar__nav" aria-label={t('nav.main')} data-scroll-fade>
           {siteNavigation.map((group) => (
             <div class="app-sidebar__section" role={group.label ? 'group' : undefined} aria-labelledby={group.label ? `sidebar-group-${group.id}` : undefined} data-sidebar-group={group.id}>
               {group.label && <div class="app-sidebar__section-label" id={`sidebar-group-${group.id}`}>{group.label}</div>}
@@ -315,52 +321,52 @@ const initials = (session.displayName ?? session.email ?? 'U')
 
           {!siteId && (
             <div class="app-sidebar__section">
-              <div class="app-sidebar__section-label">Overview</div>
+              <div class="app-sidebar__section-label">{t('nav.overview')}</div>
               <a href="/app" class:list={["app-sidebar__link", isActive('/app', true) && "app-sidebar__link--active"]}>
                 <span class="app-sidebar__link-icon" aria-hidden><Icon name="LayoutDashboard" /></span>
-                <span>Dashboard</span>
+                <span>{t('nav.dashboard')}</span>
               </a>
               {!siteOnly && <a href="/app/sites/new" class:list={["app-sidebar__link", isActive('/app/sites/new', true) && "app-sidebar__link--active"]}>
                 <span class="app-sidebar__link-icon" aria-hidden><Icon name="Plus" /></span>
-                <span>New site</span>
+                <span>{t('nav.new_site')}</span>
               </a>}
             </div>
           )}
 
           <div class="app-sidebar__section" role="group" aria-labelledby="sidebar-group-account" data-sidebar-group="account">
-            <div class="app-sidebar__section-label" id="sidebar-group-account">Account</div>
+            <div class="app-sidebar__section-label" id="sidebar-group-account">{t('nav.group.account')}</div>
             {!siteOnly && <a href="/app/settings" class:list={["app-sidebar__link", isActive('/app/settings', true) && "app-sidebar__link--active"]}>
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="User" /></span>
-              <span>Account</span>
+              <span>{t('nav.account')}</span>
             </a>}
             {!siteOnly && <a href="/app/settings/members" class:list={["app-sidebar__link", isActive('/app/settings/members', true) && "app-sidebar__link--active"]}>
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="Users" /></span>
-              <span>Members</span>
+              <span>{t('nav.members')}</span>
             </a>}
             {canManageOrganizationPeople && <a href="/app/settings/people" class:list={["app-sidebar__link", isActive('/app/settings/people', true) && "app-sidebar__link--active"]}>
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="UserCheck" /></span>
-              <span>Site access</span>
+              <span>{t('nav.site_access')}</span>
             </a>}
             {canManageOrganizationPeople && <a href="/app/settings/transfers" class:list={["app-sidebar__link", isActive('/app/settings/transfers', true) && "app-sidebar__link--active"]}>
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="ArrowLeftRight" /></span>
-              <span>Site transfers</span>
+              <span>{t('nav.site_transfers')}</span>
             </a>}
             {!siteOnly && serviceAccess && serviceAccess.state !== 'unrestricted' && <a href="/app/settings/access" class:list={["app-sidebar__link", isActive('/app/settings/access', true) && "app-sidebar__link--active"]}>
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="ShieldCheck" /></span>
-              <span>Organization access</span>
+              <span>{t('nav.organization_access')}</span>
             </a>}
             {/* The organization's publishing accounts; a site's own addresses are under Website → Publishing. */}
             {canManagePublishing && <a href="/app/settings/publishing" class:list={["app-sidebar__link", isActive('/app/settings/publishing', true) && "app-sidebar__link--active"]}>
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="Cloud" /></span>
-              <span>Publishing</span>
+              <span>{t('nav.publishing')}</span>
             </a>}
             {canManagePublishing && <a href="/app/settings/dns" class:list={["app-sidebar__link", isActive('/app/settings/dns', true) && "app-sidebar__link--active"]}>
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="Globe" /></span>
-              <span>Site DNS</span>
+              <span>{t('nav.site_dns')}</span>
             </a>}
             {canManagePublishing && <a href={AI_SETTINGS_PATH} class:list={["app-sidebar__link", isActive(AI_SETTINGS_PATH, true) && "app-sidebar__link--active"]}>
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="Sparkles" /></span>
-              <span>AI assistant</span>
+              <span>{t('nav.ai_assistant')}</span>
             </a>}
             {/* Direct shortcut to the hosted-MCP / agent-connector keys.
                Was previously a button on /app/settings reachable only after
@@ -369,19 +375,19 @@ const initials = (session.displayName ?? session.email ?? 'U')
                can't find it — this top-level link saves the scroll. */}
             <a href="/app/settings/ai-connections" class:list={["app-sidebar__link", isActive('/app/settings/ai-connections', true) && "app-sidebar__link--active"]}>
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="Cable" /></span>
-              <span>AI connections</span>
+              <span>{t('nav.ai_connections')}</span>
             </a>
             {!siteOnly && <a href="/app/settings/api-keys" class:list={["app-sidebar__link", isActive('/app/settings/api-keys', true) && "app-sidebar__link--active"]}>
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="KeyRound" /></span>
-              <span>API keys</span>
+              <span>{t('nav.api_keys')}</span>
             </a>}
             {!siteOnly && <a href="/app/developer" class:list={["app-sidebar__link", isActive('/app/developer') && "app-sidebar__link--active"]}>
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="CodeXml" /></span>
-              <span>Developer</span>
+              <span>{t('nav.developer')}</span>
             </a>}
             {siteOnly && <a href="/onboarding?add=1" class="app-sidebar__link">
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="Plus" /></span>
-              <span>{externalAccessActive() ? 'Join an organization' : 'Create an organization'}</span>
+              <span>{t(externalAccessActive() ? 'nav.join_organization' : 'nav.create_organization')}</span>
             </a>}
 
           </div>
@@ -393,17 +399,25 @@ const initials = (session.displayName ?? session.email ?? 'U')
            scrolling the list does not land on it. */}
         <div class="app-sidebar__footer">
           {/* The person's own account; the organization's settings are in the navigation above. */}
-          <a href="/app/settings/account" class="app-sidebar__user" aria-label="Your account">
+          <a href="/app/settings/account" class="app-sidebar__user" aria-label={t('nav.your_account')}>
             <div class="app-sidebar__avatar" aria-hidden>{initials}</div>
             <div class="app-sidebar__user-meta">
-              <div class="app-sidebar__user-name">{session.displayName ?? 'Account'}</div>
+              <div class="app-sidebar__user-name">{session.displayName ?? t('nav.account')}</div>
               <div class="app-sidebar__user-email">{session.email}</div>
             </div>
           </a>
+          {/* The person's own language for the portal, next to their account. */}
+          <label class="app-sidebar__language">
+            <span class="app-sidebar__link-icon" aria-hidden><Icon name="Languages" /></span>
+            <span class="app-sidebar__language-label">{t('language.label')}</span>
+            <select data-interface-language aria-label={t('language.label')}>
+              {INTERFACE_LANGUAGES.map((code) => <option value={code} selected={code === language} lang={code}>{INTERFACE_LANGUAGE_NAMES[code]}</option>)}
+            </select>
+          </label>
           <form method="POST" action="/api/auth/logout" class="app-sidebar__signout-form">
             <button type="submit" class="app-sidebar__link app-sidebar__link--button">
               <span class="app-sidebar__link-icon" aria-hidden><Icon name="LogOut" /></span>
-              <span>Sign out</span>
+              <span>{t('nav.sign_out')}</span>
             </button>
           </form>
         </div>
@@ -951,6 +965,25 @@ const initials = (session.displayName ?? session.email ?? 'U')
         gap: 2px;
       }
       .app-sidebar__signout-form { display: block; }
+      .app-sidebar__language {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 6px 8px;
+        color: var(--sb-text, inherit);
+        font-size: 14px;
+      }
+      .app-sidebar__language-label { flex: 1; min-width: 0; }
+      .app-sidebar__language select {
+        max-width: 55%;
+        padding: 4px 6px;
+        border: 1px solid var(--sb-border);
+        border-radius: 6px;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+      }
+      .app-sidebar__language select option { color: initial; }
 
       .app-sidebar__link {
         position: relative;
@@ -1318,6 +1351,25 @@ const initials = (session.displayName ?? session.email ?? 'U')
         viewport.addEventListener('resize', sync);
         viewport.addEventListener('scroll', sync);
         sync();
+      })();
+    </script>
+    <script>
+      // The person's language: saved with the account, then the page is read again in it.
+      (() => {
+        const select = document.querySelector<HTMLSelectElement>('[data-interface-language]');
+        if (!select) return;
+        const shown = select.value;
+        select.addEventListener('change', async () => {
+          select.disabled = true;
+          try {
+            const response = await fetch('/api/account/language', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ language: select.value }) });
+            if (!response.ok) throw new Error(String(response.status));
+            window.location.reload();
+          } catch {
+            select.value = shown;
+            select.disabled = false;
+          }
+        });
       })();
     </script>
     <script>
