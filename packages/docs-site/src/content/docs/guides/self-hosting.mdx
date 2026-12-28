@@ -747,9 +747,36 @@ links to **Delete account** (`/account/delete`). There the person types their
 email address, and their password when their sign-in is more than ten minutes
 old. Deleting ends every session, device, personal API token and AI
 connection, removes the person from their Organizations and Sites and erases
-the account and its logins. The only owner of an Organization is refused
-before anything changes, until another member is an owner. An account cannot
-be deleted through the REST API or MCP.
+the account and its logins. An account cannot be deleted through the REST API
+or MCP.
+
+Owning an Organization never stops a person from deleting their account, and
+only the account is removed, never an Organization or a Site. Before the
+confirmation the page says what is left behind:
+
+- **Left without any member**: Organizations where the person is the only
+  member, with their Sites. Published Sites stay online, scheduled publishing
+  and form delivery keep running, and API keys keep working. Pending
+  invitations to such an Organization and to its Sites are revoked, because
+  nobody is left to vouch for them or take them back, and one of them could
+  make a stranger its administrator.
+- **Left without an owner**: Organizations where the person is the only owner
+  and other members remain, with a link to **Members** to make someone else an
+  owner first. That is recommended, not required. Nobody is promoted
+  automatically. The members who remain keep their roles, and an administrator
+  still manages members, invitations and API keys. What only an owner can do
+  waits for an owner: deleting a Site, proposing a Site transfer, changing the
+  Organization's email account and making someone an owner.
+
+Leaving an Organization on the Members page keeps its rule: the last owner
+cannot leave or be removed there.
+
+To give such an Organization an owner again, the installation's operator
+writes a member document with the role `owner` for a person who has an account
+(`organizations/{id}/members/{user id}`, with the index entry
+`user_organizations/{user id}/organizations/{id}`), through the
+[operator API](#operator-api-and-deployment-hooks)'s document methods or
+directly in the store. There is no operator method that only adds a member.
 
 What stays belongs to the Organization: the person's content, the history and
 audit log entries that name them (by account id, and by the name or email
@@ -776,6 +803,36 @@ as a label, not as proof.
 With provider-only sign-in the page links to the provider instead
 (`OIDC_SIGNIN_ACCOUNT_DELETION_URL`), see
 [Events from the provider](#events-from-the-provider).
+
+### App links for the Typeroll app
+
+The app
+signs in with the callback `typerollmobile://oauth`, which needs no setting. To
+also accept an https callback that a phone hands only to your build of the
+app, name its identities:
+
+| Variable                               | Value                                                          |
+| -------------------------------------- | -------------------------------------------------------------- |
+| `MOBILE_APP_IOS_APP_IDS`               | app ids, `TEAMID.bundle.id`, separated by commas or spaces     |
+| `MOBILE_APP_ANDROID_PACKAGE`           | the Android package name                                       |
+| `MOBILE_APP_ANDROID_CERT_FINGERPRINTS` | SHA-256 signing certificate fingerprints (`AA:BB:…`, 32 bytes) |
+| `MOBILE_APP_REQUIRE_APP_LINK`          | `off`; `on` accepts only the https callback                    |
+
+With either platform set, on an https portal, Typeroll accepts
+`https://<portal host>/mobile-app/oauth` as the app's callback, answers it
+first in `GET /api/version`, serves `/.well-known/apple-app-site-association`
+(for that path only) and `/.well-known/assetlinks.json` from these values, and
+shows a page at the callback's address that tells a person to open the app
+when a browser opened the link instead. No other client can register that
+path. The Android settings are set together. A value that is not exactly an
+identity is logged as `mobile_app_links_misconfigured` and no app can sign in
+until it is corrected, so that a mistake never publishes an association with
+another app.
+
+While both callbacks are accepted, an app that claims the custom scheme on a
+phone can still receive a sign-in the person approves. Set
+`MOBILE_APP_REQUIRE_APP_LINK=on` once every build in use receives the https
+callback; builds that only know the custom scheme then cannot sign in.
 
 ### Provider-only sign-in
 
@@ -1415,8 +1472,12 @@ minutes old, `exp`, `jti`, and exactly one event:
   when the provider answers that the person is already gone, the account is
   removed here anyway. If the event never arrives, the provider's back-channel
   logout of the account still ends every session and device and the provider
-  refuses the person, but the unused account record stays until the event is
-  sent again.
+  refuses the person. The unused account record is removed the next time
+  that person's access is asked for, when the provider's `access` answers
+  with the code `account_deleted`. A provider that answers `sign_in_required`
+  for a deleted account, as for someone who only removed the link, leaves the
+  record: Typeroll then signs out the person's devices and deletes nothing.
+  Nothing runs on a schedule.
 
 The answer is 200 with `{ "accepted": true }` and `dropped` (a number) or
 `deleted` (`false` when no account here has that subject). A token acts once.
@@ -2113,15 +2174,15 @@ plain HTTP and redirects every request.
 
 Optional variables go in `vars` and reach both Workers:
 
-| Variable                                                                                                                                                                                                                                                   | Purpose                                                                                                                                   |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `FORMS_TURNSTILE_SITE_KEY`                                                                                                                                                                                                                                 | Site key of the installation's forms Turnstile widget; needs `FORMS_TURNSTILE_SECRET_KEY` ([Form spam protection](#form-spam-protection)) |
-| `TYPEROLL_SITE_DNS_RECORDS`                                                                                                                                                                                                                                | `off` turns [customer DNS records](#customer-dns-records) off; on when unset                                                              |
-| `OIDC_SIGNIN_ISSUER`, `OIDC_SIGNIN_CLIENT_ID`, `OIDC_SIGNIN_PROVIDER_ID`, `OIDC_SIGNIN_NAME`, `OIDC_SIGNIN_DISCOVERY_URL`, `OIDC_SIGNIN_SCOPES`, `OIDC_SIGNIN_RESOURCE`, `OIDC_SIGNIN_SIGNUP`, `OIDC_SIGNIN_ACCOUNT_DELETION_URL`, `OIDC_SIGNIN_APP_PARAM` | [OpenID Connect sign-in](#openid-connect-sign-in-optional)                                                                                |
-| `ACCESS_PROVIDER_EVENT_ACCESS_CHANGED`, `ACCESS_PROVIDER_EVENT_ACCOUNT_DELETED`                                                                                                                                                                            | [Events from the provider](#events-from-the-provider)                                                                                     |
-| `ORGANIZATION_CREATION`                                                                                                                                                                                                                                    | `open` (default) or `invited` ([Who can create an Organization](#who-can-create-an-organization))                                         |
-| `TYPEROLL_PUBLISH_GITHUB_APP_ID`, `TYPEROLL_PUBLISH_GITHUB_APP_SLUG`, `TYPEROLL_PUBLISH_GITHUB_CLIENT_ID`                                                                                                                                                  | Your [publisher GitHub App](#create-the-publisher-github-app)                                                                             |
-| `AUTH_PASSWORD_SIGNUP`, `AUTH_PASSWORD_SIGNIN`                                                                                                                                                                                                             | `off` turns password sign-up, or all password sign-in, off ([Provider-only sign-in](#provider-only-sign-in))                              |
+| Variable                                                                                                                                                                                                                                                                                                                                                                                  | Purpose                                                                                                                                   |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `FORMS_TURNSTILE_SITE_KEY`                                                                                                                                                                                                                                                                                                                                                                | Site key of the installation's forms Turnstile widget; needs `FORMS_TURNSTILE_SECRET_KEY` ([Form spam protection](#form-spam-protection)) |
+| `TYPEROLL_SITE_DNS_RECORDS`                                                                                                                                                                                                                                                                                                                                                               | `off` turns [customer DNS records](#customer-dns-records) off; on when unset                                                              |
+| `OIDC_SIGNIN_ISSUER`, `OIDC_SIGNIN_CLIENT_ID`, `OIDC_SIGNIN_PROVIDER_ID`, `OIDC_SIGNIN_NAME`, `OIDC_SIGNIN_DISCOVERY_URL`, `OIDC_SIGNIN_SCOPES`, `OIDC_SIGNIN_RESOURCE`, `OIDC_SIGNIN_SIGNUP`, `OIDC_SIGNIN_ACCOUNT_DELETION_URL`, `OIDC_SIGNIN_APP_PARAM`, `MOBILE_APP_IOS_APP_IDS`, `MOBILE_APP_ANDROID_PACKAGE`, `MOBILE_APP_ANDROID_CERT_FINGERPRINTS`, `MOBILE_APP_REQUIRE_APP_LINK` | [OpenID Connect sign-in](#openid-connect-sign-in-optional)                                                                                |
+| `ACCESS_PROVIDER_EVENT_ACCESS_CHANGED`, `ACCESS_PROVIDER_EVENT_ACCOUNT_DELETED`                                                                                                                                                                                                                                                                                                           | [Events from the provider](#events-from-the-provider)                                                                                     |
+| `ORGANIZATION_CREATION`                                                                                                                                                                                                                                                                                                                                                                   | `open` (default) or `invited` ([Who can create an Organization](#who-can-create-an-organization))                                         |
+| `TYPEROLL_PUBLISH_GITHUB_APP_ID`, `TYPEROLL_PUBLISH_GITHUB_APP_SLUG`, `TYPEROLL_PUBLISH_GITHUB_CLIENT_ID`                                                                                                                                                                                                                                                                                 | Your [publisher GitHub App](#create-the-publisher-github-app)                                                                             |
+| `AUTH_PASSWORD_SIGNUP`, `AUTH_PASSWORD_SIGNIN`                                                                                                                                                                                                                                                                                                                                            | `off` turns password sign-up, or all password sign-in, off ([Provider-only sign-in](#provider-only-sign-in))                              |
 
 ## Isolated preview domain
 

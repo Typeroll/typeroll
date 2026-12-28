@@ -33,6 +33,7 @@ server. Personal tokens, API keys and AI connections work as before.
   "mobile_app": {
     "client_id": "typeroll-mobile",
     "redirect_uri": "typerollmobile://oauth",
+    "redirect_uris": ["typerollmobile://oauth"],
     "scope": "mobile",
     "resource": "https://<portal host>/api/v1",
     "authorization_endpoint": "https://<portal host>/api/mcp/oauth/authorize",
@@ -48,8 +49,12 @@ server. Personal tokens, API keys and AI connections work as before.
 }
 ```
 
-`mobile_app` is `null` on an installation without `MCP_OAUTH_SIGNING_KEY` or
-without working sign-in: the app cannot sign in there. `account_deletion_url`
+`redirect_uri` is the callback to use here and `redirect_uris` every callback
+this installation accepts; see [The https callback](#the-https-callback).
+
+`mobile_app` is `null` on an installation without `MCP_OAUTH_SIGNING_KEY`,
+without working sign-in or with app identities that are not valid: the app
+cannot sign in there. `account_deletion_url`
 is the page where the person deletes their account; it is absent when the
 installation has none (see [Deleting the account](#deleting-the-account)).
 `/.well-known/oauth-authorization-server` lists the same endpoints, with
@@ -64,7 +69,7 @@ Open the authorization endpoint in the system browser (an
 | ----------------------- | ---------------------------------------------------------------------- |
 | `response_type`         | `code`                                                                 |
 | `client_id`             | `typeroll-mobile`                                                      |
-| `redirect_uri`          | `typerollmobile://oauth`, exactly                                      |
+| `redirect_uri`          | one of `redirect_uris` from discovery, exactly                         |
 | `scope`                 | `mobile`                                                               |
 | `code_challenge`        | the S256 PKCE challenge (43 characters)                                |
 | `code_challenge_method` | `S256`                                                                 |
@@ -79,7 +84,7 @@ in, or creates an account, on Typeroll's own sign-in page (on Typeroll Cloud,
 at the identity provider) and sees **Sign in to the Typeroll app?** with the
 device's name and a reminder to continue only if they started it from the app
 on that device. **Sign in** returns to
-`typerollmobile://oauth?code=…&state=…`; **Cancel** returns
+the callback with `?code=…&state=…`; **Cancel** returns
 `error=access_denied`. A person whose sign-in is more than ten minutes old
 confirms their password first. A person without any Organization can sign in
 too.
@@ -93,7 +98,7 @@ same moment, one gets tokens and the other `invalid_grant`.
 POST /api/mcp/oauth/token
 
 grant_type=authorization_code&code=…&code_verifier=…
-&redirect_uri=typerollmobile://oauth&client_id=typeroll-mobile
+&redirect_uri=<the callback of the authorization request>&client_id=typeroll-mobile
 ```
 
 ```json
@@ -153,6 +158,37 @@ and send the same request again. A device may refresh ten times a minute,
 counted for that device alone, whatever address it uses. On `/api/v1`, `401` with
 `Invalid or revoked token` means the same as `invalid_grant` once a refresh
 has failed.
+
+## The https callback
+
+The custom scheme `typerollmobile://oauth` works on every installation, but
+another app on the same phone can claim a custom scheme. An installation that
+names the app's identities
+([self-hosting](../../guides/self-hosting/#app-links-for-the-typeroll-app))
+also accepts an https callback on its own host, which the phone hands only to
+that app:
+
+```text
+https://<portal host>/mobile-app/oauth
+```
+
+- Discovery then answers it as `redirect_uri`, and both in `redirect_uris`.
+  Use `redirect_uri` when the build can receive it, otherwise the custom
+  scheme while it is listed. An installation may list the https callback
+  alone; a build that cannot receive it cannot sign in there.
+- **iOS**: add the Associated Domains entitlement `applinks:<portal host>` and
+  handle the Universal Link for the path `/mobile-app/oauth`. Typeroll serves
+  `/.well-known/apple-app-site-association` for exactly that path. Start
+  sign-in with `ASWebAuthenticationSession` and an https callback
+  (`callback: .https(host:path:)`, iOS 17.4 or later).
+- **Android**: add an intent filter with `android:autoVerify="true"` for
+  `https`, the portal host and the path `/mobile-app/oauth`. Typeroll serves
+  `/.well-known/assetlinks.json` for the package and its signing certificate.
+- The code is bound to the callback of its authorization request: send the
+  same `redirect_uri` at the token endpoint.
+- When the phone does not hand the link to the app, the browser shows a page
+  that says to open the Typeroll app. It never forwards the code: start
+  sign-in again.
 
 ## Sign out
 
@@ -220,9 +256,13 @@ An account is never deleted through the API. The app opens
   signed-in person types their email address, confirms their password when
   their sign-in is more than ten minutes old, and the account is deleted: every
   session, device, personal token and AI connection ends, their memberships
-  are removed, and the account with its logins is erased. The only owner of an
-  Organization is refused before anything changes, until another member is an
-  owner.
+  are removed, and the account with its logins is erased. Owning an
+  Organization never stops this, and only the account is removed, never an
+  Organization or a Site. Before the confirmation the page lists the
+  Organizations that are left without any member (with their Sites; published
+  Sites stay online) and those left without an owner (with the number of
+  members who remain, and a link to **Members** to make someone else an owner
+  first, which is recommended but not required).
 - With provider-only sign-in the account belongs to the identity provider.
   Set `OIDC_SIGNIN_ACCOUNT_DELETION_URL` (HTTPS) to the provider's page; it is
   answered as `account_deletion_url`, and the provider reports the deletion to

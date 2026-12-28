@@ -116,10 +116,25 @@ Events are a shortcut, never the only protection.
 - **Account deleted.** The provider's back-channel logout for the deleted
   account (`sub` without `sid`) ends every session and signs out every app
   device, and the access provider refuses the person from then on, so nobody
-  acts for the account. Personal tokens and AI connections stop with the
-  account's access. What stays without the event is the unused account record
-  in Typeroll (email address, name, login). Nothing removes it automatically:
-  send the event again, or let an operator remove the account.
+  acts for the account. What stays without the event is the unused account
+  record in Typeroll (email address, name, login).
+
+### What the access provider's `access` answers for a person it no longer knows
+
+Typeroll acts on the answer when that person's access is next asked for;
+nothing runs on a schedule.
+
+| `access` error code | Meaning                                                                                  | What Typeroll does                                                           |
+| ------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `sign_in_required`  | No usable link: never signed in, removed the link, must sign in again, or cannot be told | Signs out the person's app devices. Deletes nothing; they may sign in again. |
+| `account_deleted`   | The account no longer exists at the provider and its subject never returns               | Removes the account here, as for the account-deleted event.                  |
+| anything else       | The provider could not answer                                                            | Refuses the request and changes nothing.                                     |
+
+`account_deleted` is what makes up for a lost account-deleted event. A
+provider (or the Worker that implements the access-provider contract for it)
+that cannot tell a deleted account from an unlinked one must answer
+`sign_in_required`; the account record then stays until the event is sent
+again or an operator removes it.
 
 ## The page where a person deletes their account
 
