@@ -11,7 +11,7 @@ import { activateMobileDevice, createMobileDevice, createPersonalConnection, lis
 import { requireAnyApiKey, requireApiKey } from '../../lib/api-auth';
 import { apiCaller } from '../../lib/chat/callers';
 import { enforceCsrf } from '../../lib/csrf';
-import { MAX_ACTIVE_DEVICES, MOBILE_CLIENT_ID, MOBILE_REDIRECT_URI, deviceHash, deviceName, endStreamAt, mobileAppDiscovery } from '../../lib/mobile-app';
+import { MAX_ACTIVE_DEVICES, MOBILE_CLIENT_ID, MOBILE_REDIRECT_URI, STREAM_CREDENTIAL_CHECK_MS, deviceHash, deviceName, endStreamAt, mobileAppDiscovery } from '../../lib/mobile-app';
 import { validRedirectUri } from '../../lib/mcp-consent';
 
 const session = vi.hoisted(() => ({
@@ -562,6 +562,50 @@ describe('an event stream opened with an access token', () => {
     const started = Date.now();
     expect((await reader.read()).done).toBe(true);
     expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  /** Let the store's real file reads behind a check finish while timers are faked. */
+  const settle = async () => { for (let turn = 0; turn < 50; turn++) await new Promise(resolve => setImmediate(resolve)); };
+
+  it('ends within a check interval once the device is signed out, the account disabled or the password changed', async () => {
+    for (const ending of ['signed out', 'disabled', 'password changed'] as const) {
+      vi.useRealTimers();
+      vi.stubEnv('AUTH_SECRET', 'test-auth-secret-0123456789abcdef-0123456789');
+      await getStore().setDoc('auth_user/person', { email: 'person@example.test', emailVerified: true });
+      const tokens = await signIn({ device_id: `device-for-${ending.replace(' ', '-')}-0123` });
+      const guard = await requireApiKey(api('/api/v1/sites/site', tokens.access_token, 'org'), 'site');
+      if (!guard.ok) throw new Error('the device reads the Site');
+      expect(guard.value.credentialStillValid).toEqual(expect.any(Function));
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+      let push!: (text: string) => void;
+      const source = new Response(new ReadableStream<Uint8Array>({ start(controller) { push = text => controller.enqueue(new TextEncoder().encode(text)); } }));
+      const reader = endStreamAt(source, guard.value.credentialExpiresAtMs, { stillValid: guard.value.credentialStillValid }).body!.getReader();
+      push('event: change\ndata: {"n":1}\n\n');
+      expect(new TextDecoder().decode((await reader.read()).value)).toContain('"n":1');
+      // A check that finds the device signed in keeps the stream open.
+      await vi.advanceTimersByTimeAsync(STREAM_CREDENTIAL_CHECK_MS + 1000);
+      await settle();
+      push('event: change\ndata: {"n":2}\n\n');
+      expect(new TextDecoder().decode((await reader.read()).value)).toContain('"n":2');
+      if (ending === 'signed out') await revokePersonalConnection('person', tokens.device!.id);
+      else if (ending === 'disabled') await getStore().updateDoc('auth_user/person', { disabled: true });
+      else await getStore().updateDoc('auth_user/person', { credentialsValidAfter: new Date(Date.now() + 1000).toISOString() });
+      await vi.advanceTimersByTimeAsync(STREAM_CREDENTIAL_CHECK_MS + 1000);
+      await settle();
+      // The source was cancelled with the stream: nothing more can be sent through it.
+      expect(() => push('event: change\ndata: {"secret":"after"}\n\n')).toThrow();
+      const next = await reader.read();
+      expect(next.done, ending).toBe(true);
+      expect(next.value).toBeUndefined();
+    }
+  });
+
+  it('ends when the credential cannot be checked', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    const source = new Response(new ReadableStream<Uint8Array>({ start() { /* stays open */ } }));
+    const reader = endStreamAt(source, undefined, { stillValid: async () => { throw new Error('store unavailable'); } }).body!.getReader();
+    await vi.advanceTimersByTimeAsync(STREAM_CREDENTIAL_CHECK_MS + 1000);
+    expect((await reader.read()).done).toBe(true);
   });
 
   it('is left alone for a credential without an expiry, and ends with its source', async () => {

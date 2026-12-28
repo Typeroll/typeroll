@@ -114,6 +114,12 @@ export interface ApiContext {
   /** When the presented access token ends (ms epoch); set for a device of the Typeroll app. */
   credentialExpiresAtMs?: number;
   /**
+   * Set for a device of the Typeroll app: asks again whether the presented
+   * token is still accepted (device signed in, account in good standing), for
+   * a response that stays open (lib/mobile-app.ts endStreamAt).
+   */
+  credentialStillValid?: () => Promise<boolean>;
+  /**
    * Root routes, organization and site keys: the site capabilities recorded
    * on the key at creation. Site routes carry them as `grantedCapabilities`;
    * a root route has no site to apply them to and only reports them.
@@ -212,8 +218,12 @@ async function verifyBearer(token: string, request: Request): Promise<VerifiedBe
 }
 
 /** The fields a device of the Typeroll app adds to the request's context. */
-function mobileContext(verified: VerifiedBearer): Pick<ApiContext, 'mobileApp' | 'credentialExpiresAtMs'> {
-  return verified.mobileApp ? { mobileApp: true, ...(verified.tokenExpiresAtMs ? { credentialExpiresAtMs: verified.tokenExpiresAtMs } : {}) } : {};
+function mobileContext(verified: VerifiedBearer, token: string, request: Request): Pick<ApiContext, 'mobileApp' | 'credentialExpiresAtMs' | 'credentialStillValid'> {
+  if (!verified.mobileApp) return {};
+  return {
+    mobileApp: true, ...(verified.tokenExpiresAtMs ? { credentialExpiresAtMs: verified.tokenExpiresAtMs } : {}),
+    credentialStillValid: async () => await verifyBearer(token, request) !== null,
+  };
 }
 
 /**
@@ -562,7 +572,7 @@ async function resolveAnyApiKey(request: Request): Promise<GuardResult<ApiContex
       keyPrefix: verified.prefix, permission: discovery || accessRead ? 'read' : organizationAdmin || leaving ? 'admin' : isWrite ? 'write' : 'read', request, path: pathname,
       ...(discovery ? {} : { organizationAdmin }),
       ...(verified.readOnly ? { tokenReadOnly: true } : {}),
-      ...mobileContext(verified),
+      ...mobileContext(verified, token, request),
     } };
   }
   // Checked against the token's own organization here: with no site in the
@@ -926,7 +936,7 @@ async function resolveApiKey(
         grantedCapabilities: grantedCapabilities.filter(capability => !verified.readOnly || capability === 'forms'),
       } : {}),
       ...(contentTypes ? { contentTypes } : {}),
-      ...mobileContext(verified),
+      ...mobileContext(verified, token, request),
       request,
       path: new URL(request.url).pathname,
     },

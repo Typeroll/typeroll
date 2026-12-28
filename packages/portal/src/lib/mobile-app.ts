@@ -170,20 +170,38 @@ export async function verifyMobileAccessToken(token: string, request: Request): 
   return { ...live, personalUserId: live.personalUserId, mobileApp: true, tokenExpiresAtMs: verified.exp * 1000 };
 }
 
+/** How often an open event stream checks the credential that opened it. */
+export const STREAM_CREDENTIAL_CHECK_MS = 30_000;
+
 /**
  * A server-sent event stream that ends when the credential that opened it
- * does. A device's access token lasts an hour and is not checked again while
- * a stream stays open, so the stream is closed at the token's expiry; the app
- * reconnects with a fresh token, which checks the device again.
+ * does. Nothing else checks a credential while a stream stays open, so the
+ * stream is closed at the access token's expiry (an hour at most), and every
+ * STREAM_CREDENTIAL_CHECK_MS `stillValid` asks again what a request asks: a
+ * device that was signed out, a disabled account or a changed password ends
+ * the stream within that time. A check that cannot be made ends it too; the
+ * app connects again, which checks the device as any request does.
  */
-export function endStreamAt(response: Response, expiresAtMs: number | undefined, now = Date.now()): Response {
-  if (!response.body || typeof expiresAtMs !== 'number' || !Number.isFinite(expiresAtMs)) return response;
+export function endStreamAt(
+  response: Response, expiresAtMs: number | undefined,
+  { stillValid, everyMs = STREAM_CREDENTIAL_CHECK_MS, now = Date.now() }: { stillValid?: () => Promise<boolean>; everyMs?: number; now?: number } = {},
+): Response {
+  const expires = typeof expiresAtMs === 'number' && Number.isFinite(expiresAtMs);
+  if (!response.body || (!expires && !stillValid)) return response;
   const reader = response.body.getReader();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let check: ReturnType<typeof setInterval> | undefined;
+  let checking = false;
+  const stop = () => { clearTimeout(timer); clearInterval(check); };
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
-      const end = () => { clearTimeout(timer); void reader.cancel().catch(() => undefined); try { controller.close(); } catch { /* already closed */ } };
-      timer = setTimeout(end, Math.max(0, expiresAtMs - now));
+      const end = () => { stop(); void reader.cancel().catch(() => undefined); try { controller.close(); } catch { /* already closed */ } };
+      if (expires) timer = setTimeout(end, Math.max(0, expiresAtMs! - now));
+      if (stillValid) check = setInterval(() => {
+        if (checking) return;
+        checking = true;
+        void stillValid().catch(() => false).then(valid => { checking = false; if (!valid) end(); });
+      }, everyMs);
       void (async () => {
         try {
           for (;;) {
@@ -191,15 +209,15 @@ export function endStreamAt(response: Response, expiresAtMs: number | undefined,
             if (done) break;
             controller.enqueue(value);
           }
-          clearTimeout(timer);
-          try { controller.close(); } catch { /* ended at expiry */ }
+          stop();
+          try { controller.close(); } catch { /* ended with the credential */ }
         } catch (error) {
-          clearTimeout(timer);
-          try { controller.error(error); } catch { /* ended at expiry */ }
+          stop();
+          try { controller.error(error); } catch { /* ended with the credential */ }
         }
       })();
     },
-    cancel(reason) { clearTimeout(timer); return reader.cancel(reason); },
+    cancel(reason) { stop(); return reader.cancel(reason); },
   });
   return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
