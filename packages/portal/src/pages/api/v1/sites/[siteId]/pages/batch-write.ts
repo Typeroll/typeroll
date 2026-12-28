@@ -140,9 +140,10 @@ export const POST: APIRoute = async ({ request, params }) => {
           return { page_id: pageId, ok: false, error: 'no writable fields in patch' };
         }
         const before = 'blocks' in patch || 'html_content' in patch || 'body_html' in patch ? await pageDraftBody(ctx, pageId, existing) : null;
+        const answerSources = item.answer_sources;
         const write = () => applyContentWrite(
           ctx, { kind: 'page', id: pageId }, patch,
-          { save: item.save === true, updatedBy: `api-key:${ctx.keyPrefix}`, ...authority, answerSources: item.answer_sources },
+          { save: item.save === true, updatedBy: `api-key:${ctx.keyPrefix}`, ...authority, answerSources },
         );
         // parent moves the page in the site tree, with the rules of PATCH /pages/{id} (lib/page-parent.ts).
         const result = 'parent' in patch
