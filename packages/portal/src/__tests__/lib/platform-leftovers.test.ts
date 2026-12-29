@@ -255,17 +255,40 @@ describe('earlier copies of migrated media', () => {
       expect(await review()).toBeUndefined();
     });
 
-    it('stay while the latest publication serves the file from the legacy address or never recorded where it serves it', async () => {
+    it('stay while the latest publication serves the file from the legacy address or no publication of the Site recorded an address', async () => {
       await published('main', ago(40 * DAY));
-      const shown = await fromLegacy('shown', { published: `${BASE}/media/abcdefghij/1700000000000-shown.png` });
       const unknown = await fromLegacy('unknown');
-      expect(await review()).toMatchObject({ leftovers: 2, eligible: 0, blocked_by: { still_published: 2 } });
-      expect(has(PLATFORM, LEGACY, shown) && has(PLATFORM, LEGACY, unknown)).toBe(true);
+      expect(await review()).toMatchObject({ leftovers: 1, eligible: 0, blocked_by: { still_published: 1 } });
+      await getStore().updateDoc(mediaPath('unknown'), { published_url: `${BASE}/media/abcdefghij/1700000000000-unknown.png` });
+      expect(await review()).toMatchObject({ leftovers: 1, eligible: 0, blocked_by: { still_published: 1 } });
+      expect(has(PLATFORM, LEGACY, unknown)).toBe(true);
       expect(deletes).toEqual([]);
     });
 
-    it('go when the latest publication serves the file elsewhere or does not use it', async () => {
+    it('go when the file has no recorded address while another file of the Site has one, and when the Site was published after the switch', async () => {
+      await published('main', ago(40 * DAY));
+      const shown = await fromLegacy('shown', { published: `${BASE}/media/abcdefghij/1700000000000-shown.png` });
+      const unused = await fromLegacy('unused');
+      expect(await review()).toMatchObject({ leftovers: 2, removed: 1, blocked_by: { still_published: 1 } });
+      expect(has(PLATFORM, LEGACY, unused)).toBe(false);
+      expect(has(PLATFORM, LEGACY, shown)).toBe(true);
+      // Published again after the switch: the pages name the file's current address whatever the record says.
       await published('main', ago(2 * DAY));
+      expect(await review()).toMatchObject({ leftovers: 1, removed: 1 });
+      expect(has(PLATFORM, LEGACY, shown)).toBe(false);
+    });
+
+    it('accept a key from before media ids only under this Organization and Site', async () => {
+      const own = await fromLegacy('own', { key: 'orgs/org/sites/site/1700000000000-own.png' });
+      const other = await fromLegacy('other', { key: 'orgs/org/sites/site-2/1700000000000-other.png' });
+      const foreign = await fromLegacy('foreign', { key: 'orgs/org-2/sites/site/1700000000000-foreign.png' });
+      expect(await review()).toMatchObject({ leftovers: 3, removed: 1, blocked_by: { key_outside_site: 2 } });
+      expect(has(PLATFORM, LEGACY, own)).toBe(false);
+      expect(has(PLATFORM, LEGACY, other) && has(PLATFORM, LEGACY, foreign)).toBe(true);
+    });
+
+    it('go when the latest publication serves the file elsewhere or does not use it', async () => {
+      await published('main', ago(40 * DAY));
       const moved = await fromLegacy('moved', { published: 'https://media.example.org/media/abcdefghij/moved.png' });
       const unused = await fromLegacy('unused', { published: null });
       // An address that only starts like the legacy one is another host.
@@ -301,7 +324,7 @@ describe('earlier copies of migrated media', () => {
     });
 
     it('are one object for two records that recorded different accounts, and stay when one of them may not lose it', async () => {
-      await published('main', ago(2 * DAY));
+      await published('main', ago(40 * DAY));
       const key = await fromLegacy('first', { published: null });
       await fromLegacy('second', { key, account: PLATFORM });
       expect(await review()).toMatchObject({ leftovers: 1, eligible: 0, blocked_by: { still_published: 1 } });
