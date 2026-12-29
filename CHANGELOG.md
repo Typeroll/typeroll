@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.184
+
+- **New: a platform administrator's leftover review also removes earlier copies in the legacy public media bucket.** `reviewPlatformStorageLeftovers` used to report every such copy as `legacy_public_storage` and keep it until the media item was deleted. It now removes one when no publication of the Site can still show the file from there: the bucket is `R2_BUCKET` as configured now (with `R2_PUBLIC_BASE_URL`), the key is under the Site's public media prefix, the latest publication of the main version recorded another address for the file or that it does not use it, and every other published version was built after the move. Anything else is counted under the new reason `still_published`. The existing conditions (connected storage, verified copy, grace period, key not shared) apply unchanged, and a Site's own media chain still never removes from the public bucket.
+
 ## 0.3.183
 
 - **New: a domain switch requires a decision for every host of the domain.** Reads return `host_checks.plan` (and the domain guide `host_plan` with one `host_decision:<host>` check per host): the zone apex, `www` and every other name in the zone that leads to the same place and answers, each as website, redirect, media, previous or excluded host, with its DNS records. While a change of the website or redirect hosts is ahead, a host that answers and has no decision is the blocker `host_decision_required`: preparing returns 409, and so does approving, which reads the hosts again. Decide by adding the host to `redirect_hosts` (prepared, approved, switched and rolled back together with the website host) or to the new `excluded_hosts` (`[{ host, reason }]`, in `set_publishing_domains`, the guide's `save` action and **Hosts of the domain** in the site's address settings). An excluded host gets no default www redirect. A live site with no change ahead is never blocked.

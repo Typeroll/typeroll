@@ -30,17 +30,32 @@
 // - the Organization's copy answers a HEAD with the recorded size, and with
 //   the recorded sha256 when the object carries it. No bytes are read.
 //
-// Nothing is ever deleted from an Organization's bucket here. An earlier copy
-// in the platform's legacy managed bucket (`legacy_r2`) is reported and never
-// removed: that bucket is public, and pages published before the migration may
-// still show the file from there until the Site is published again. It goes
-// when the media item is deleted (media-deletion.ts).
+// Nothing is ever deleted from an Organization's bucket here.
+//
+// An earlier copy in the platform's legacy managed bucket (`legacy_r2`) is
+// public: a page published before the migration may still show the file from
+// there. The Site's own media chain therefore never removes it
+// (`legacy_public_storage`). A platform administrator's review
+// (`includeLegacy`) may, when on top of everything above no publication of the
+// Site can still show it:
+//
+// - the bucket is the managed bucket as configured now (R2_BUCKET, with
+//   R2_PUBLIC_BASE_URL) and the key is under the Site's public media prefix;
+// - when the main version is published, its latest publication recorded where
+//   it serves the file (`published_url`), and that is not the legacy address;
+//   null means it does not use the file. A record without the field was
+//   published by a Core that did not record it, and its copy stays;
+// - every other published version was built after the switch
+//   (`last_deployed_content_at` later than `recorded_at`).
+//
+// Anything else is `still_published`: the copy goes when the Site is
+// published again, or with the media item (media-deletion.ts).
 //
 // Removal is idempotent: storage answers a missing object as deleted, and the
 // record is marked (`migration_source.removed_at`) only after storage
 // confirmed, so a run that stops between the two is finished by the next one.
 
-import { paths, siteTransferFrozen, type Media, type Site } from '@typeroll/shared';
+import { MAIN_VERSION_ID, paths, siteTransferFrozen, type Media, type Site } from '@typeroll/shared';
 import { getStore } from '../datastore';
 import { HeadObjectCommand, S3ServiceError, type S3Client } from '../net/s3';
 import { earlierCopy } from '../media/migration-source';
@@ -72,8 +87,10 @@ export type LeftoverBlock =
   | 'same_storage'
   /** The earlier copy is not in the platform's private bucket as configured here, or its credentials are missing. */
   | 'platform_storage_unavailable'
-  /** In the platform's legacy managed bucket, which is public; removed only with the media item. */
+  /** In the platform's legacy managed bucket, which is public; only a platform administrator's review removes it. */
   | 'legacy_public_storage'
+  /** A publication of the Site may still show the file from the legacy public bucket, or did not record where it serves it. */
+  | 'still_published'
   /** The key is outside the Site's own private prefix, so it cannot be shown to belong to this Site alone. */
   | 'key_outside_site'
   /** Another record, or another Site with the same media id, still uses the object. */
@@ -124,6 +141,8 @@ export interface LeftoverOptions {
   apply?: boolean;
   /** Treat every grace period as over. For an explicit administrative run only. */
   ignoreGrace?: boolean;
+  /** Also weigh earlier copies in the legacy public bucket for removal. Only a platform administrator's review sets it. */
+  includeLegacy?: boolean;
   after?: string | null;
   limit?: number;
   now?: number;
@@ -156,8 +175,22 @@ export function platformDraftStorage(): { account_id: string; bucket: string } |
   return { account_id: accountId, bucket };
 }
 
+/** The platform's legacy managed bucket and its public address as this installation is configured now; null when it has none. */
+export function platformLegacyStorage(): { bucket: string; public_base: string } | null {
+  const bucket = process.env.R2_BUCKET?.trim(), base = process.env.R2_PUBLIC_BASE_URL?.trim().replace(/\/+$/, '');
+  if (!process.env.R2_ACCOUNT_ID?.trim() || !bucket || !base || !process.env.R2_ACCESS_KEY_ID || !process.env.R2_SECRET_ACCESS_KEY) return null;
+  return { bucket, public_base: base };
+}
+
 /** One object: account, bucket and key. The same bucket name in another account is another bucket. */
 const objectId = (location: { account_id?: string; bucket?: string }, key: string) => `${location.account_id ?? ''}\n${location.bucket ?? ''}\n${key}`;
+/**
+ * One earlier copy. The legacy bucket moves with the platform when it changes
+ * account, so the account recorded at migration time goes stale: there the
+ * bucket and key alone name the object (as in media-deletion.ts).
+ */
+const sourceId = (source: { provider?: string; account_id?: string; bucket?: string }, key: string) =>
+  source.provider === 'legacy_r2' ? `legacy_r2\n${source.bucket ?? ''}\n${key}` : objectId(source, key);
 const notFound = (error: unknown) => error instanceof S3ServiceError && (error.$metadata.httpStatusCode === 404 || error.name === 'NoSuchKey' || error.name === 'NotFound');
 
 /**
@@ -205,6 +238,8 @@ export async function reviewSiteLeftovers(orgId: string, siteId: string, options
   const frozen = siteTransferFrozen(site);
   const organization = await connectedOrganizationStorage(orgId);
   const platform = platformDraftStorage();
+  const legacy = options.includeLegacy ? platformLegacyStorage() : null;
+  const legacyPrefix = typeof site.media_id === 'string' && /^[0-9a-z]{10}$/.test(site.media_id) ? `media/${site.media_id}/` : null;
   const prefix = typeof site.media_id === 'string' && /^[0-9a-z]{10}$/.test(site.media_id) ? `private/media/${site.media_id}/` : null;
   const inOrganization = (location: { account_id?: string; bucket?: string }) => Boolean(organization && location.account_id === organization.account_id
     && (location.bucket === organization.bucket || location.bucket === organization.public_bucket));
@@ -235,12 +270,53 @@ export async function reviewSiteLeftovers(orgId: string, siteId: string, options
     }
   };
 
+  /** Delete keys from the platform's legacy managed bucket, and only when it is the bucket configured now. */
+  const removeFromLegacy = async (keys: string[]): Promise<RemovalOutcome> => {
+    try {
+      const { managedStorage } = await import('../media-deletion');
+      const managed = await managedStorage();
+      if (!managed || !legacy || managed.bucket !== legacy.bucket) throw new Error('Managed platform storage is not configured');
+      clients.push(managed.client);
+      const { deleteKeys } = await import('../net/s3-batch');
+      return await deleteKeys(managed.client, managed.bucket, keys);
+    } catch (error) {
+      return { deleted: [], failed: keys.map(key => ({ key, reason: error instanceof Error ? error.message : String(error) })) };
+    }
+  };
+
+  // Where the Site is published, read once and only for a legacy copy.
+  let versions: Promise<Array<{ id: string; last_deployed_at?: string | null; last_deployed_content_at?: string | null }>> | null = null;
+  /** Whether a publication of the Site may still show the file from the legacy public bucket. */
+  const publishedBlock = async (media: Media, source: { recorded_at?: string }): Promise<Verdict | null> => {
+    const recorded = source.recorded_at ? Date.parse(source.recorded_at) : NaN;
+    for (const version of await (versions ??= store.listDocs(paths.versions(orgId, siteId)))) {
+      if (!version.last_deployed_at) continue;
+      if (version.id === MAIN_VERSION_ID) {
+        // The latest publication recorded where it serves the file; null: it does not use it.
+        const address = (media as { published_url?: string | null }).published_url;
+        if (address === null) continue;
+        if (typeof address === 'string' && address && address !== legacy!.public_base && !address.startsWith(`${legacy!.public_base}/`)) continue;
+        return blocked('still_published');
+      }
+      const built = version.last_deployed_content_at ? Date.parse(version.last_deployed_content_at) : NaN;
+      if (!Number.isFinite(recorded) || !Number.isFinite(built) || built <= recorded) return blocked('still_published');
+    }
+    return null;
+  };
+
   /** What every earlier copy must pass before its own destination is looked at. */
   const sourceBlock = (stored: { provider?: string; state?: string; account_id?: string; bucket?: string } | undefined, source: { provider: string; account_id: string; bucket: string; recorded_at?: string }, keys: string[], needsReady: boolean): Verdict | null => {
     if (frozen) return blocked('site_transfer');
     if (!organization) return blocked('organization_not_connected');
     if (stored?.provider !== 'organization_r2' || (needsReady && stored.state !== 'ready') || stored.account_id !== organization.account_id || stored.bucket !== organization.bucket) return blocked('record_not_ready');
-    if (source.provider === 'legacy_r2') return blocked('legacy_public_storage');
+    if (source.provider === 'legacy_r2') {
+      if (!options.includeLegacy) return blocked('legacy_public_storage');
+      // The account is not compared (see sourceId): the same bucket name as the Organization's keeps everything.
+      if (source.bucket === organization.bucket || source.bucket === organization.public_bucket) return blocked('same_storage');
+      if (!legacy || source.bucket !== legacy.bucket) return blocked('platform_storage_unavailable');
+      if (!legacyPrefix || !keys.length || keys.some(key => !key.startsWith(legacyPrefix))) return blocked('key_outside_site');
+      return null;
+    }
     if (inOrganization(source)) return blocked('same_storage');
     if (source.provider !== 'draft_r2' || !platform || source.account_id !== platform.account_id || source.bucket !== platform.bucket) return blocked('platform_storage_unavailable');
     if (!prefix || !keys.length || keys.some(key => !key.startsWith(prefix))) return blocked('key_outside_site');
@@ -263,14 +339,17 @@ export async function reviewSiteLeftovers(orgId: string, siteId: string, options
    * unfinished upload with the same file name counts as about to land there.
    */
   const occupancy = (records: Media[]) => {
-    const storedAt = new Set<string>(), landing = new Set<string>();
+    const storedAt = new Set<string>(), landing = new Set<string>(), managed = new Set<string>();
+    const managedBucket = process.env.R2_BUCKET?.trim();
     for (const media of records) {
+      // A record still kept in the managed bucket, whichever account it recorded.
+      if (!media.storage || media.storage.bucket === managedBucket) for (const key of [media.r2_key, media.storage?.key]) if (key) managed.add(key);
       if (media.storage?.bucket && media.storage.key) storedAt.add(objectId(media.storage, media.storage.key));
       // A record from before the storage field keeps its file in the platform's managed bucket.
       if (media.r2_key && media.r2_key !== media.storage?.key) storedAt.add(objectId(media.storage ?? { account_id: process.env.R2_ACCOUNT_ID, bucket: process.env.R2_BUCKET }, media.r2_key));
       if (media.storage?.bucket && media.storage.state !== 'ready' && media.filename) landing.add(objectId(media.storage, media.filename.replace(/[^a-zA-Z0-9._-]/g, '_')));
     }
-    return (location: { account_id?: string; bucket?: string }, key: string) => storedAt.has(objectId(location, key))
+    return (location: { provider?: string; account_id?: string; bucket?: string }, key: string) => location.provider === 'legacy_r2' ? managed.has(key) : storedAt.has(objectId(location, key))
       || (key.includes('/originals/') && landing.has(objectId(location, key.slice(key.lastIndexOf('/') + 1))));
   };
   /**
@@ -297,7 +376,7 @@ export async function reviewSiteLeftovers(orgId: string, siteId: string, options
     const sharing = new Map<string, Media[]>();
     for (const media of records) {
       const source = activeSource(media);
-      if (source) sharing.set(objectId(source, source.key), [...sharing.get(objectId(source, source.key)) ?? [], media]);
+      if (source) sharing.set(sourceId(source, source.key), [...sharing.get(sourceId(source, source.key)) ?? [], media]);
     }
     const occupied = occupancy(records);
     const own = new Map<string, Promise<Verdict>>();
@@ -310,6 +389,8 @@ export async function reviewSiteLeftovers(orgId: string, siteId: string, options
           const early = sourceBlock(media.storage, source, [source.key], true);
           if (early) return early;
           if (occupied(source, source.key)) return blocked('key_shared');
+          const shown = source.provider === 'legacy_r2' ? await publishedBlock(media, source) : null;
+          if (shown) return shown;
           const grace = graceBlock(source);
           if (grace) return grace;
           const problem = await destinationProblem(await toOrganization(), media.storage!.bucket, media.storage!.key, { bytes: media.size_bytes, sha256: media.sha256 });
@@ -335,7 +416,7 @@ export async function reviewSiteLeftovers(orgId: string, siteId: string, options
     }
     const candidates = records.filter(media => {
       const source = activeSource(media);
-      if (source) return sharing.get(objectId(source, source.key))![0].id === media.id;
+      if (source) return sharing.get(sourceId(source, source.key))![0].id === media.id;
       return (media.storage ? media.storage.provider !== 'organization_r2' && media.storage.state === 'ready' : Boolean(media.r2_key))
         && storedFirst.get(objectId(media.storage ?? {}, media.storage?.key ?? media.r2_key ?? media.id)) === media.id;
     });
@@ -344,7 +425,7 @@ export async function reviewSiteLeftovers(orgId: string, siteId: string, options
     const page = remaining.slice(0, Math.max(1, Math.min(PLATFORM_LEFTOVER_PAGE, Math.floor(options.limit ?? PLATFORM_LEFTOVER_PAGE))));
     if (remaining.length > page.length) result.next = page.at(-1)!.id;
 
-    const removable = new Map<string, { source: { account_id: string; bucket: string }; key: string; bytes: number; group: Media[] }>();
+    const removable = new Map<string, { source: { provider: LeftoverProvider; account_id: string; bucket: string }; key: string; bytes: number; group: Media[] }>();
     for (const media of page) {
       const source = activeSource(media);
       if (!source) {
@@ -353,7 +434,7 @@ export async function reviewSiteLeftovers(orgId: string, siteId: string, options
           blocked(frozen ? 'site_transfer' : organization ? 'not_moved' : 'organization_not_connected'));
         continue;
       }
-      const id = objectId(source, source.key), group = sharing.get(id)!;
+      const id = sourceId(source, source.key), group = sharing.get(id)!;
       const verdict = await objectVerdict(group);
       count(totals(source.provider === 'legacy_r2' ? 'legacy_r2' : 'draft_r2', 'media_source'), media.size_bytes ?? 0, verdict);
       if (verdict.status === 'blocked' && verdict.start_grace && apply) {
@@ -370,30 +451,37 @@ export async function reviewSiteLeftovers(orgId: string, siteId: string, options
       if (verdict.status === 'eligible' && apply) removable.set(id, { source, key: source.key, bytes: media.size_bytes ?? 0, group });
     }
     if (removable.size) {
-      const entry = totals('draft_r2', 'media_source');
+      const entryOf = (target: { source: { provider: LeftoverProvider } }) => totals(target.source.provider, 'media_source');
       // Immediately before deleting, the Site's records are read again. An
       // object stays when a record is stored at its key by now or an upload is
       // about to be (a file with the same bytes and name, finalized while this
       // pass was checking), and when the records naming it are no longer exactly
       // the ones that were weighed.
       const fresh = await listMedia(), occupiedNow = occupancy(fresh);
-      const unchanged = new Map<string, { key: string; bytes: number; group: Media[] }>();
+      const unchanged = new Map<string, typeof removable extends Map<string, infer Target> ? Target : never>();
       for (const [id, target] of removable) {
-        const naming = fresh.filter(media => { const copy = activeSource(media); return Boolean(copy && objectId(copy, copy.key) === id); });
+        const naming = fresh.filter(media => { const copy = activeSource(media); return Boolean(copy && sourceId(copy, copy.key) === id); });
         const same = naming.length === target.group.length && target.group.every(media => {
           const current = naming.find(candidate => candidate.id === media.id);
           return current !== undefined && JSON.stringify(current.storage) === JSON.stringify(media.storage) && JSON.stringify(current.migration_source) === JSON.stringify(media.migration_source);
         });
-        if (occupiedNow(target.source, target.key)) moveToBlocked(entry, target.bytes, 'key_shared');
-        else if (!same) moveToBlocked(entry, target.bytes, 'check_failed');
+        if (occupiedNow(target.source, target.key)) moveToBlocked(entryOf(target), target.bytes, 'key_shared');
+        else if (!same) moveToBlocked(entryOf(target), target.bytes, 'check_failed');
         else unchanged.set(id, target);
       }
-      const keys = [...unchanged.values()].map(target => target.key);
-      const outcome: RemovalOutcome = keys.length ? await removeFromPlatform(keys) : { deleted: [], failed: [] };
-      const failed = new Set(outcome.failed.map(failure => failure.key)), deleted = new Set(outcome.deleted);
-      for (const failure of outcome.failed.slice(0, 5)) logWarning('platform_leftover_removal_failed', new Error(failure.reason), { org_id: orgId, site_id: siteId, key: failure.key });
-      for (const target of unchanged.values()) {
-        if (!deleted.has(target.key) || failed.has(target.key)) { entry.failed++; continue; }
+      // Each bucket is asked for its own keys only.
+      const failed = new Set<string>(), deleted = new Set<string>();
+      for (const provider of ['draft_r2', 'legacy_r2'] as const) {
+        const keys = [...unchanged].filter(([, target]) => target.source.provider === provider).map(([id, target]) => ({ id, key: target.key }));
+        if (!keys.length) continue;
+        const outcome = await (provider === 'legacy_r2' ? removeFromLegacy : removeFromPlatform)(keys.map(item => item.key));
+        const gone = new Set(outcome.deleted), kept = new Set(outcome.failed.map(failure => failure.key));
+        for (const item of keys) { if (kept.has(item.key)) failed.add(item.id); else if (gone.has(item.key)) deleted.add(item.id); }
+        for (const failure of outcome.failed.slice(0, 5)) logWarning('platform_leftover_removal_failed', new Error(failure.reason), { org_id: orgId, site_id: siteId, key: failure.key });
+      }
+      for (const [id, target] of unchanged) {
+        const entry = entryOf(target);
+        if (!deleted.has(id) || failed.has(id)) { entry.failed++; continue; }
         // Every record that named the object is marked, also those on other pages.
         for (const media of target.group) {
           await store.compareAndUpdateDoc<Media>(`${paths.media(orgId, siteId)}/${media.id}`,
