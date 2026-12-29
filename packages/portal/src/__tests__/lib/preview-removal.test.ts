@@ -258,13 +258,17 @@ describe('an older preview with its own address', () => {
     await legacy(api, generated, 'moved', { deploy_url: `https://preview-${generated.site_label}.${SITES_DOMAIN}` });
     const kept = await legacy(api, generated, 'kept', {});
     await (await store()).updateDoc(paths.version(ORG, SITE, 'kept'), { deploy_url: `https://${kept}` });
+    // An address Core cannot read as the shared preview never counts as "moved".
+    await legacy(api, generated, 'other', { deploy_url: `https://abc123.${generated.pages_project}.pages.dev` });
+    await legacy(api, generated, 'unset', {});
 
     const result = await (await removal()).removeOrphanedPreviews(ORG, SITE);
 
     expect(result.status).toBe('removed');
-    expect(api.domains).toEqual([kept]);
-    expect(api.records.map(record => record.id)).toEqual(['rec-kept']);
-    expect(api.deployments.map(row => row.branch)).toEqual(['version-kept']);
+    expect(api.domains).toHaveLength(3);
+    expect(api.domains).toContain(kept);
+    expect(api.records.map(record => record.id)).toEqual(['rec-kept', 'rec-other', 'rec-unset']);
+    expect(api.deployments.map(row => row.branch)).toEqual(['version-kept', 'version-other', 'version-unset']);
     const s = await store();
     expect(await s.getDoc(targetPath('gone'))).toBeNull();
     expect(await s.getDoc(targetPath('moved'))).toBeNull();

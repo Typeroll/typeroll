@@ -73,11 +73,17 @@ interface Orphan { target: Target; versionId: string; shared: boolean }
 const targetsPath = (orgId: string, siteId: string) => `${paths.site(orgId, siteId)}/publishing_targets`;
 const firstLabel = (host: string) => host.toLowerCase().replace(/\.$/, '').split('.')[0] ?? '';
 
+function servesFrom(url: unknown, label: string): boolean {
+  if (typeof url !== 'string') return false;
+  try { return firstLabel(new URL(url).hostname) === label; } catch { return false; }
+}
+
 async function orphans(orgId: string, siteId: string): Promise<Orphan[]> {
   const store = getStore();
   const targets = await store.listDocs<Target>(targetsPath(orgId, siteId));
   if (!targets.some(target => target.id !== MAIN_VERSION_ID)) return [];
   const versions = new Map((await store.listDocs<SiteVersion>(paths.versions(orgId, siteId))).map(version => [version.id, version]));
+  const sharedLabel = publicationAddressLabel(generatedCloudflareNames(orgId, siteId).site_label!, SITE_PREVIEW_TARGET);
   const found: Orphan[] = [];
   for (const target of targets) {
     if (target.id === MAIN_VERSION_ID) continue;
@@ -87,9 +93,9 @@ async function orphans(orgId: string, siteId: string): Promise<Orphan[]> {
       continue;
     }
     const version = versions.get(target.id);
-    const host = target.last_publication?.website_host;
-    // A branch that has published to the shared preview since no longer points at its own older address.
-    if (!version || (host && version.deploy_url !== `https://${host}`)) found.push({ target, versionId: target.id, shared: false });
+    // A branch that exists keeps its older address until it provably serves from the shared preview:
+    // any other address (also one Core cannot read) is left alone.
+    if (!version || servesFrom(version.deploy_url, sharedLabel)) found.push({ target, versionId: target.id, shared: false });
   }
   return found;
 }
