@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.188
+
+- **Fix: deleting a branch answers quickly on a Site with many old publication records.** The preview removal added in 0.3.187 went through every record of a deleted branch in the same request, one at a time, including the record each dry run leaves, so `delete_branch` could take longer than a client waits. A record that never published is now dropped directly, the pass after a deletion stops starting work after eight seconds, and the rest continues in the background.
+
 ## 0.3.187
 
 - **Deleting a branch takes its published preview offline.** Deleting a branch used to remove only its content in Typeroll, so its static preview kept answering in the Organization's Cloudflare account. The deletion (portal, `DELETE /versions/{versionId}`, `delete_branch`) now also removes the DNS record Typeroll made for the preview address, that address on the Site's Pages project and the branch's preview deployments, and answers with a `preview` object (`status`, `removed`, `left`). Only what Typeroll can tie to the Site is removed; the rest is left and named, and the portal shows it. A branch cannot be deleted while a publication of it runs (`409 publication_in_progress`). The same removal runs in the background after each publication of a Site, which clears previews of branches deleted earlier and the separate `v-…` address of a branch that has since published to the Site's shared preview.

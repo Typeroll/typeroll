@@ -43,6 +43,8 @@ for (const width of [390, 1280]) {
       await page.screenshot({ path: info.outputPath('shape.png') });
       await crop.getByRole('button', { name: 'Set focal point', exact: true }).click();
 
+      // The point is saved on the picture only once its library record has loaded; until then it would go to the block.
+      await expect(crop.getByRole('radio', { name: 'Everywhere the picture is shown', exact: true })).toBeChecked();
       const stage = crop.locator('.tr-focal__stage');
       await stage.scrollIntoViewIfNeeded();
       const box = (await stage.boundingBox())!;

@@ -46,6 +46,9 @@ export const PREVIEW_DEPLOYMENT_BATCH = 20;
 const LISTED_PAGES = 4;
 const PAGE_SIZE = 25;
 const LEASE_MS = 120_000;
+/** How long one pass starts new removals; a person waits for the pass that follows a deletion. */
+const PASS_BUDGET_MS = 30_000;
+const DELETION_BUDGET_MS = 8_000;
 /** The owner a removal writes on the target while it works; never a deploy job id. */
 const REMOVAL_OWNER = 'preview-removal';
 
@@ -210,7 +213,7 @@ async function removeOne(orgId: string, site: Site & { id: string }, orphan: Orp
  * Cloudflare client in tests.
  */
 export async function removeOrphanedPreviews(orgId: string, siteId: string,
-  options: { retryLeft?: boolean; pages?: ProviderClient; now?: number } = {}): Promise<PreviewRemoval> {
+  options: { retryLeft?: boolean; pages?: ProviderClient; now?: number; budgetMs?: number } = {}): Promise<PreviewRemoval> {
   const store = getStore();
   const result: PreviewRemoval = { status: 'none', removed: [], left: [] };
   const site = await store.getDoc<Site>(paths.site(orgId, siteId));
@@ -219,8 +222,17 @@ export async function removeOrphanedPreviews(orgId: string, siteId: string,
   const rank = { none: 0, removed: 1, left: 2, pending: 3 } as const;
   const raise = (status: PreviewRemoval['status']) => { if (rank[status] > rank[result.status]) result.status = status; };
 
+  const started = Date.now();
   for (const orphan of await orphans(orgId, siteId)) {
     const { target } = orphan;
+    // A Site can hold many targets of deleted branches (every dry run leaves one): the rest waits for the next pass.
+    if (Date.now() - started > (options.budgetMs ?? PASS_BUDGET_MS)) { raise('pending'); break; }
+    // Never published: nothing is online, so the record alone goes, unless a publication holds it right now.
+    if (!target.last_publication && !target.preview_removal) {
+      if ((target.lease_until ?? 0) < (options.now ?? Date.now())) await store.deleteDoc(`${targetsPath(orgId, siteId)}/${target.id}`);
+      else raise('pending');
+      continue;
+    }
     if (target.preview_removal && !options.retryLeft) {
       result.left.push(...target.preview_removal.left);
       raise('left');
@@ -302,7 +314,7 @@ export async function runScheduledPreviewRemoval(source: string, payload: Record
 export async function removePreviewsAfterVersionDelete(orgId: string, siteId: string): Promise<PreviewRemoval> {
   let result: PreviewRemoval;
   try {
-    result = await removeOrphanedPreviews(orgId, siteId, { retryLeft: true });
+    result = await removeOrphanedPreviews(orgId, siteId, { retryLeft: true, budgetMs: DELETION_BUDGET_MS });
   } catch (error) {
     console.warn(JSON.stringify({ event: 'preview_removal_failed', site_id: siteId, ...(error instanceof ProviderError ? { status: error.status, codes: error.codes } : {}) }));
     result = { status: 'pending', removed: [], left: [] };
