@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { waitForHydration } from './helpers/ready';
 import { authenticatePersona } from './helpers/auth';
 import { PORTAL_ORIGIN, e2eStore } from './helpers/store';
 import { cloudflareBlocker } from '../../src/lib/publishing/cloudflare-diagnosis';
@@ -754,6 +755,8 @@ test('Cloudflare callback refreshes stale build permissions after connection UI 
   });
   await page.goto('/app/settings/publishing?cloudflare=connected');
   await expect(page.getByRole('tab', { name: /^Cloudflare/ })).toHaveAttribute('aria-selected', 'true');
+  // The selected tab is server-rendered; a click before the tabs hydrate is dropped.
+  await waitForHydration(page);
   await openTab(page, 'Builds');
   const card = page.getByRole('region', { name: 'Builds', exact: true });
   await expect(card.getByRole('status')).toHaveText('Build permissions verified.');
