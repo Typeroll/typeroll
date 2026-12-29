@@ -44,7 +44,9 @@
 //   (`media/<media id>/`, or `orgs/<organization>/sites/<site>/` from before
 //   media ids);
 // - a published version was built after the switch
-//   (`last_deployed_content_at` later than `recorded_at`), or, for the main
+//   (`last_deployed_content_at` later than `recorded_at`, or than
+//   `storage.grant_expires_at`, which the switch wrote before Core 0.3.172
+//   recorded its own time), or, for the main
 //   version, its latest publication recorded where it serves the file
 //   (`published_url`) and that is not the legacy address; null means it does
 //   not use the file. A record without the field is not used either, but only
@@ -292,7 +294,9 @@ export async function reviewSiteLeftovers(orgId: string, siteId: string, options
   let versions: Promise<Array<{ id: string; last_deployed_at?: string | null; last_deployed_content_at?: string | null }>> | null = null;
   /** Whether a publication of the Site may still show the file from the legacy public bucket. */
   const publishedBlock = async (media: Media, source: { recorded_at?: string }, records: Media[]): Promise<Verdict | null> => {
-    const recorded = source.recorded_at ? Date.parse(source.recorded_at) : NaN;
+    // The migration writes `storage.grant_expires_at` in the same update that switches the record, and nothing
+    // rewrites it on a ready record: it is the time of the switch for sources from before `recorded_at` (Core 0.3.172).
+    const recorded = Date.parse(source.recorded_at ?? media.storage?.grant_expires_at ?? '');
     const elsewhere = (address: unknown) => typeof address === 'string' && address !== '' && address !== legacy!.public_base && !address.startsWith(`${legacy!.public_base}/`);
     for (const version of await (versions ??= store.listDocs(paths.versions(orgId, siteId)))) {
       if (!version.last_deployed_at) continue;

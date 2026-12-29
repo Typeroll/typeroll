@@ -307,6 +307,12 @@ describe('earlier copies of migrated media', () => {
       expect(await review({ ignoreGrace: true })).toMatchObject({ leftovers: 2, removed: 1, blocked_by: { still_published: 1 } });
       expect(has(PLATFORM, LEGACY, key)).toBe(false);
       expect(has(PLATFORM, LEGACY, timeless)).toBe(true);
+      // Before Core 0.3.172 the switch left its time on the record's storage only.
+      await getStore().updateDoc(mediaPath('timeless'), { storage: { ...(await record('timeless')).storage, grant_expires_at: ago(DAY) } });
+      expect(await review({ ignoreGrace: true })).toMatchObject({ leftovers: 1, eligible: 0, blocked_by: { still_published: 1 } });
+      await getStore().updateDoc(mediaPath('timeless'), { storage: { ...(await record('timeless')).storage, grant_expires_at: ago(30 * DAY) } });
+      expect(await review({ ignoreGrace: true })).toMatchObject({ leftovers: 1, removed: 1 });
+      expect(has(PLATFORM, LEGACY, timeless)).toBe(false);
     });
 
     it('wait for the grace period like every earlier copy', async () => {

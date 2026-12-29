@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.186
+
+- **Fix: the leftover review knows when a file moved before Core 0.3.172.** A legacy public copy is compared with when each published version was built, but moves made before 0.3.172 have no `recorded_at`, so every Site with a published preview version kept all its copies (`still_published`). The move wrote its time to the record's `storage.grant_expires_at`; that time is used when `recorded_at` is missing. A preview built before the move still keeps the copies.
+
 ## 0.3.185
 
 - **Fix: the leftover review no longer keeps every legacy public copy of a published Site.** In 0.3.184 a file that the latest publication does not use, and whose record therefore never got a published address, was counted as `still_published`, and so was every key in the layout from before media ids (`orgs/<organization>/sites/<site>/`, counted as `key_outside_site`). A published version built after the move now passes by its time; a file without a recorded address counts as unused when another file of the Site has one; and the older key layout is accepted for exactly its own Organization and Site.
