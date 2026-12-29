@@ -2189,7 +2189,9 @@ ids), and each published version either was built after the move or, for the
 main version, recorded an address for the file that is not under
 `R2_PUBLIC_BASE_URL` or that it does not use the file. A file without a
 recorded address counts as unused only when another file of the Site has one.
-A Site that was never published shows nothing. Everything else is counted as
+A Site that was never published shows nothing. A preview of another version
+that was built before the move keeps the copies of its Site until that version
+is published again or deleted. Everything else is counted as
 `still_published` and stays until the Site is published again or the media
 item is deleted. The check reads what publications recorded, not the pages
 themselves: an address written by hand outside Typeroll's media fields, or
