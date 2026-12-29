@@ -129,11 +129,11 @@ the Pages project, the Git repository and media are not touched.
 
 The answer to the deletion carries a `preview` object:
 
-| Field     | Meaning                                                                                              |
-| --------- | ---------------------------------------------------------------------------------------------------- |
+| Field     | Meaning                                                                                               |
+| --------- | ----------------------------------------------------------------------------------------------------- |
 | `status`  | `none` (nothing was online), `removed`, `left`, or `pending` (the rest is removed in the background). |
-| `removed` | What was taken offline.                                                                              |
-| `left`    | What Typeroll had to leave, each with what to do. The portal shows these before it opens `main`.     |
+| `removed` | What was taken offline.                                                                               |
+| `left`    | What Typeroll had to leave, each with what to do. The portal shows these before it opens `main`.      |
 
 Typeroll removes only what it can tie to the Site. It leaves a preview, and
 says so in `left`, when the Cloudflare account it was published to is not
