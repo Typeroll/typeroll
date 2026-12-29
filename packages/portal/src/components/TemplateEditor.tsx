@@ -27,7 +27,7 @@ import { CORE_BLOCK_TYPES, TEMPLATE_CONTENT_SLOT_TYPE_ID } from '@typeroll/share
 import { blockLabels, type BlockLabelTable } from '../i18n/block-labels';
 import { Plus, GripVertical, ArrowLeft, History, Trash2 } from 'lucide-react';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
-import { BlockLibrary, BlockTree, BlockFieldForm, DeviceToggle, DEFAULT_BP, ICONS, blockLabel } from './BlockPageEditor';
+import { BlockLibrary, BlockTree, BlockFieldForm, DeviceToggle, DEFAULT_BP, ICONS, blockDndAccessibility, blockLabel } from './BlockPageEditor';
 import { deletedBlockLine, installBlockKeyShortcuts, useEditorNotice } from './block-delete';
 import { GlobalBlocksContext, RenderVersionContext, SiteColorsContext, SiteFontsContext, SiteStylesContext } from './FieldInput';
 import type { GlobalBlockSummary } from './editor-context';
@@ -355,6 +355,7 @@ function TemplateEditor({ siteId, template, responsiveBreakpoints, siteStyles, r
     onMove: handleMove,
     onNewDragStart: () => setLeftTab('structure'),
   });
+  const dndAccessibility = useMemo(() => blockDndAccessibility(draft.blocks ?? [], registry, t), [draft.blocks, registry, t]);
 
   async function setStatus_(s: 'draft' | 'published'): Promise<void> {
     if (isGlobal) {
@@ -462,7 +463,7 @@ function TemplateEditor({ siteId, template, responsiveBreakpoints, siteStyles, r
           </button>
         ))}
       </nav>
-      <DndContext {...dnd.contextProps}>
+      <DndContext {...dnd.contextProps} accessibility={dndAccessibility}>
       <div className="block-editor__body">
         <aside id="block-editor-blocks" className="block-editor__blocks">
           <div style={tabBar}>

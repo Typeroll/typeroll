@@ -10,6 +10,7 @@ import { knownMedia, loadMediaRecord, mediaAddressName } from '../lib/media/medi
 import { thumbnailSource } from '../lib/media/thumbnail-source';
 import { mediaKind } from '../lib/media/media-search';
 import { useContentLanguage, useContentT } from './content-i18n';
+import { listDndAccessibility } from './dnd-accessibility';
 
 let keySeed = 0;
 const nextKey = () => `item-${++keySeed}`;
@@ -138,6 +139,8 @@ export default function ArrayFieldInput({
     if (from >= 0 && to >= 0 && from !== to) move(from, to);
   };
 
+  const dndAccessibility = listDndAccessibility(id => { const index = keys.indexOf(id); return index < 0 ? '' : titleOf(index); }, t, { moveAnnounced: true });
+
   return (
     <fieldset className="array-input" aria-describedby={describedBy}>
       <legend className="array-input__legend">{label}</legend>
@@ -145,7 +148,7 @@ export default function ArrayFieldInput({
       <p className="array-input__meta">
         {t('content.fields.array.count', { count: value.length })}{limits.hint ? ` · ${limits.hint}` : ''}
       </p>
-      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd} accessibility={dndAccessibility}>
         <SortableContext items={keys} strategy={verticalListSortingStrategy}>
           <ol className="array-input__items">
             {value.map((raw, index) => {
