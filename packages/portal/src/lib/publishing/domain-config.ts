@@ -83,6 +83,11 @@ export interface DomainConfiguration {
   www_redirect?: boolean;
   /** Result of the last check of the implicit www redirect, recorded once per publication or repair. Never user input. */
   implicit_redirects?: import('./www-redirect').ImplicitRedirect[] | null;
+  /**
+   * Hosts of the domain left out of a switch on purpose, each with its reason (host-plan.ts). Such a host gets no
+   * default redirect either. Like `www_redirect`, not a traffic setting: it never changes the revision.
+   */
+  excluded_hosts?: import('./host-plan').ExcludedHost[];
 }
 
 /** Effective output origins. Saving future settings is inert; explicit publication selects them. */
@@ -541,7 +546,11 @@ export function isDomainDroppedAtCreation(error: unknown): error is ConnectionEr
 async function writeSiteDomains(orgId: string, siteId: string, input: Record<string, unknown>, previous: DomainConfiguration, desired: PublicationHosts): Promise<DomainConfiguration> {
   const wwwRedirect = parseWwwRedirect(input.www_redirect, previous.www_redirect !== false);
   // The opt-out is not a traffic setting: it never touches the revision, preparation or an approval in progress.
-  const wwwChange = wwwRedirect !== (previous.www_redirect !== false) ? { www_redirect: wwwRedirect } : null;
+  const { parseExcludedHosts, sameExcludedHosts } = await import('./host-plan');
+  const excluded = parseExcludedHosts(input.excluded_hosts, previous.excluded_hosts, desired);
+  // Neither is the list of hosts left out of the switch: it decides what blocks a preparation, not what is served.
+  const wwwChange: Partial<DomainConfiguration> | null = wwwRedirect !== (previous.www_redirect !== false) || !sameExcludedHosts(previous.excluded_hosts, excluded)
+    ? { ...(wwwRedirect !== (previous.www_redirect !== false) ? { www_redirect: wwwRedirect } : {}), ...(sameExcludedHosts(previous.excluded_hosts, excluded) ? {} : { excluded_hosts: excluded }) } : null;
   const sameOutput = samePublicationHosts(previous.desired, desired);
   if (sameOutput && sameRedirectHosts(previous.desired, desired) && previous.dns_mode === input.dns_mode) {
     if (!wwwChange) return previous;
@@ -610,6 +619,14 @@ export async function approveDomainCutover(orgId: string, siteId: string, input:
   if (inUse.length && approver.owner !== true) {
     throw new ConnectionError(`${inUse.join(', ')} ${inUse.length === 1 ? 'is in use: its DNS record currently leads' : 'are in use: their DNS records currently lead'} somewhere else. An owner or administrator of the Organization that owns this site must approve this traffic switch. An administrator of an Organization the site is shared with, or a site API key created by another Organization, can prepare it, and can switch names that have no record yet.`,
       403, 'owner_approval_required', { host: inUse.join(', '), reason: 'hostname_in_use' });
+  }
+  // Every host of the domain that answers today has a decision before traffic moves, read fresh: a host added to
+  // the zone since the preparation blocks the switch too. A switch already in progress is resumed as approved.
+  if (current.state !== 'distributing') {
+    const [{ buildHostPlan, hostPlanBlockers }, { siteZoneSources }] = await Promise.all([import('./host-plan'), import('./host-checks')]);
+    // Without a readable account the plan falls back to the apex and www by name and one public request each.
+    const undecided = hostPlanBlockers(await buildHostPlan(current, await siteZoneSources(orgId, siteId).catch(() => [])), current);
+    if (undecided.length) throw new ConnectionError(undecided.map(item => `${item.message} ${item.remedy}`).join(' '), 409, 'host_decision_required', { blockers: undecided });
   }
   // The candidate itself or the settings for later publications must not hide the launched site, unless explicitly allowed.
   if (current.state !== 'distributing') await (await import('./launch-robots')).assertIndexableLaunch(orgId, siteId, current, input);

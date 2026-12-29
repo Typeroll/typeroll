@@ -1642,7 +1642,13 @@ Site domain settings accept `redirect_hosts`, a list of hostnames, and
 `www_redirect` (default `true`; `false` opts out of the automatic redirect of the
 www counterpart). Reads add `implicit_redirect_hosts` beside `redirect_hosts` in
 `desired` and `active` and report status in `implicit_redirects` with
-`source: "default"`; never send them back as input. Reads and saves
+`source: "default"`; never send them back as input. `excluded_hosts` is a list
+of `{ host, reason }`: hosts of the domain that stay where they are. Before a
+change of the website or redirect hosts, every host of the domain that answers
+needs a decision, or preparing and approving return 409
+`host_decision_required` (see
+[domains](../../publishing/domains/#every-host-of-the-domain-needs-a-decision)).
+Reads and saves
 return `host_checks` with `blockers` and `warnings`, each with `code`, `host` and
 `message`: for example `apex_zone_required`, `apex_zone_in_other_account`,
 `zone_not_active` (with the zone's nameservers), `redirect_zone_required` or

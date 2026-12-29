@@ -878,7 +878,7 @@ it('keeps the candidate and existing traffic when the provider cannot prevalidat
 
 });
 
-it.each(['live', 'timeout', 'manual rollback'])('switches one reviewed record after acceptance and handles %s under the publication lease', async (outcome) => {
+it.each(['live', 'timeout', 'manual rollback', 'another server on one address'])('switches one reviewed record after acceptance and handles %s under the publication lease', async (outcome) => {
   const store = getStore();
   const active = { website_host: 'old.example.com', media_host: null, media_path_prefix: '' };
   await store.updateDoc(siteDomainConfigPath('org', 'site'), { active });
@@ -930,6 +930,31 @@ it.each(['live', 'timeout', 'manual rollback'])('switches one reviewed record af
       error: expect.stringContaining('www.example.com was still pending, not active') });
     expect(records[0]).toMatchObject({ type: 'A', content: '192.0.2.10', proxied: false });
     expect(await getSiteDomains('org', 'site')).toMatchObject({ active, rollback_status: 'rolled_back' });
+    return;
+  }
+  if (outcome === 'another server on one address') {
+    // The home page is the publication, but the earlier server still answers its sign-in page: the host is not live.
+    const { hostNetwork } = await import('../../lib/publishing/host-probes');
+    const offline = hostNetwork.fetch;
+    hostNetwork.fetch = (async (input: string | URL) => {
+      const url = new URL(String(input));
+      if (url.protocol === 'http:') return new Response(null, { status: 301, headers: { location: `https://${url.host}${url.pathname}` } });
+      return url.pathname === '/wp-login.php' ? new Response('<form>', { status: 200 }) : new Response(null, { headers: { 'x-typeroll-publication': 'a'.repeat(64) } });
+    }) as typeof fetch;
+    try {
+      validated = true;
+      expect(await executeCustomerPublication(args)).toBe('waiting');
+      expect(await store.getDoc<any>(jobPath)).toMatchObject({ status: 'running', phase: 'waiting for www.example.com to answer from Typeroll on every address',
+        verification_message: expect.stringContaining('https://www.example.com/wp-login.php answered HTTP 200'),
+        host_probes: { failing: 'www.example.com', hosts: [{ host: 'www.example.com', role: 'website', ok: false }] } });
+      expect((await getSiteDomains('org', 'site')).state).not.toBe('live');
+      await store.updateDoc(`${paths.site('org', 'site')}/domain_cutovers/${prepared.candidate!.id}`, { deadline_at: Date.now() - 1 });
+      await executeCustomerPublication(args);
+      expect(await store.getDoc<any>(jobPath)).toMatchObject({ status: 'failed', failure: { code: 'host_not_served_by_platform' },
+        error: expect.stringContaining('www.example.com was still answered by another server') });
+      expect(records[0]).toMatchObject({ type: 'A', content: '192.0.2.10', proxied: false });
+      expect(await getSiteDomains('org', 'site')).toMatchObject({ active, rollback_status: 'rolled_back' });
+    } finally { hostNetwork.fetch = offline; }
     return;
   }
   validated = true;

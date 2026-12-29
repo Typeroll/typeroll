@@ -90,12 +90,15 @@ export function wwwRedirectEnabled(config: Pick<DomainConfiguration, 'www_redire
  * Implicit redirect hosts for a website host: its www counterpart (or one recorded with the zone at
  * publication), minus explicit redirect hosts, the media host and hosts listed in `exclude`.
  */
-export function implicitRedirectHosts(config: Pick<DomainConfiguration, 'www_redirect' | 'implicit_redirects'>, hosts: PublicationHosts | null | undefined, exclude: string[] = []): string[] {
+export function implicitRedirectHosts(config: Pick<DomainConfiguration, 'www_redirect' | 'implicit_redirects' | 'excluded_hosts'>, hosts: PublicationHosts | null | undefined, exclude: string[] = []): string[] {
   const target = hosts?.website_host;
   if (!target || !wwwRedirectEnabled(config)) return [];
   const recorded = (config.implicit_redirects ?? []).filter(item => item.target_host === target).map(item => item.host);
-  return eligible([wwwCounterpart(target), ...recorded], hosts, exclude);
+  return eligible([wwwCounterpart(target), ...recorded], hosts, [...exclude, ...excludedHosts(config)]);
 }
+
+/** Hosts left out of the domain on purpose (excluded_hosts) never get the default redirect. */
+const excludedHosts = (config: Pick<DomainConfiguration, 'excluded_hosts'>) => (config.excluded_hosts ?? []).map(item => item.host);
 
 function eligible(candidates: Array<string | null>, hosts: PublicationHosts, exclude: string[]): string[] {
   const skip = new Set([hosts.website_host, hosts.media_host, ...(hosts.redirect_hosts ?? []), ...exclude].filter(Boolean));
@@ -106,11 +109,13 @@ function eligible(candidates: Array<string | null>, hosts: PublicationHosts, exc
  * Whether a publication that changes no content should still finish (without a rebuild) to check the
  * implicit redirect: never checked yet, not verified, or a rule to release after an opt-out.
  */
-export function implicitRedirectsPending(config: Pick<DomainConfiguration, 'www_redirect' | 'implicit_redirects'>, hosts: PublicationHosts, exclude: string[] = []): boolean {
+export function implicitRedirectsPending(config: Pick<DomainConfiguration, 'www_redirect' | 'implicit_redirects' | 'excluded_hosts'>, hosts: PublicationHosts, exclude: string[] = []): boolean {
   const target = hosts.website_host;
   if (!target) return false;
   if (!wwwRedirectEnabled(config)) return (config.implicit_redirects ?? []).some(item => item.managed_rule);
   if (config.implicit_redirects == null) return true;
+  // A host excluded since its rule was written still has that rule to release.
+  if (config.implicit_redirects.some(item => item.managed_rule && excludedHosts(config).includes(item.host))) return true;
   return implicitRedirectHosts(config, hosts, exclude).some(host => !config.implicit_redirects!.some(item => item.host === host && item.target_host === target && item.status === 'verified'));
 }
 
@@ -145,7 +150,7 @@ export function withImplicitRedirects<T extends DomainConfiguration>(config: T) 
       : `After the site is live at ${target}, its next publication makes https://${host} answer 301 to it.`,
   });
   // After an opt-out, a rule Typeroll could not release yet stays visible until it is removed.
-  const releasing = enabled ? [] : recorded.filter(item => item.managed_rule && item.issue?.code === 'www_redirect_release_failed');
+  const releasing = recorded.filter(item => item.managed_rule && item.issue?.code === 'www_redirect_release_failed' && (!enabled || excludedHosts(config).includes(item.host)));
   return { ...config, www_redirect: enabled, desired: project(config.desired)!, active: project(config.active),
     implicit_redirects: [...implicit_redirects, ...releasing] };
 }
@@ -208,7 +213,7 @@ export interface ImplicitRedirectContext {
   /** The site's Cloudflare Pages project: a counterpart proxied to it serves this same site. */
   project: string;
   /** Saved settings: opt-out and the last recorded result. */
-  config: Pick<DomainConfiguration, 'www_redirect' | 'implicit_redirects'>;
+  config: Pick<DomainConfiguration, 'www_redirect' | 'implicit_redirects' | 'excluded_hosts'>;
   /** The published hosts: explicit redirect hosts and the media host are never implicit. */
   hosts: PublicationHosts;
   /** Previous website addresses, handled by their own redirect. */
@@ -346,10 +351,11 @@ async function checkCounterpart(ctx: ImplicitRedirectContext, host: string, prev
 /** After an opt-out, remove the host from the Typeroll rule it was added to. Never touches DNS or other rules. */
 async function releaseCounterpart(ctx: ImplicitRedirectContext, item: ImplicitRedirect): Promise<ImplicitRedirect | null> {
   const zone = item.managed_rule!;
+  const why = wwwRedirectEnabled(ctx.config) ? `${item.host} is excluded from the domain` : 'www_redirect is off';
   const failed = (message: string) => ({ ...item, status: 'warning' as const, checked_at: now(), message, next_action: 'repair_previous_host_redirects' as const,
     issue: { code: 'www_redirect_release_failed' as const, message, remedy: `Remove ${item.host} from the rule ${previousRuleRef(item.target_host)} in Cloudflare → ${zone.zone_name} → Rules → Redirect Rules, or run repair_previous_host_redirects again.` } });
   if (ctx.exclude.includes(item.host)) return null;
-  if (ctx.dnsMode === 'external') return failed(`www_redirect is off, but ${item.host} is still listed in Typeroll's redirect rule in ${zone.zone_name}, and Typeroll does not change rules with external DNS.`);
+  if (ctx.dnsMode === 'external') return failed(`${why}, but ${item.host} is still listed in Typeroll's redirect rule in ${zone.zone_name}, and Typeroll does not change rules with external DNS.`);
   try {
     const access = await hostingDns(ctx.org, ctx.group, item.host);
     const provider = access.provider;
@@ -367,7 +373,7 @@ async function releaseCounterpart(ctx: ImplicitRedirectContext, item: ImplicitRe
     return null;
   } catch (error) {
     console.warn(JSON.stringify({ event: 'www_redirect_release_failed', org_id: ctx.org, site_id: ctx.site, host: item.host, code: error instanceof ConnectionError ? error.code : 'provider_error' }));
-    return failed(`www_redirect is off, but Typeroll could not remove ${item.host} from its redirect rule in ${zone.zone_name} yet.`);
+    return failed(`${why}, but Typeroll could not remove ${item.host} from its redirect rule in ${zone.zone_name} yet.`);
   }
 }
 
@@ -384,16 +390,22 @@ export async function maintainImplicitRedirects(ctx: ImplicitRedirectContext): P
       return kept;
     }
     const hosts = { ...ctx.hosts, website_host: ctx.target };
-    let candidates = implicitRedirectHosts({ www_redirect: true, implicit_redirects: [] }, hosts, ctx.exclude);
+    const excluded = excludedHosts(ctx.config);
+    let candidates = implicitRedirectHosts({ www_redirect: true, implicit_redirects: [], excluded_hosts: ctx.config.excluded_hosts }, hosts, ctx.exclude);
     if (!candidates.length && ctx.dnsMode === 'automatic' && counterpartNeedsZone(ctx.target)) {
       // example.co.uk and www.example.co.uk: only the zone tells an apex from a subdomain.
       try {
         const access = await hostingDns(ctx.org, ctx.group, ctx.target);
         const zone = await findZone(access.provider, access.accountId, ctx.target);
-        candidates = eligible([wwwCounterpart(ctx.target, zone?.name)], hosts, ctx.exclude);
+        candidates = eligible([wwwCounterpart(ctx.target, zone?.name)], hosts, [...ctx.exclude, ...excluded]);
       } catch (error) { logSkipped('www-redirect/maintainImplicitRedirects/hostingDns', error); candidates = []; }
     }
     const entries: ImplicitRedirect[] = [];
+    // A host excluded since Typeroll listed it in its rule is taken out of that rule again.
+    for (const item of recorded.filter(entry => entry.managed_rule && entry.target_host === ctx.target && excluded.includes(entry.host))) {
+      const left = await releaseCounterpart(ctx, item);
+      if (left) entries.push(left);
+    }
     for (const host of candidates) {
       const previous = recorded.find(item => item.host === host && item.target_host === ctx.target);
       try { entries.push(await checkCounterpart(ctx, host, previous)); }

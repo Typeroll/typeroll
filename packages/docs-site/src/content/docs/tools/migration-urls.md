@@ -193,6 +193,13 @@ exclusions without reasons, saved-link integrity, the exact hosted deployment,
 deployed URL parity, untested URL variants, and reviewed content/SEO parity as
 separate sections.
 
+`hosts` says whether every host of the domain is settled: `not_configured`,
+`undecided` (a host that answers has no decision in the domain switch, issue
+`host_decision_required`), `decided` (before the switch), `unverified` (a live
+host is answered by another server or its www redirect is incomplete, issue
+`host_not_verified`) or `verified`. See
+[every host of the domain needs a decision](../../publishing/domains/#every-host-of-the-domain-needs-a-decision).
+
 `launch_ready` remains false when any section is absent or failed. A new deploy
 also makes both URL and SEO evidence stale, even if the content appears
 unchanged; rerun the checks against that deployment. This prevents “zero

@@ -16,7 +16,7 @@ type Provider = (route: string, options?: { method?: string; body?: unknown; mis
 export interface HostCheckItem {
   code: 'apex_zone_required' | 'apex_zone_in_other_account' | 'zone_not_active' | 'domain_zone_required' |
     'redirect_zone_required' | 'redirect_host_certificate_unavailable' | 'zone_check_unavailable' | 'redirect_outside_cloudflare' |
-    'previous_host_saas_hostname' | 'bulk_redirects_need_proxied_record' | 'website_record_not_proxied' | import('./previous-hosts').PreviousHostIssueCode | import('./www-redirect').ImplicitRedirectIssueCode;
+    'previous_host_saas_hostname' | 'bulk_redirects_need_proxied_record' | 'website_record_not_proxied' | 'host_decision_required' | import('./previous-hosts').PreviousHostIssueCode | import('./www-redirect').ImplicitRedirectIssueCode;
   /** `info` is a note about the live site (HostChecks.notes): nothing to resolve. */
   severity: 'blocking' | 'warning' | 'info';
   host: string;
@@ -48,6 +48,8 @@ export interface HostChecks {
   warnings: HostCheckItem[];
   /** Facts about the live site that ask for nothing, for example a website record that is DNS only. Omitted when empty. */
   notes?: HostCheckItem[];
+  /** Every host of the domain that answers today and the decision it has (host-plan.ts). Omitted before a website host is saved. */
+  plan?: import('./host-plan').HostPlan;
 }
 
 export interface ZoneSource { account: 'hosting' | 'organization'; accountId: string; provider: Provider }
@@ -141,6 +143,23 @@ export async function previousHostSaasCheck(host: string, fetchImpl?: typeof fet
   }
 }
 
+/**
+ * Add the plan of the domain's hosts. Before a switch, a host that answers today and is neither the website, a
+ * redirect or the media host nor excluded with a reason is a blocker: nothing moves while a host is undecided.
+ * A plan that cannot be built leaves the checks as they were.
+ */
+export async function withHostPlan(checks: HostChecks, config: DomainConfiguration, sources: readonly ZoneSource[]): Promise<HostChecks> {
+  try {
+    // Loaded on use: host-plan depends on redirect-hosts, which depends on this module.
+    const { buildHostPlan, hostPlanBlockers } = await import('./host-plan');
+    const plan = await buildHostPlan(config, sources);
+    if (!plan) return checks;
+    checks.plan = plan;
+    checks.blockers.push(...hostPlanBlockers(plan, config));
+  } catch (error) { logSkipped('host-checks/withHostPlan', error); }
+  return checks;
+}
+
 /** A switch to the desired website host is still ahead and the host has existing traffic to take over. */
 export function previousHostSwitchPending(config: DomainConfiguration): boolean {
   const host = config.desired.website_host;
@@ -219,14 +238,17 @@ export async function siteZoneSources(orgId: string, siteId: string): Promise<Zo
 /** Host checks for the saved future hosts, briefly cached because settings pages poll. */
 export async function siteHostChecks(orgId: string, siteId: string, config: DomainConfiguration): Promise<HostChecks | null> {
   if (!config.desired.website_host) return null;
-  const key = `${orgId}\0${siteId}\0${config.revision}\0${config.state}`;
+  // The www opt-out and the excluded hosts change the plan without changing the revision.
+  const key = `${orgId}\0${siteId}\0${config.revision}\0${config.state}\0${config.www_redirect !== false}\0${JSON.stringify(config.excluded_hosts ?? [])}`;
   const cached = cache.get(key);
   if (cached && cached.expires > Date.now()) return cached.value;
   const sources = await siteZoneSources(orgId, siteId);
   const value = await checkPublicationHosts(config.desired, config.dns_mode, sources);
   // Loaded on use: see siteDomainsWithChecks.
+  await withHostPlan(value, config, sources);
   const www = await (await import('./www-redirect')).plannedWwwRedirectCheck(config, sources);
-  if (www) value.warnings.push(www);
+  // A counterpart without a decision is already a blocker; the warning would say the same twice.
+  if (www && !value.plan?.undecided.includes(www.host)) value.warnings.push(www);
   const saas = previousHostSwitchPending(config) ? await previousHostSaasCheck(config.desired.website_host) : null;
   if (saas) value.warnings.push(saas);
   const bulk = await bulkRedirectCheck(orgId, siteId, config);
