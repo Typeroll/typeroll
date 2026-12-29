@@ -6,6 +6,7 @@ import { siteDomainConfigPath, type DomainConfiguration } from './domain-config'
 import { observeRedirectHost, observeWebsiteHost, servingIssue, type ServingIssue, type ServingObservation } from './serving-host';
 import { hostPointsAtProject, observePagesDomain, pagesDomainIssue, type PagesDomainIssue, type PagesDomainObservation } from './pages-domain-status';
 import { assertSiteNotMigrating } from './hosting-migration-guard';
+import { conclusiveFailures, probeRedirectHost, probeWebsiteHost } from './host-probes';
 
 /**
  * Live-serving verification after a website host goes live. A traffic switch
@@ -83,14 +84,35 @@ export async function scheduleServingChecks(org: string, site: string, input: { 
     payload: { publication_id: input.publication_id, website_host: input.website_host, live_at: now } });
 }
 
+/** Redirect hosts of the live website host: the saved ones, and a www counterpart whose default redirect was verified. */
+export function liveRedirectHosts(config: DomainConfiguration): string[] {
+  const website = config.published?.hosts.website_host;
+  if (!website || config.active?.website_host !== website) return [];
+  const excluded = new Set((config.excluded_hosts ?? []).map(item => item.host));
+  const verified = config.www_redirect === false ? [] : (config.implicit_redirects ?? []).filter(item => item.target_host === website && item.status === 'verified' && !excluded.has(item.host)).map(item => item.host);
+  return [...new Set([...(config.active.redirect_hosts ?? []), ...verified])];
+}
+
+/**
+ * A host that looks served from one address can still be answered by an earlier server on others (its robots.txt,
+ * sitemap or sign-in page), so each host is also asked for several addresses over https and http (host-probes.ts).
+ * Only a proven answer from elsewhere turns the observation; a probe without an answer changes nothing.
+ */
+async function withProbes(observation: ServingObservation, target: string, expected: string, fetchImpl?: typeof fetch): Promise<ServingObservation> {
+  if (observation.status !== 'serving') return observation;
+  const check = expected.slice(0, 16);
+  const failures = conclusiveFailures(observation.role === 'website' ? await probeWebsiteHost(observation.host, check, fetchImpl) : await probeRedirectHost(observation.host, target, check, fetchImpl));
+  return failures.length ? { ...observation, status: 'other_host', failed_addresses: failures } : observation;
+}
+
 /** Observe the live website host and its redirect hosts against the current publication. */
 export async function checkLiveServing(config: DomainConfiguration, fetchImpl?: typeof fetch): Promise<{ status: Exclude<ServingCheck['status'], 'pending'>; hosts: ServingObservation[]; issue: ServingIssue | null; failing: ServingObservation | null }> {
   const expected = config.published!.publication_id;
   const website = config.published!.hosts.website_host!;
-  const redirects = config.active?.website_host === website ? config.active.redirect_hosts ?? [] : [];
+  const redirects = liveRedirectHosts(config);
   const hosts = await Promise.all([
-    observeWebsiteHost(website, expected, fetchImpl),
-    ...redirects.map(host => observeRedirectHost(host, website, expected, fetchImpl)),
+    observeWebsiteHost(website, expected, fetchImpl).then(observation => withProbes(observation, website, expected, fetchImpl)),
+    ...redirects.map(host => observeRedirectHost(host, website, expected, fetchImpl).then(observation => withProbes(observation, website, expected, fetchImpl))),
   ]);
   const failing = hosts.find(host => host.status === 'other_host') ?? hosts.find(host => host.status === 'other_publication') ?? null;
   if (failing) return { status: failing.status as 'other_host' | 'other_publication', hosts, failing, issue: servingIssue(failing, expected) };

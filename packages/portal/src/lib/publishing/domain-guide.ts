@@ -10,7 +10,7 @@ import { getStore } from '../datastore';
 import { getSiteDomains, saveSiteDomains, approveDomainCutover, DEFAULT_VALIDATION_TIMEOUT_MINUTES } from './domain-config';
 import { domainChangeImpact } from './domain-impact';
 import { candidateAwaitsApproval, endedDistribution, prepareDomainTransition, readSiteDomainsFresh, refreshWaitingCandidate } from './domain-transition';
-import { checkPublicationHosts, liveWebsiteRecordCheck, previousHostSaasCheck, previousHostSwitchPending, siteZoneSources, withPreviousHostChecks } from './host-checks';
+import { checkPublicationHosts, liveWebsiteRecordCheck, previousHostSaasCheck, previousHostSwitchPending, siteZoneSources, withHostPlan, withPreviousHostChecks } from './host-checks';
 import { clearStalePreparation, stalePreparationStatus } from './stale-preparation';
 import { plannedWwwRedirectCheck, withImplicitRedirectChecks, withImplicitRedirects } from './www-redirect';
 import { findPagesProjectWithDomain, findZone, pagesDomainTakenError } from './domain-provider';
@@ -36,13 +36,28 @@ export async function readDomainGuide(org: string, site: string) {
   const config = await refreshServingAlarm(org, site, await readSiteDomainsFresh(org, site)), group = await siteHostingGroup(org, site);
   const checks: Check[] = [];
   const sources = await siteZoneSources(org, site);
-  const checkedHosts = await checkPublicationHosts(config.desired, config.dns_mode, sources);
+  const checkedHosts = await withHostPlan(await checkPublicationHosts(config.desired, config.dns_mode, sources), config, sources);
   const hosts = withImplicitRedirectChecks(withPreviousHostChecks(checkedHosts, config), config);
   checks.push({ id: 'hosting_account', status: sources.some(source => source.account === 'hosting') ? 'ready' : 'action_required', message: sources.some(source => source.account === 'hosting') ? 'The Hosting Group account is connected.' : 'Connect Cloudflare in Organization → Publishing.', details: { hosting_group_id: group.id, account_id: sources.find(source => source.account === 'hosting')?.accountId ?? null } });
   checks.push({ id: 'host_requirements', status: hosts.blockers.length ? 'action_required' : hosts.warnings.length ? 'waiting' : config.desired.website_host ? 'ready' : 'action_required', message: hosts.blockers[0]?.message ?? hosts.warnings[0]?.message ?? (config.desired.website_host ? 'The website and redirect hosts are supported.' : 'Save the future website address.'), details: hosts });
   // Before a switch: what keeps the www counterpart from redirecting afterwards. Listed with its redirect below.
-  const www = await plannedWwwRedirectCheck(config, sources);
+  const plannedWww = await plannedWwwRedirectCheck(config, sources);
+  // A counterpart without a decision is a blocker of its own (host_decision below).
+  const www = plannedWww && !hosts.plan?.undecided.includes(plannedWww.host) ? plannedWww : null;
   if (www) hosts.warnings.push(www);
+  // Every host of the domain that answers today, with its decision. Before a switch, an undecided host blocks it.
+  for (const host of hosts.plan?.hosts ?? []) {
+    if (host.decision === 'website') continue;
+    const undecided = hosts.plan!.undecided.includes(host.host);
+    const blocker = hosts.blockers.find(item => item.code === 'host_decision_required' && item.host === host.host);
+    if (host.decision === 'undecided' && !undecided) continue;
+    checks.push({ id: `host_decision:${host.host}`, status: blocker ? 'action_required' : undecided ? 'waiting' : 'ready',
+      message: blocker ? `${blocker.message} ${blocker.remedy}` : undecided ? `${host.host} answers today and has no decision. It must have one before the next change of the website or redirect hosts.`
+        : host.decision === 'excluded' ? `${host.host} is left out of the domain switch: ${host.reason}`
+        : host.decision === 'redirect' ? `${host.host} redirects to ${config.desired.website_host}${host.source === 'default' ? ' (default www redirect, verified)' : ' and switches in the same approval'}.`
+        : host.decision === 'media' ? `${host.host} is the media host.` : `${host.host} is an earlier website address with its own redirect.`,
+      details: { kind: host.kind, decision: host.decision, source: host.source ?? null, reason: host.reason ?? null, points_to: host.points_to, records: host.records ?? null, answers: host.answers ?? null, blocking: Boolean(blocker) } });
+  }
   // A previous host's Cloudflare for SaaS hostname blocks Pages validation until it is removed there (CH-07).
   const saasHost = previousHostSwitchPending(config) ? await previousHostSaasCheck(config.desired.website_host!) : null;
   if (saasHost) {
@@ -122,7 +137,7 @@ export async function readDomainGuide(org: string, site: string) {
   if (inventory.length) {
     try {
       const siteRecord = await getStore().getDoc<any>(paths.site(org, site));
-      const launch = await buildMigrationLaunchReport({ store: getStore(), orgId: org, siteId: site, versionId: 'main', site: { ...siteRecord, id: site } });
+      const launch = await buildMigrationLaunchReport({ store: getStore(), orgId: org, siteId: site, versionId: 'main', site: { ...siteRecord, id: site }, hostPlan: hosts.plan ?? null });
       const ready = launch.launch_ready && !noindex.length;
       const issues = [...noindex.length ? ['The site is set to noindex; see candidate_noindex.'] : [], ...launch.issues.map(issue => issue.detail)];
       checks.push({ id: 'launch_ready', status: ready ? 'ready' : 'action_required', message: ready ? 'Migration launch checks passed.' : issues.join(' '), details: launch });
@@ -197,7 +212,7 @@ export async function readDomainGuide(org: string, site: string) {
       details: { sitemap_url: `https://${liveHost}/sitemap.xml`, previous_hosts: previous, blocking: false } });
   }
   const canPrepare = checks.filter(check => ['hosting_account', 'host_requirements', 'publishing_ready', 'redirect_capacity', 'bulk_redirects_need_proxied_record', 'candidate_noindex'].includes(check.id) || check.id.startsWith('pages_domain_elsewhere:')).every(check => check.status !== 'action_required');
-  return { ...implicit, previous_hosts: previousHosts, published_main: publishedMain, can_prepare: canPrepare, elapsed_seconds: job?.started_at ? Math.max(0, Math.round((Date.parse(job.finished_at ?? new Date().toISOString()) - Date.parse(job.started_at)) / 1000)) : null, title: `Move site to ${config.desired.website_host ?? 'your domain'}`, checks,
+  return { ...implicit, previous_hosts: previousHosts, host_plan: hosts.plan ?? null, published_main: publishedMain, can_prepare: canPrepare, elapsed_seconds: job?.started_at ? Math.max(0, Math.round((Date.parse(job.finished_at ?? new Date().toISOString()) - Date.parse(job.started_at)) / 1000)) : null, title: `Move site to ${config.desired.website_host ?? 'your domain'}`, checks,
     current_phase: otherHost ? `Another host is serving ${otherHost.issue.host}` : pagesDown ? `Cloudflare Pages does not serve ${pagesDown.pages_issue.host} (custom domain ${pagesDown.pages_issue.status})` : repairPrevious ? 'Public traffic verified; a previous or www address still needs its redirect' : config.rollback_status === 'rolled_back' ? 'previous traffic restored' : (job?.phase === 'awaiting domain cutover approval' ? 'Published; DNS switch pending' : job?.phase) ?? ({ unconfigured: 'Save a website address to begin', declared: 'Ready to publish for the new domain', preparing: 'Preparing and checking requirements', ready_to_switch: 'Ready for your approval', distributing: 'Switching and verifying traffic', live: 'Public traffic verified', failed: 'Needs attention', outdated: 'Publish for the new domain to replace this older preparation.' }[config.state]),
     traffic_live: config.state === 'live' && !otherHost && !pagesDown, next_action: otherHost ? 'remove_other_host' : pagesDown ? (pagesDown.pages_issue.retryable ? 'retry_validation' : 'prepare') : repairPrevious ? 'repair_previous_host_redirects' : config.state === 'live' ? (staleUnapproved ? 'refresh' : 'none') : config.state === 'distributing' && !ended ? 'wait' : !lastPublication ? 'publish_first' : noindex.length ? 'resolve_noindex' : config.state === 'ready_to_switch' && publishedMain ? 'approve' : refreshable ? 'refresh' : 'prepare',
     cutover: cutover ? { state: cutover.state, deadline_at: cutover.deadline_at, errors: cutover.errors, previous_records: cutover.entries.map(entry => ({ hostname: entry.hostname, records: entry.before })) } : null,

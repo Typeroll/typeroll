@@ -10,7 +10,9 @@ export async function domainChangeImpact(orgId: string, siteId: string, input: R
   const desired = parsePublicationHosts(input);
   const outputChanged = !samePublicationHosts(current.desired, desired);
   const hostsChanged = outputChanged || !sameRedirectHosts(current.desired, desired) || current.dns_mode !== input.dns_mode;
-  const wwwChanged = parseWwwRedirect(input.www_redirect, current.www_redirect !== false) !== (current.www_redirect !== false);
+  const { parseExcludedHosts, sameExcludedHosts } = await import('./host-plan');
+  const wwwChanged = parseWwwRedirect(input.www_redirect, current.www_redirect !== false) !== (current.www_redirect !== false) ||
+    !sameExcludedHosts(current.excluded_hosts, parseExcludedHosts(input.excluded_hosts, current.excluded_hosts, desired));
   const changed = hostsChanged || wwwChanged;
   const durations = outputChanged ? (await getStore().listDocs<any>(paths.deploys(orgId, siteId)))
     .filter(job => job.publication_intent === 'domain_prepare' && job.status === 'succeeded')
@@ -23,7 +25,7 @@ export async function domainChangeImpact(orgId: string, siteId: string, input: R
     confirmation_required: false,
     estimate_seconds: estimate, estimate_samples: durations.length,
     message: !changed ? 'No settings have changed.' : !hostsChanged
-      ? 'Only the www redirect setting changes. No build, DNS change or new approval is needed; the next publication or repair_previous_host_redirects applies it.'
+      ? 'Only the www redirect setting or the excluded hosts change. No build, DNS change or new approval is needed; the next publication or repair_previous_host_redirects applies it.'
       : outputChanged
       ? `Saving these addresses does not change the deployed site. Choose Publish for the new domain to apply them to main. ${estimate == null ? 'There are not enough completed preparations to estimate the duration.' : `Recent preparations took about ${Math.ceil(estimate / 60)} minutes.`} That publication replaces the site at its current address before DNS is switched.`
       : 'The main publication is retained. DNS and redirect checks must be refreshed and traffic approval renewed; no content rebuild is required.' };

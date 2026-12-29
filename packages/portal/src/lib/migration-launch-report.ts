@@ -10,6 +10,8 @@ import { publicUrlsFor } from './site-public-urls';
 import { auditMigrationScripts, scriptAuditIssues, type ScriptFinding } from './migration-script-audit';
 import { vstore } from './version-store';
 import { missingTemplates, type MissingTemplate } from './missing-template';
+import { siteDomainConfigPath, type DomainConfiguration } from './publishing/domain-config';
+import type { HostPlan } from './publishing/host-plan';
 
 export interface MigrationSeoAcceptance {
   status: 'accepted' | 'rejected';
@@ -73,6 +75,42 @@ export interface MigrationLaunchReport {
   };
   /** Content types whose pages repeat one layout without a template. */
   missing_templates: MissingTemplate[];
+  /**
+   * The hosts of the site's domain. Before the switch every host that answers today needs a decision; once the site
+   * is live every host must be verified as answered by the platform. `not_configured`: no website host is saved.
+   */
+  hosts: {
+    status: 'verified' | 'decided' | 'undecided' | 'unverified' | 'not_configured';
+    undecided: string[];
+    unverified: Array<{ host: string; detail: string }>;
+  };
+}
+
+/**
+ * Whether every host of the domain is settled: decided before the switch, verified once the site is live. A live
+ * host with a standing serving alarm, or a default www redirect that is not fully in place, is not verified.
+ */
+async function launchHosts(args: { store: ReadWriteStore; orgId: string; siteId: string; hostPlan?: HostPlan | null }): Promise<MigrationLaunchReport['hosts']> {
+  const config = await args.store.getDoc<DomainConfiguration>(siteDomainConfigPath(args.orgId, args.siteId));
+  if (!config?.desired?.website_host) return { status: 'not_configured', undecided: [], unverified: [] };
+  let plan = args.hostPlan;
+  if (plan === undefined) {
+    try {
+      const [{ buildHostPlan }, { siteZoneSources }] = await Promise.all([import('./publishing/host-plan'), import('./publishing/host-checks')]);
+      plan = await buildHostPlan(config, await siteZoneSources(args.orgId, args.siteId));
+    } catch { plan = null; }
+  }
+  const undecided = plan?.switch_ahead ? plan.undecided : [];
+  const unverified: Array<{ host: string; detail: string }> = [];
+  if (config.state === 'live') {
+    const check = config.serving_check;
+    if (check?.issue && (check.status === 'other_host' || check.status === 'other_publication')) unverified.push({ host: check.issue.host, detail: check.issue.message });
+    for (const item of config.www_redirect === false ? [] : config.implicit_redirects ?? []) {
+      if (item.target_host === config.active?.website_host && item.status === 'warning' && item.issue && !unverified.some(entry => entry.host === item.host)) unverified.push({ host: item.host, detail: `${item.issue.message} ${item.issue.remedy}` });
+    }
+  }
+  const live = config.state === 'live' && !plan?.switch_ahead;
+  return { status: undecided.length ? 'undecided' : unverified.length ? 'unverified' : live ? 'verified' : 'decided', undecided, unverified };
 }
 
 export async function buildMigrationLaunchReport(args: {
@@ -82,6 +120,8 @@ export async function buildMigrationLaunchReport(args: {
   versionId: string;
   site: Site & { id: string };
   now?: () => Date;
+  /** The plan of the domain's hosts when the caller already read it; read here otherwise. Null: it could not be read. */
+  hostPlan?: HostPlan | null;
 }): Promise<MigrationLaunchReport> {
   const { store, orgId, siteId, versionId, site } = args;
   const [{ urls, summary }, internalLinks, deploys, urlEvidence, seoEvidence] = await Promise.all([
@@ -173,7 +213,12 @@ export async function buildMigrationLaunchReport(args: {
     seoStatus = 'current';
   }
 
+  const hosts = await launchHosts(args);
+  for (const host of hosts.undecided) issues.push({ id: 'host_decision_required', detail: `${host} answers today and has no decision in the domain switch. Add it to the redirect hosts, or exclude it with a reason, in the site's domain settings.` });
+  for (const item of hosts.unverified) issues.push({ id: 'host_not_verified', detail: item.detail });
+
   return {
+    hosts,
     design_tokens: await readDesignTokenAudit(orgId, siteId, versionId),
     generated_at: (args.now?.() ?? new Date()).toISOString(),
     version_id: versionId,
