@@ -156,7 +156,7 @@ function pointsAtProject(record: { type?: string; content?: string }, project: s
  * Remove the DNS records Core made for `host`: CNAMEs to this project only.
  * Returns what was removed, and a note for the person when the records could not be read.
  */
-async function removeTrafficRecords(orgId: string, target: SitePagesProject, host: string): Promise<{ removed: string[]; left: string[] }> {
+export async function removeTrafficRecords(orgId: string, target: Pick<SitePagesProject, 'dns_mode' | 'hosting_group_id' | 'project'>, host: string): Promise<{ removed: string[]; left: string[] }> {
   if (target.dns_mode !== 'automatic') {
     return { removed: [], left: [`DNS for ${host} is managed outside Typeroll. Remove its CNAME record to ${pagesDev(target.project)} at your DNS provider.`] };
   }

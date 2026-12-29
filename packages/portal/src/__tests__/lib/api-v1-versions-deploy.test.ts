@@ -158,8 +158,28 @@ describe('versions endpoints', () => {
       { headers: bearer(token) },
     );
     expect(res.status).toBe(200);
+    // Nothing of the branch was published, so nothing was online.
+    expect((await res.json()).preview).toEqual({ status: 'none', removed: [], left: [] });
     expect(await getStore().getDoc(paths.version(ORG, SITE, 'feature'))).toBeNull();
     expect(await getStore().getDoc(paths.page(ORG, SITE, 'home', 'feature'))).toBeNull();
+  });
+
+  it('DELETE / refuses a branch whose publication is still running', async () => {
+    const { token } = await setup();
+    const { getStore } = await import('../../lib/datastore');
+    await getStore().setDoc(paths.version(ORG, SITE, 'feature'), { name: 'Feature', kind: 'branch', created_at: new Date().toISOString() });
+    await getStore().setDoc(paths.deploy(ORG, SITE, 'job-1'), { status: 'running', version_id: 'feature', started_at: new Date().toISOString() });
+
+    const res = await callRoute(
+      import('../../pages/api/v1/sites/[siteId]/versions/[versionId]'),
+      'DELETE',
+      `http://localhost/api/v1/sites/${SITE}/versions/feature`,
+      { siteId: SITE, versionId: 'feature' },
+      { headers: bearer(token) },
+    );
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe('publication_in_progress');
+    expect(await getStore().getDoc(paths.version(ORG, SITE, 'feature'))).not.toBeNull();
   });
 });
 

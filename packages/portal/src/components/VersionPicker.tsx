@@ -161,7 +161,13 @@ export default function VersionPicker({ siteId, versions: loaded, currentVersion
     if (!current || current.kind === 'main') return false;
     if (!await confirmInPage({ ...dangerConfirmation(t('core.switcher.delete.title', { name: current.name }), t('core.switcher.delete.body'), t('core.switcher.delete.confirm')), ...cancelIn(t) }, trigger.current)) return false;
     setBusy(t('core.switcher.busy.deleting'));
-    await call('', 'DELETE', t('core.switcher.error.delete'));
+    const deleted = await call<{ preview?: { left?: string[] } }>('', 'DELETE', t('core.switcher.error.delete'));
+    // The branch is gone; what Typeroll could not take offline is shown before leaving the page.
+    const left = deleted.preview?.left ?? [];
+    if (left.length) {
+      await confirmInPage({ title: t('core.switcher.delete.preview_left.title'), body: [t('core.switcher.delete.preview_left.body')], items: left,
+        confirmLabel: t('core.switcher.delete.preview_left.confirm'), ...cancelIn(t) }, trigger.current);
+    }
     openVersion('main');
     return true;
   });

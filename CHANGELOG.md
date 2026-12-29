@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.187
+
+- **Deleting a branch takes its published preview offline.** Deleting a branch used to remove only its content in Typeroll, so its static preview kept answering in the Organization's Cloudflare account. The deletion (portal, `DELETE /versions/{versionId}`, `delete_branch`) now also removes the DNS record Typeroll made for the preview address, that address on the Site's Pages project and the branch's preview deployments, and answers with a `preview` object (`status`, `removed`, `left`). Only what Typeroll can tie to the Site is removed; the rest is left and named, and the portal shows it. A branch cannot be deleted while a publication of it runs (`409 publication_in_progress`). The same removal runs in the background after each publication of a Site, which clears previews of branches deleted earlier and the separate `v-…` address of a branch that has since published to the Site's shared preview.
+
 ## 0.3.186
 
 - **Fix: the leftover review knows when a file moved before Core 0.3.172.** A legacy public copy is compared with when each published version was built, but moves made before 0.3.172 have no `recorded_at`, so every Site with a published preview version kept all its copies (`still_published`). The move wrote its time to the record's `storage.grant_expires_at`; that time is used when `recorded_at` is missing. A preview built before the move still keeps the copies.
