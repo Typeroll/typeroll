@@ -276,6 +276,24 @@ describe('an older preview with its own address', () => {
   });
 });
 
+describe('targets that never published', () => {
+  it('go without a provider call, and a pass stops starting work when its time is up', async () => {
+    const generated = await seed();
+    const api = fakeCloudflare(generated.pages_project!);
+    const s = await store();
+    for (let index = 0; index < 40; index++) await s.setDoc(targetPath(`dry-${index}`), { job_id: `job-${index}`, lease_id: null, lease_until: 0 });
+    await s.setDoc(targetPath('held'), { job_id: 'job-x', lease_id: 'l', lease_until: Date.now() + 60_000 });
+    const { removeOrphanedPreviews } = await removal();
+
+    expect((await removeOrphanedPreviews(ORG, SITE, { budgetMs: -1 })).status).toBe('pending');
+    expect(await s.listDocs(`${paths.site(ORG, SITE)}/publishing_targets`)).toHaveLength(41);
+
+    expect((await removeOrphanedPreviews(ORG, SITE)).status).toBe('pending');
+    expect((await s.listDocs(`${paths.site(ORG, SITE)}/publishing_targets`)).map(doc => doc.id)).toEqual(['held']);
+    expect(api.calls).toEqual([]);
+  });
+});
+
 describe('scheduled removal', () => {
   it('asks to run again while something is pending, and stops when done or after a day', async () => {
     const generated = await seed();
