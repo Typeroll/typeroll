@@ -115,6 +115,29 @@ it('alarms on a different Typeroll publication and checks redirect hosts', async
   expect(await recordServingCheck('org', 'site', { now: minutes(3) })).toMatchObject({ status: 'other_publication', issue: { code: 'domain_serving_other_publication' } });
 });
 
+it('alarms when a host that serves the publication is answered by another server on some addresses', async () => {
+  await scheduleServingChecks('org', 'site', { publication_id: publication, website_host: 'moveria.ch', job_id: 'job' }, live);
+  await getStore().updateDoc(configPath, { implicit_redirects: [{ host: 'www.moveria.ch', target_host: 'moveria.ch', status: 'verified' }] });
+  const ok = (url: URL) => url.hostname === 'www.moveria.ch' ? new Response(null, { status: 301, headers: { location: `https://moveria.ch${url.pathname}${url.search}` } }) : typeroll()(url);
+  const requests: string[] = [];
+  const fetchImpl = (answer: (url: URL) => Response) => (async (input: string | URL) => { const url = new URL(String(input)); requests.push(url.href); return answer(url); }) as typeof fetch;
+  expect(await recordServingCheck('org', 'site', { now: minutes(2), fetchImpl: fetchImpl(ok) })).toMatchObject({ status: 'serving', issue: null,
+    hosts: [{ host: 'moveria.ch', status: 'serving' }, { host: 'www.moveria.ch', role: 'redirect', status: 'serving' }] });
+  // Several addresses of each host over both schemes, not only the home page.
+  for (const address of ['https://moveria.ch/robots.txt', 'http://moveria.ch/wp-login.php', 'https://www.moveria.ch/sitemap.xml', 'http://www.moveria.ch/']) expect(requests).toContain(address);
+
+  // The default www redirect drifts back: the earlier server answers its robots.txt again.
+  const drifted = (url: URL) => url.hostname === 'www.moveria.ch' && url.pathname === '/robots.txt' ? new Response('User-agent: *', { status: 200 }) : ok(url);
+  expect(await recordServingCheck('org', 'site', { now: minutes(10), fetchImpl: fetchImpl(drifted) })).toMatchObject({ status: 'other_host',
+    issue: { code: 'domain_served_by_other_host', host: 'www.moveria.ch', message: expect.stringContaining('only partly served by Typeroll') },
+    hosts: [{ host: 'moveria.ch', status: 'serving' }, { host: 'www.moveria.ch', status: 'other_host', failed_addresses: expect.arrayContaining([expect.objectContaining({ url: 'https://www.moveria.ch/robots.txt', reason: 'not_redirected' })]) }] });
+  expect(await getStore().getDoc<any>(jobPath)).toMatchObject({ status: 'succeeded', serving_check: { status: 'other_host' } });
+
+  // An excluded host is not checked, and a probe without an answer never raises the alarm.
+  await getStore().updateDoc(configPath, { excluded_hosts: [{ host: 'www.moveria.ch', reason: 'Serves the webshop' }] });
+  expect(await recordServingCheck('org', 'site', { now: minutes(30), fetchImpl: fetchImpl(drifted) })).toMatchObject({ status: 'serving', hosts: [{ host: 'moveria.ch' }] });
+});
+
 it('stops when the domain is no longer live and never writes DNS or rolls back', async () => {
   await scheduleServingChecks('org', 'site', { publication_id: publication, website_host: 'moveria.ch', job_id: 'job' }, live);
   await getStore().updateDoc(configPath, { state: 'distributing' });

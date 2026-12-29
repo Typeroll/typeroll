@@ -42,7 +42,7 @@ const [provider, people] = managed ? await Promise.all([
   accessProviderDescription({ userId: ctx.session.userId, orgId, site }),
   ctx.access === 'organization' ? managedSitePeople(orgId, site, ctx.session.userId, t) : { state: 'not_allowed' as const },
 ]) : [null, null];
-const roles = managed ? await invitationRoles() : null;
+const roles = managed ? await invitationRoles(language) : null;
 // Everything the Site's group reaches, for those who may see its people.
 const shared = people && people.state !== 'not_allowed' && !isArchivedSite(site) ? await invitationReach(ctx.session.userId, orgId, site) : null;
 const invite = roles && await canInvite(ctx.session.userId, orgId) ? shared : null;

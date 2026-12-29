@@ -74,6 +74,7 @@ import { askInPage, confirmInPage, type ConfirmationQuestion } from '../lib/conf
 import { useUnsavedGuard } from './use-unsaved-guard';
 import RecordAppearancesPanel from './RecordAppearancesPanel';
 import { englishContent, useContentLanguage, useContentT, withContentLabels, type ContentKey, type ContentT } from './content-i18n';
+import type { DndAccessibility } from './dnd-accessibility';
 import { blockLabels, type BlockLabelTable } from '../i18n/block-labels';
 import { usePublishWords } from './publish-words';
 import { usePackageWords } from './package-words';
@@ -1168,7 +1169,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
       sendCommand: postCanvasCommand,
     },
   });
-  const dndAnnouncements = useMemo(() => blockDndAnnouncements(draft.blocks ?? [], registry, t), [draft.blocks, registry, t]);
+  const dndAccessibility = useMemo(() => blockDndAccessibility(draft.blocks ?? [], registry, t), [draft.blocks, registry, t]);
 
   // ─── Page meta (title + SEO) ──────────────────────────────────────────
   // Block content autosaves through the /blocks endpoint (working-copy
@@ -1700,7 +1701,7 @@ function BlockPageEditorSession({ siteId, page, workingCopy, previewUrl, preview
           {DEVICES.map((device) => <option key={device.bp} value={device.bp}>{t(device.short)}</option>)}
         </select>
       </nav>
-      <DndContext {...dnd.contextProps} accessibility={{ announcements: dndAnnouncements }}>
+      <DndContext {...dnd.contextProps} accessibility={dndAccessibility}>
       <div className="block-editor__body">
         {/* Left panel: tabs + content */}
         <aside id="block-editor-blocks" className="block-editor__blocks">
@@ -2027,6 +2028,11 @@ export function blockDndAnnouncements(blocks: Block[], registry: ReadonlyMap<str
     onDragEnd: ({ active, over }) => over ? t('content.editor.dnd.dropped', { block: dragged(active.id), place: place(over.id) }) : t('content.editor.dnd.put_back', { block: dragged(active.id) }),
     onDragCancel: ({ active }) => t('content.editor.dnd.cancelled', { block: dragged(active.id) }),
   };
+}
+
+/** The `accessibility` of a block editor's DndContext: how to drag with the keyboard, and what is said while a block is dragged. */
+export function blockDndAccessibility(blocks: Block[], registry: ReadonlyMap<string, BlockType>, t: ContentT = englishContent): DndAccessibility {
+  return { announcements: blockDndAnnouncements(blocks, registry, t), screenReaderInstructions: { draggable: t('content.editor.dnd.instructions') } };
 }
 
 export function BlockLibrary({

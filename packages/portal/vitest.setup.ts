@@ -22,6 +22,14 @@ vi.mock('./src/lib/publishing/media-serving', async original => ({
   checkLiveMedia: vi.fn(async () => ({ status: 'inconclusive', checked: 0, failing: [] })),
 }));
 
+// The host checks of a domain switch ask public hosts. Tests never reach the network: nothing answers
+// unless a test passes its own fetch or replaces `hostNetwork.fetch`.
+vi.mock('./src/lib/publishing/host-probes', async original => {
+  const actual = await original<typeof import('./src/lib/publishing/host-probes')>();
+  actual.hostNetwork.fetch = (async () => { throw new Error('Host checks are offline in tests'); }) as typeof fetch;
+  return actual;
+});
+
 afterEach(() => {
   // Helper-managed temp dirs get cleaned up after each test that opts in.
   // This catch-all is just a safety net.

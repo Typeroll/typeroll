@@ -283,6 +283,27 @@ describe('a candidate that waits for approval', () => {
     const approved = await getStore().getDoc<any>(siteDomainConfigPath('org', 'site'));
     expect(approved).toMatchObject({ state: 'distributing', validation_timeout_minutes: 30, approved_preparation: { certificate_ready: true, provider_status: 'active', owner_approval_required: true } });
   });
+
+  it('refuses approval while www still leads to the old server without a decision, and lists every host in the guide', async () => {
+    const { approveDomainCutover, saveSiteDomains: save, siteDomainConfigPath } = await import('../../lib/publishing/domain-config');
+    const stored = await getSiteDomains('org', 'site');
+    pages = { status: 'active' };
+    // The record appeared after the preparation: approval reads the zone again.
+    records.push({ id: 'www', type: 'A', name: 'www.example.com', content: '192.0.2.10', proxied: false });
+    await expect(approveDomainCutover('org', 'site', { revision: stored.revision, candidate_id: 'cand' }, { owner: true }))
+      .rejects.toMatchObject({ status: 409, code: 'host_decision_required', details: { blockers: [expect.objectContaining({ host: 'www.example.com' })] } });
+    expect((await getStore().getDoc<any>(siteDomainConfigPath('org', 'site'))).state).not.toBe('distributing');
+    const guide = await readDomainGuide('org', 'site');
+    expect(guide.host_plan).toMatchObject({ zone: 'example.com', undecided: ['www.example.com'] });
+    expect(guide.checks.filter(check => check.id.startsWith('host_decision:'))).toEqual([
+      expect.objectContaining({ id: 'host_decision:www.example.com', status: 'action_required', details: expect.objectContaining({ kind: 'www', decision: 'undecided', points_to: 'elsewhere', blocking: true }) }),
+    ]);
+    // Leaving the host where it is, with the reason, is a decision: the approval passes the host check.
+    await save('org', 'site', { revision: stored.revision, website_host: 'example.com', dns_mode: 'automatic', excluded_hosts: [{ host: 'www.example.com', reason: 'Serves the webshop' }] });
+    expect((await readDomainGuide('org', 'site')).checks.find(check => check.id === 'host_decision:www.example.com')).toMatchObject({ status: 'ready', message: 'www.example.com is left out of the domain switch: Serves the webshop' });
+    await approveDomainCutover('org', 'site', { revision: stored.revision, candidate_id: 'cand' }, { owner: true }).catch(error => expect(error).toMatchObject({ code: 'cutover_enqueue_failed' }));
+    expect((await getStore().getDoc<any>(siteDomainConfigPath('org', 'site'))).state).toBe('distributing');
+  });
 });
 
 // A live site: the leftovers of a finished domain change, and a website record that is DNS only. The website host
@@ -322,6 +343,8 @@ describe.each(['example.com', 'www.example.com', 'blog.example.com', 'docs.eu.ex
     const before = await getStore().getDoc(path);
     const guide = await readDomainGuide('org', 'site');
     expect(guide).toMatchObject({ traffic_live: true, next_action: 'none', can_prepare: true });
+    // A recommended step outside Typeroll, never a blocker.
+    expect(guide.checks.find(check => check.id === 'search_console_sitemap')).toMatchObject({ status: 'external', details: { sitemap_url: expect.stringMatching(/^https:\/\/.+\/sitemap\.xml$/), blocking: false } });
     expect(check(guide, 'stale_preparation')).toBeUndefined();
     expect(guide.checks.some(item => item.id.startsWith('website_record_not_proxied'))).toBe(false);
     const refreshed = await domainGuideAction('org', 'site', { action: 'refresh' }) as any;

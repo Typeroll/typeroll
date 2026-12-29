@@ -212,3 +212,69 @@ test('releases a domain that moved elsewhere only after a dry run and an explici
   expect(requests).toEqual([{ dry_run: true }, { dry_run: true }, { confirm_website_host: 'example.com' }]);
   await expect(page.getByRole('button', { name: 'Release this domain' })).toHaveCount(0);
 });
+
+test('lists every host of the domain and saves a decision for an undecided one', async ({ page, browser }, info) => {
+  await customerPublishingSite();
+  const plan = (decided: boolean) => ({ zone: 'example.com', switch_ahead: true, undecided: decided ? [] : ['shop.example.com'], hosts: [
+    { host: 'example.com', kind: 'apex', decision: 'website', points_to: 'elsewhere' },
+    { host: 'www.example.com', kind: 'www', decision: 'redirect', points_to: 'elsewhere' },
+    { host: 'shop.example.com', kind: 'alias', decision: decided ? 'excluded' : 'undecided', ...(decided ? { reason: 'Serves the webshop' } : {}), points_to: 'elsewhere' },
+  ] });
+  const blocker = { code: 'host_decision_required', severity: 'blocking', host: 'shop.example.com', message: 'shop.example.com points to A 192.0.2.10, DNS only and has no decision in this domain switch.', remedy: 'Add it to redirect_hosts or excluded_hosts.' };
+  const undecided = { ...base, host_checks: { blockers: [blocker], warnings: [], plan: plan(false) } };
+  const decided = { ...base, excluded_hosts: [{ host: 'shop.example.com', reason: 'Serves the webshop' }], host_checks: { blockers: [], warnings: [], plan: plan(true) } };
+  let saved: Record<string, unknown> | null = null;
+  let current: typeof undecided | typeof decided = undecided;
+  const serve = async (target: Page) => {
+    await target.route(endpoint, async route => {
+      if (route.request().method() === 'PUT') { saved = route.request().postDataJSON(); current = decided; }
+      await route.fulfill({ json: current });
+    });
+    await target.route(guideEndpoint, route => route.fulfill({ json: { ...guideBase, checks: [] } }));
+  };
+  await serve(page);
+  await authenticatePersona(page, 'owner');
+  await page.goto(`/app/sites/${site}/settings?section=publishing`);
+  const hosts = page.getByRole('heading', { name: 'Hosts of the domain' }).locator('..');
+  await expect(hosts.locator('li')).toHaveText([/^example\.com: website$/, /^www\.example\.com: redirects to the website, switches with it$/, /^shop\.example\.com: no decision/]);
+  // The undecided host is shown once, with its choices, not again in the general list of blockers.
+  await expect(page.getByText('has no decision in this domain switch', { exact: false })).toHaveCount(0);
+  await noHorizontalScroll(page);
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.screenshot({ path: info.outputPath('hosts-undecided-390.png'), fullPage: true, animations: 'disabled' });
+
+  // Choosing redirect fills the form; choosing to leave the host out replaces that and asks for the reason.
+  await hosts.getByRole('button', { name: 'Redirect to the website' }).click();
+  await expect(page.getByLabel('Redirect hosts', { exact: true })).toHaveValue('www.example.com, shop.example.com');
+  await page.getByLabel('Redirect hosts', { exact: true }).fill('www.example.com');
+  await hosts.getByRole('button', { name: 'Leave out' }).click();
+  await expect(page.getByLabel('Redirect hosts', { exact: true })).toHaveValue('www.example.com');
+  await expect(page.getByLabel('Host', { exact: true })).toHaveValue('shop.example.com');
+  await page.getByLabel('Reason', { exact: true }).fill('Serves the webshop');
+  await noHorizontalScroll(page);
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.screenshot({ path: info.outputPath('hosts-form-390.png'), fullPage: true, animations: 'disabled' });
+  await page.getByRole('button', { name: 'Save domain settings' }).click();
+  await expect(page.getByText('Future addresses saved.', { exact: false })).toBeVisible();
+  expect(saved).toMatchObject({ revision: 'r1', redirect_hosts: 'www.example.com', excluded_hosts: [{ host: 'shop.example.com', reason: 'Serves the webshop' }] });
+  await expect(hosts.locator('li').nth(2)).toHaveText('shop.example.com: left out: Serves the webshop');
+  await expect(hosts.getByRole('button')).toHaveCount(0);
+
+  // Every interface language has the list and its choices, without sideways scrolling on a phone.
+  current = undecided;
+  for (const locale of ['sv-SE', 'es-ES', 'de-DE', 'fr-FR', 'nl-NL']) {
+    const context = await browser.newContext({ locale, viewport: { width: 390, height: 900 } });
+    const other = await context.newPage();
+    await serve(other);
+    await authenticatePersona(other, 'owner');
+    await other.goto(`/app/sites/${site}/settings?section=publishing`);
+    await expect(other.getByText('shop.example.com', { exact: false }).first()).toBeVisible();
+    await expect(other.getByText('Hosts of the domain')).toHaveCount(0);
+    await expect(other.getByRole('button', { name: 'Leave out', exact: true })).toHaveCount(0);
+    expect(await other.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await other.screenshot({ path: info.outputPath(`hosts-${locale.slice(0, 2)}-390.png`), fullPage: true, animations: 'disabled' });
+    await other.setViewportSize({ width: 1440, height: 900 });
+    await other.screenshot({ path: info.outputPath(`hosts-${locale.slice(0, 2)}-1440.png`), fullPage: true, animations: 'disabled' });
+    await context.close();
+  }
+});

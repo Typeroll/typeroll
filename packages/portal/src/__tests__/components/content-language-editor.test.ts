@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { CORE_BLOCK_TYPES, INTERFACE_LANGUAGES, type Block, type BlockType } from '@typeroll/shared';
 import {
   BlockLibrary, BlockTree, DeviceToggle, HTML_BLOCK_QUESTION, STRUCTURE_LOCKED_NOTE,
-  blockDndAnnouncements, canvasEmptyStates, detailsSummary, emptyStateAction, excerptHelp,
+  blockDndAccessibility, blockDndAnnouncements, canvasEmptyStates, detailsSummary, emptyStateAction, excerptHelp,
 } from '../../components/BlockPageEditor';
 import HistoryPanel from '../../components/HistoryPanel';
 import { ContentLabelsProvider, contentTranslator, englishContent } from '../../components/content-i18n';
@@ -17,6 +17,7 @@ import { modeSwitchConfirmation } from '../../components/ContentModeSwitcher';
 import { templateHeadingConflict } from '../../components/TemplatePicker';
 import { appearancesSummary } from '../../components/RecordAppearancesPanel';
 import { copiedLine } from '../../components/block-clipboard';
+import { listDndAccessibility } from '../../components/dnd-accessibility';
 import { canvasEditLockedNote } from '../../lib/editor-canvas-edit';
 import { placementOptions } from '../../lib/editor-insert-placement';
 import { PORTAL_CATALOGS, labelsFor } from '../../i18n';
@@ -117,6 +118,46 @@ describe('the editor helpers', () => {
     const say = blockDndAnnouncements(blocks, registry, sv);
     expect(say.onDragStart({ active: { id: 'intro' } } as never)).toBe('”Welcome” har lyfts.');
     expect(blockDndAnnouncements(blocks, registry).onDragStart({ active: { id: 'intro' } } as never)).toBe('Picked up “Welcome”.');
+  });
+
+  it('tell a screen reader how to drag, and what a drag in a list does, in the person\'s language', () => {
+    // dnd-kit's own instructions and announcements are English and name internal ids.
+    expect(blockDndAccessibility(blocks, registry, sv).screenReaderInstructions.draggable).toBe('Tryck på mellanslag för att lyfta ett block. Flytta det med piltangenterna medan det är lyft. Tryck på mellanslag igen för att släppa det på den nya platsen, eller på Escape för att avbryta.');
+    expect(blockDndAccessibility(blocks, registry).screenReaderInstructions.draggable).toMatch(/^To pick up a block, press the space bar\./);
+    expect(blockDndAccessibility(blocks, registry, sv).announcements.onDragStart({ active: { id: 'intro' } } as never)).toBe('”Welcome” har lyfts.');
+
+    const names: Record<string, string> = { a: 'First', b: 'Second', c: 'Other list' };
+    const event = (active: string, over?: string) => ({ active: { id: active }, over: over ? { id: over } : null }) as never;
+    const list = listDndAccessibility(id => names[id] ?? '', sv);
+    expect(list.screenReaderInstructions.draggable).toMatch(/^Tryck på mellanslag för att lyfta en rad\./);
+    expect(list.announcements.onDragStart(event('a'))).toBe('”First” har lyfts.');
+    expect(list.announcements.onDragOver(event('a', 'b'))).toBe('”First” är på platsen för ”Second”.');
+    expect(list.announcements.onDragOver(event('a', 'a'))).toBe('”First” är på sin egen plats.');
+    expect(list.announcements.onDragOver(event('a'))).toBe('”First” är inte över en plats där den kan hamna.');
+    expect(list.announcements.onDragEnd(event('a', 'b'))).toBe('”First” släpptes på platsen för ”Second”.');
+    expect(list.announcements.onDragEnd(event('a', 'a'))).toBe('”First” lades tillbaka.');
+    expect(list.announcements.onDragCancel(event('a'))).toBe('Flytten av ”First” avbröts.');
+    expect(listDndAccessibility(id => names[id] ?? '').announcements.onDragEnd(event('a', 'b'))).toBe('“First” was dropped at the place of “Second”.');
+
+    // A list that announces its own moves stays silent on a drop that moved the row; a row that may not go there is put back.
+    const own = listDndAccessibility(id => names[id] ?? '', englishContent, { canDropOn: (_active, over) => over !== 'c', moveAnnounced: true });
+    expect(own.announcements.onDragEnd(event('a', 'b'))).toBeUndefined();
+    expect(own.announcements.onDragOver(event('a', 'c'))).toBe('“First” is not over a place it can go.');
+    expect(own.announcements.onDragEnd(event('a', 'c'))).toBe('“First” was put back.');
+
+    // Every language has its own words for all of it.
+    for (const language of INTERFACE_LANGUAGES.filter(language => language !== 'en')) {
+      for (const key of Object.keys(PORTAL_CATALOGS.en).filter(key => key.startsWith('content.common.dnd.') || key === 'content.editor.dnd.instructions')) {
+        expect(PORTAL_CATALOGS[language][key], `${language} ${key}`).toBeTruthy();
+        expect(PORTAL_CATALOGS[language][key], `${language} ${key}`).not.toBe(PORTAL_CATALOGS.en[key]);
+      }
+    }
+    // Every DndContext in the portal takes its accessibility from one of the two.
+    for (const file of ['ArrayFieldInput', 'BlockPageEditor', 'BlockTypeCompositionEditor', 'BlockTypeFieldsEditor', 'MenuEditor', 'TemplateEditor']) {
+      const opened = read(`../../components/${file}.tsx`).match(/<DndContext [^>]*>/g) ?? [];
+      expect(opened.length, file).toBeGreaterThan(0);
+      for (const tag of opened) expect(tag, file).toContain('accessibility={dndAccessibility}');
+    }
   });
 
   it('ask before a mode switch and explain a heading conflict', () => {

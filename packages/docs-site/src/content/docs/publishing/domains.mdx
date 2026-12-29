@@ -250,8 +250,9 @@ you entered:
   `message`, `issue` (`code`, `message`, `remedy`) and `next_action`.
 
 The domain guide lists it as `www_redirect:<host>`, and an `issue` also appears
-as a `host_checks` warning. None of these ever blocks preparing or switching a
-domain.
+as a `host_checks` warning. These warnings do not block preparing or switching a
+domain. A counterpart that answers today and has no decision does: see
+[every host of the domain needs a decision](#every-host-of-the-domain-needs-a-decision).
 
 **Before the switch.** While a new website host is prepared, Typeroll reads the
 counterpart's DNS records. If it has none, or points at another server, that is
@@ -274,13 +275,14 @@ of the same project) or to the redirect placeholder `192.0.2.1`; the rule then
 replaces the direct response. A problem is a warning and never fails or delays
 the publication:
 
-| Code                                                                                                     | Meaning and remedy                                                                                                                                                                     |
-| -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `www_redirect_host_in_use`                                                                               | The counterpart serves something else (another provider, another Pages project, DNS only). Typeroll leaves it alone. Add it as a redirect host to switch it with approval, or opt out. |
-| `www_redirect_record_missing`                                                                            | The counterpart has no DNS record. Add it as a redirect host, or create a proxied `A` record with `192.0.2.1`, then publish or repair.                                                 |
-| `www_redirect_zone_unavailable`                                                                          | The counterpart is not in an active zone Typeroll can manage, or is not the zone's apex/`www` pair.                                                                                    |
-| `www_redirect_external_dns`                                                                              | External DNS: create the 301 at your DNS provider (in Cloudflare, a proxied record and the Single Redirect rule shown in the remedy). Typeroll verifies it.                            |
-| `redirect_rule_quota`, `redirect_permission_missing`, `redirect_rule_conflict`, `redirect_rule_rejected` | As for previous addresses below. Apply the remedy, then repair.                                                                                                                        |
+| Code                                                                                                     | Meaning and remedy                                                                                                                                                                                                                         |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `www_redirect_host_in_use`                                                                               | The counterpart serves something else (another provider, another Pages project, DNS only). Typeroll leaves it alone. Add it as a redirect host to switch it with approval, or opt out.                                                     |
+| `www_redirect_record_missing`                                                                            | The counterpart has no DNS record. Add it as a redirect host, or create a proxied `A` record with `192.0.2.1`, then publish or repair.                                                                                                     |
+| `www_redirect_zone_unavailable`                                                                          | The counterpart is not in an active zone Typeroll can manage, or is not the zone's apex/`www` pair.                                                                                                                                        |
+| `www_redirect_external_dns`                                                                              | External DNS: create the 301 at your DNS provider (in Cloudflare, a proxied record and the Single Redirect rule shown in the remedy). Typeroll verifies it.                                                                                |
+| `www_redirect_partial`                                                                                   | The homepage redirects, but `/robots.txt`, `/sitemap.xml` or an unknown path does not: another server still answers on the counterpart. Add it as a redirect host so that Typeroll switches its record and rule with approval, or opt out. |
+| `redirect_rule_quota`, `redirect_permission_missing`, `redirect_rule_conflict`, `redirect_rule_rejected` | As for previous addresses below. Apply the remedy, then repair.                                                                                                                                                                            |
 
 **Opting out.** Turn off **Redirect the www counterpart automatically** in the
 site's address settings, or save `www_redirect: false` with
@@ -288,6 +290,58 @@ site's address settings, or save `www_redirect: false` with
 counterpart is used for something else. The setting changes no revision,
 preparation or approval. If Typeroll had added the counterpart to its rule, the
 next publication or repair removes it again; other hosts in the rule stay.
+
+The check covers more than one address: besides the checked path, `/robots.txt`,
+`/sitemap.xml` and a path no server knows must answer 301 to the same path on the
+website host. An old server that redirects its pages but still answers its own
+sitemap, `robots.txt` or sign-in page is reported as `www_redirect_partial`
+instead of verified (Core 0.3.183).
+
+### Every host of the domain needs a decision
+
+Available from Core 0.3.183. A domain usually answers on more than one host:
+the apex, `www`, and sometimes other names that lead to the same server. If the
+website moves and one of them stays behind, the old server keeps answering
+there, and visitors and search engines still reach the earlier site. A domain
+switch therefore names every host that answers today, and each one needs a
+decision:
+
+- **Website host** or **media host**: the hosts you saved.
+- **Redirect host**: listed in `redirect_hosts`. It is prepared, approved and
+  switched together with the website host, and restored together with it if the
+  switch fails. A default www redirect that Typeroll already verified also
+  counts.
+- **Excluded**: listed in `excluded_hosts` with the reason it stays where it
+  is, for example `{ "host": "shop.example.com", "reason": "Serves the webshop" }`.
+  An excluded host gets no default www redirect and is not checked.
+
+Reads return the list as `host_checks.plan`: `zone`, `switch_ahead`, `hosts`
+and `undecided`. Each host has `kind` (`apex`, `www` or `alias`), `decision`
+(`website`, `redirect`, `media`, `previous`, `excluded` or `undecided`),
+`points_to` (`pages`, `redirect_only`, `elsewhere`, `nothing` or `unknown`) and
+its DNS `records`. The domain guide returns the same list as `host_plan` and
+one check per host, `host_decision:<host>`. In the portal it is **Hosts of the
+domain** in the site's address settings, with a button for each choice.
+
+How the hosts are found:
+
+- With automatic DNS, Typeroll reads the apex and `www` records of the zone, and
+  every other name in the zone whose records lead where they lead (a `CNAME` to
+  them, or the same address). Such an alias is listed only when it answers a
+  public request, so a mail name on the same address is not.
+- With external DNS, or when no connected account shows the zone, Typeroll asks
+  the apex and `www` with one public request each.
+
+While a change of the website or redirect hosts is ahead, an undecided host
+that answers is the `host_checks` blocker `host_decision_required`. Preparing
+the change returns 409 with that code, and so does approving it: approval reads
+the hosts again, so a record added after the preparation also stops the switch.
+A live site with no change ahead is never blocked; the list then only shows
+what is undecided.
+
+Saving `excluded_hosts` changes no revision, preparation or approval. Send the
+whole list; an empty list removes every exclusion. A host that is the website,
+media or a redirect host cannot also be excluded (`excluded_host_in_use`).
 
 ### Apex domains and www
 
@@ -362,7 +416,14 @@ them. Referenced media is included in static output, not committed as images to 
    validation is pending) reads them now. None of these builds or changes DNS.
 4. **Review traffic switch**, then **Approve and switch traffic**. With external
    DNS, your administrator or agent applies the reviewed records.
-5. Typeroll verifies the real domain before reporting it live.
+5. Typeroll verifies the real domain before reporting it live. Every switched
+   host is asked for `/`, `/sitemap.xml`, `/robots.txt`, `/wp-login.php` and a
+   random address, over https and http. The website host must answer each from
+   this site, and a redirect host must answer 301 to the same address on the
+   website host. The job waits while any address is answered by another server
+   (`host_probes` on the job names it). If one still is when the validation
+   window ends, the job fails with `host_not_served_by_platform` and, with
+   automatic DNS, every switched host gets its previous records back.
 
 Normal publication remains available while DNS waits. It retains the new
 addresses and refreshes the main receipt. Read the latest receipt before approval;
@@ -471,6 +532,17 @@ those cases, and with external DNS or a missing permission, the switch sets up
 the rule when it makes the host live, as a normal publication does; the
 switched publication itself keeps `no-transform`, so HTML is sent compressed
 from the next publication (`transport_compression.code` `next_publication`).
+
+### After the switch: Search Console
+
+Once the site is live, the domain guide lists `search_console_sitemap` as a
+recommended step outside Typeroll: submit `https://<website host>/sitemap.xml`
+in [Google Search Console](../../guides/search-console/), and remove the sitemaps
+of earlier addresses. It never blocks anything.
+
+A job that waits for the owner's approval stays `running` in the phase "awaiting
+domain cutover approval". A script should read the guide's `next_action` and
+state, not wait for the job to end.
 
 ## Use your own AI agent
 
@@ -623,6 +695,14 @@ result is `serving_check` in `read_publishing_domains` and the domain guide:
   `domain_serving_other_publication`).
 - `inconclusive`: a network or edge error, or a Cloudflare challenge. This never
   raises or clears an alarm.
+
+From Core 0.3.183, a host that answers the check is also asked for the same
+addresses as after the switch (`/`, `/sitemap.xml`, `/robots.txt`,
+`/wp-login.php` and a random address, over https and http). If another server
+answers any of them, the host is `other_host` although its home page is served
+correctly, and `failed_addresses` lists what each address answered. The default
+www redirect is checked the same way, so a counterpart that drifts back to an
+earlier server raises the alarm. An address that gives no answer changes nothing.
 
 After these three checks, Typeroll checks a live website host once a day.
 A site that went live before these checks existed gets them the next time its

@@ -29,8 +29,14 @@ interface Props {
 
 export default function OrgApiKeyManager({ initialKeys, newName = null, labels }: Props) {
   const t = orgTranslator(labels);
-  // English keeps the browser's own date form, as before.
-  const locale = labels && labels.language !== 'en' ? labels.language : undefined;
+  // The server cannot know the person's time zone, nor the browser's own date form that English uses:
+  // it writes dates in UTC and a fixed form, and the browser takes over once the page is theirs.
+  // Writing them the browser's way at once would differ from the server's markup at hydration.
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  const language = labels?.language ?? 'en';
+  const locale = !hydrated ? (language === 'en' ? 'en-GB' : language) : language === 'en' ? undefined : language;
+  const timeZone = hydrated ? undefined : 'UTC';
   const [keys, setKeys] = useState<ApiKeySummary[]>(initialKeys);
   const [creating, setCreating] = useState(newName !== null);
   const [name, setName] = useState(newName ?? '');
@@ -176,9 +182,9 @@ export default function OrgApiKeyManager({ initialKeys, newName = null, labels }
                   <div className="api-keys__name">{k.name}</div>
                   <div className="api-keys__meta muted text-sm">
                     <code>typeroll_live_{k.id}_…</code>
-                    {' · '}{t('org.api_keys.created_by', { date: new Date(k.created_at).toLocaleDateString(locale), person: k.created_by })}
+                    {' · '}{t('org.api_keys.created_by', { date: new Date(k.created_at).toLocaleDateString(locale, { timeZone }), person: k.created_by })}
                     {k.last_used_at && (
-                      <> · {t('org.api_keys.last_used', { date: new Date(k.last_used_at).toLocaleString(locale) })}</>
+                      <> · {t('org.api_keys.last_used', { date: new Date(k.last_used_at).toLocaleString(locale, { timeZone }) })}</>
                     )}
                   </div>
                 </div>
@@ -206,7 +212,7 @@ export default function OrgApiKeyManager({ initialKeys, newName = null, labels }
                     <div className="api-keys__name">{k.name}</div>
                     <div className="api-keys__meta muted text-sm">
                       <code>typeroll_live_{k.id}_…</code>
-                      {' · '}{t('org.api_keys.revoked_at', { date: k.revoked_at ? new Date(k.revoked_at).toLocaleString(locale) : '' })}
+                      {' · '}{t('org.api_keys.revoked_at', { date: k.revoked_at ? new Date(k.revoked_at).toLocaleString(locale, { timeZone }) : '' })}
                     </div>
                   </div>
                 </li>

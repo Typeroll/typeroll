@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { askInPage, dangerConfirmation, confirmInPage } from '../lib/confirm-dialog';
 import { ENGLISH, coreT, type Labels } from './publishing-text';
 import { richLabel } from './rich-label';
@@ -36,6 +36,7 @@ export default function DeveloperExtensions({ labels }: {
   const [busy, setBusy] = useState(false);
   const [manifest, setManifest] = useState('');
   const [selected, setSelected] = useState('');
+  const id = useId();
 
   async function load() {
     const response = await fetch('/api/developer/extensions');
@@ -127,55 +128,56 @@ export default function DeveloperExtensions({ labels }: {
     await load();
   }
 
-  return <div style={{ display: 'grid', gap: '1rem' }}>
-    {error && <div className="notice notice--error">{error}</div>}
-    {secret && <div className="notice notice--warning">
+  // Fields and buttons use the portal's own classes (.field, .btn); rows wrap, so nothing is cut off on a phone.
+  return <div style={{ display: 'grid', gap: '1rem', minWidth: 0 }}>
+    {error && <p role="alert" className="notice notice--error" style={{ color: 'var(--color-danger)', overflowWrap: 'anywhere' }}>{error}</p>}
+    {secret && <div className="card notice notice--warning" role="status">
       {richLabel(t('core.developer.secret.copy'))}
       <code style={{ display: 'block', marginTop: '.5rem', overflowWrap: 'anywhere' }}>{secret}</code>
     </div>}
 
-    <section className="card">
+    <section className="card" style={{ minWidth: 0 }}>
       <h2>{t('core.developer.create.title')}</h2>
-      <form onSubmit={create} style={{ display: 'grid', gap: '.75rem', maxWidth: 720 }}>
-        <label>{t('core.developer.create.id')}<input name="id" required placeholder="se.vendor.quote-generator" /></label>
-        <label>{t('core.common.name')}<input name="name" required placeholder="Quote Generator" /></label>
-        <label>{t('core.developer.distribution')}<select name="distribution" defaultValue="private"><option value="private">{t('core.developer.distribution.private')}</option><option value="unlisted">{t('core.developer.distribution.unlisted')}</option><option value="public">{t('core.developer.distribution.public')}</option></select></label>
-        <label>{t('core.developer.create.origins')} <span className="muted">{t('core.developer.create.origins_hint')}</span><input name="trusted_origins" placeholder="https://admin.vendor.example https://api.vendor.example" /></label>
-        <button className="btn" disabled={busy}>{t('core.developer.create.title')}</button>
+      <form onSubmit={create} className="stack" style={{ maxWidth: 720, marginTop: '.75rem' }}>
+        <div className="field"><label htmlFor={`${id}-id`}>{t('core.developer.create.id')}</label><input id={`${id}-id`} name="id" required placeholder="se.vendor.quote-generator" /></div>
+        <div className="field"><label htmlFor={`${id}-name`}>{t('core.common.name')}</label><input id={`${id}-name`} name="name" required placeholder="Quote Generator" /></div>
+        <div className="field"><label htmlFor={`${id}-distribution`}>{t('core.developer.distribution')}</label><select id={`${id}-distribution`} name="distribution" defaultValue="private"><option value="private">{t('core.developer.distribution.private')}</option><option value="unlisted">{t('core.developer.distribution.unlisted')}</option><option value="public">{t('core.developer.distribution.public')}</option></select></div>
+        <div className="field"><label htmlFor={`${id}-origins`}>{t('core.developer.create.origins')} <span className="muted">{t('core.developer.create.origins_hint')}</span></label><input id={`${id}-origins`} name="trusted_origins" placeholder="https://admin.vendor.example https://api.vendor.example" /></div>
+        <div><button className="btn" disabled={busy}>{t('core.developer.create.title')}</button></div>
       </form>
     </section>
 
-    <section className="card">
+    <section className="card" style={{ minWidth: 0 }}>
       <h2>{t('core.developer.manifest.title')}</h2>
-      <form onSubmit={saveVersion} style={{ display: 'grid', gap: '.75rem' }}>
-        <label>{t('core.developer.manifest.extension')}<select value={selected} onChange={(event) => setSelected(event.target.value)} required><option value="">{t('core.developer.manifest.choose')}</option>{extensions.map((extension) => <option key={extension.id} value={extension.id}>{extension.name}</option>)}</select></label>
-        <label>typeroll-extension.json<textarea rows={18} value={manifest} onChange={(event) => setManifest(event.target.value)} spellCheck={false} placeholder={t('core.developer.manifest.placeholder')} /></label>
-        <button className="btn" disabled={busy || !selected}>{t('core.developer.manifest.save')}</button>
+      <form onSubmit={saveVersion} className="stack" style={{ marginTop: '.75rem' }}>
+        <div className="field" style={{ maxWidth: 720 }}><label htmlFor={`${id}-extension`}>{t('core.developer.manifest.extension')}</label><select id={`${id}-extension`} value={selected} onChange={(event) => setSelected(event.target.value)} required><option value="">{t('core.developer.manifest.choose')}</option>{extensions.map((extension) => <option key={extension.id} value={extension.id}>{extension.name}</option>)}</select></div>
+        <div className="field"><label htmlFor={`${id}-manifest`}>typeroll-extension.json</label><textarea id={`${id}-manifest`} rows={18} value={manifest} onChange={(event) => setManifest(event.target.value)} spellCheck={false} placeholder={t('core.developer.manifest.placeholder')} style={{ fontFamily: 'var(--font-mono)', fontSize: '0.875rem' }} /></div>
+        <div><button className="btn" disabled={busy || !selected}>{t('core.developer.manifest.save')}</button></div>
       </form>
     </section>
 
-    <section>
+    <section style={{ minWidth: 0 }}>
       <h2>{t('core.developer.list.title')}</h2>
-      <div style={{ display: 'grid', gap: '.75rem' }}>
-        {extensions.map((extension) => <article className="card" key={extension.id}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', alignItems: 'start' }}>
-            <div><h3>{extension.name}</h3><code>{extension.id}</code><p className="muted text-sm">{t('core.developer.list.client_id', { id: extension.client_id })}</p></div>
-            <span className="status">{distributionWord(extension.distribution)} · {t(`core.developer.status.${extension.status}`)}</span>
+      <div style={{ display: 'grid', gap: '.75rem', marginTop: '.75rem' }}>
+        {extensions.map((extension) => <article className="card" key={extension.id} style={{ minWidth: 0 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '.5rem 1rem', alignItems: 'start', flexWrap: 'wrap' }}>
+            <div style={{ minWidth: 0 }}><h3 style={{ overflowWrap: 'anywhere' }}>{extension.name}</h3><code style={{ overflowWrap: 'anywhere' }}>{extension.id}</code><p className="muted text-sm" style={{ overflowWrap: 'anywhere' }}>{t('core.developer.list.client_id', { id: extension.client_id })}</p></div>
+            <span className="status muted text-sm">{distributionWord(extension.distribution)} · {t(`core.developer.status.${extension.status}`)}</span>
           </div>
           <div style={{ marginTop: '1rem', display: 'grid', gap: '.5rem' }}>
-            {(versions[extension.id] ?? []).map((version) => <div key={version.version} style={{ display: 'flex', gap: '.75rem', alignItems: 'center' }}>
+            {(versions[extension.id] ?? []).map((version) => <div key={version.version} style={{ display: 'flex', gap: '.5rem .75rem', alignItems: 'center', flexWrap: 'wrap' }}>
               <strong>{version.version}</strong><span className="muted">{statusWord(version.status)}</span><code>{version.manifest_sha256.slice(0, 12)}</code>
-              {version.status === 'draft' && <button className="btn btn--secondary" disabled={busy} onClick={() => publish(extension.id, version.version)}>{t('core.publish.test.confirm')}</button>}
-              {version.status === 'published' && <button className="btn btn--secondary" disabled={busy} onClick={() => lifecycle(extension.id, version.version, 'deprecated')}>{t('core.developer.list.deprecate')}</button>}
-              {(version.status === 'published' || version.status === 'deprecated') && <button className="btn btn--danger" disabled={busy} onClick={() => lifecycle(extension.id, version.version, 'revoked')}>{t('core.developer.list.revoke')}</button>}
+              {version.status === 'draft' && <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => publish(extension.id, version.version)}>{t('core.publish.test.confirm')}</button>}
+              {version.status === 'published' && <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => lifecycle(extension.id, version.version, 'deprecated')}>{t('core.developer.list.deprecate')}</button>}
+              {(version.status === 'published' || version.status === 'deprecated') && <button type="button" className="btn btn--danger btn--sm" disabled={busy} onClick={() => lifecycle(extension.id, version.version, 'revoked')}>{t('core.developer.list.revoke')}</button>}
             </div>)}
           </div>
           <div style={{ marginTop: '1rem', display: 'flex', gap: '.75rem', alignItems: 'end', flexWrap: 'wrap' }}>
-            <form onSubmit={(event) => changeDistribution(event, extension)} style={{ display: 'flex', gap: '.5rem', alignItems: 'end' }}>
-              <label>{t('core.developer.distribution')}<select name="distribution" defaultValue={extension.distribution} key={extension.distribution}><option value="private">{t('core.developer.distribution.private')}</option><option value="unlisted">{t('core.developer.distribution.unlisted')}</option><option value="public">{t('core.developer.distribution.public')}</option></select></label>
+            <form onSubmit={(event) => changeDistribution(event, extension)} style={{ display: 'flex', gap: '.5rem', alignItems: 'end', flexWrap: 'wrap', minWidth: 0 }}>
+              <div className="field"><label htmlFor={`${id}-${extension.id}-distribution`}>{t('core.developer.distribution')}</label><select id={`${id}-${extension.id}-distribution`} name="distribution" defaultValue={extension.distribution} key={extension.distribution}><option value="private">{t('core.developer.distribution.private')}</option><option value="unlisted">{t('core.developer.distribution.unlisted')}</option><option value="public">{t('core.developer.distribution.public')}</option></select></div>
               <button className="btn btn--secondary" disabled={busy}>{t('core.developer.list.update_distribution')}</button>
             </form>
-            <button className="btn btn--secondary" disabled={busy} onClick={() => rotateClientSecret(extension.id)}>{t('core.developer.list.rotate')}</button>
+            <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => rotateClientSecret(extension.id)}>{t('core.developer.list.rotate')}</button>
           </div>
         </article>)}
         {!extensions.length && <p className="muted">{t('core.developer.list.empty')}</p>}

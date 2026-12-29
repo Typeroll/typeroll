@@ -5,7 +5,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const storage = vi.hoisted(() => ({ enabled: true }));
-vi.mock('../../lib/datastore', async importOriginal => ({ ...await importOriginal<object>(), getStore: () => ({ getDoc: async () => ({ id: 'site', publishing_mode: 'static' }) }) }));
+const library = vi.hoisted(() => ({ media: {} as Record<string, any>, updates: [] as Array<[string, any]> }));
+vi.mock('../../lib/datastore', async importOriginal => ({ ...await importOriginal<object>(), getStore: () => ({
+  getDoc: async (path: string) => path.includes('/media/') ? library.media[path.split('/').pop()!] ?? null : { id: 'site', publishing_mode: 'static' },
+  updateDoc: async (path: string, patch: any) => { library.updates.push([path.split('/').pop()!, patch]); Object.assign(library.media[path.split('/').pop()!], patch); },
+}) }));
 const mocks = vi.hoisted(() => ({
   installations: [] as any[],
   version: null as any,
@@ -52,6 +56,7 @@ const finished = appJob({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  library.media = {}; library.updates = [];
   mocks.installations = [{
     id: 'install-ad', status: 'enabled', extension_id: 'com.typeroll.advanced-design', developer_org_id: 'typeroll', owner_org_id: 'org', site_id: 'site',
     granted_scopes: ['content:read', 'content:write'],
@@ -151,6 +156,23 @@ describe('processLibraryFilm', () => {
 });
 
 describe('readLibraryFilmJob', () => {
+  it('marks the files of a finished job with their film, once, and leaves deleted files alone', async () => {
+    library.media = { 'm-mp4': { id: 'm-mp4' }, 'm-poster': { id: 'm-poster' } };
+    mocks.request.mockResolvedValue({ status: 200, data: { job: finished } });
+    await readLibraryFilmJob(admin, JOB);
+    expect(library.updates).toEqual([
+      ['m-mp4', { film: { id: JOB, role: 'rendition', format: 'mp4', width: 1920, height: 1080 } }],
+      ['m-poster', { film: { id: JOB, role: 'poster', format: 'jpeg', width: 1920 } }],
+    ]);
+    await readLibraryFilmJob(admin, JOB);
+    expect(library.updates).toHaveLength(2);
+    // A job that is not done marks nothing.
+    library.media = { 'm-mp4': { id: 'm-mp4' } }; library.updates = [];
+    mocks.request.mockResolvedValue({ status: 200, data: { job: appJob({ state: 'running' }) } });
+    await readLibraryFilmJob(admin, JOB);
+    expect(library.updates).toEqual([]);
+  });
+
   it('reads one job, bound to its address, and names the created media when it is done', async () => {
     mocks.request.mockResolvedValue({ status: 200, data: { job: finished } });
     expect(await readLibraryFilmJob(admin, JOB)).toEqual({

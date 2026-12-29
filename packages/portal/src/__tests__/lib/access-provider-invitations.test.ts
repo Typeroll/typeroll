@@ -14,7 +14,7 @@ vi.mock('../../lib/auth', async (importOriginal) => ({ ...await importOriginal<t
 import { makeTmpFixtures, resetDatastore } from '../helpers/tmp-fixtures';
 import { accessProviderDescription, setAccessProviderRuntime } from '../../lib/access-provider';
 import { _resetExternalAccessForTests } from '../../lib/access-provider/external';
-import { invitationReach, invitationRoles } from '../../lib/access-provider/invitations';
+import { invitationReach, invitationRoles, roleInLanguage } from '../../lib/access-provider/invitations';
 import {
   ACCESS_PROVIDER_API, ACCESS_PROVIDER_VERSION, type AccessGroup, type AccessInvitation, type AccessInvitationsQuery, type AccessInvite, type AccessOrganization,
   type AccessProviderDescription, type AccessProviderMethods, type AccessResult, type PersonAccess,
@@ -271,5 +271,17 @@ describe('a provider without invitations', () => {
     setAccessProviderRuntime(null);
     expect((await call(list as Handler, BASE)).status).toBe(404);
     expect((await sendInvite()).status).toBe(404);
+  });
+});
+
+describe('roleInLanguage', () => {
+  const role = { id: 'client_editor', name: 'Client editor', description: 'Changes content. Cannot publish.', internal: false,
+    translations: { sv: { name: 'Kundredaktör', description: 'Ändrar innehåll. Kan inte publicera.' }, de: { name: 'Kundenredakteur' }, fr: { name: ' ' } } };
+  it('shows the provider’s words for the person’s language and falls back per field', () => {
+    expect(roleInLanguage(role, 'sv')).toMatchObject({ id: 'client_editor', name: 'Kundredaktör', description: 'Ändrar innehåll. Kan inte publicera.' });
+    expect(roleInLanguage(role, 'de')).toMatchObject({ name: 'Kundenredakteur', description: 'Changes content. Cannot publish.' });
+    expect(roleInLanguage(role, 'fr')).toMatchObject({ name: 'Client editor' });
+    expect(roleInLanguage(role, 'nl')).toBe(role);
+    expect(roleInLanguage({ id: 'x', name: 'X', internal: true }, 'sv')).toEqual({ id: 'x', name: 'X', internal: true });
   });
 });

@@ -89,6 +89,8 @@ export interface ServingObservation {
   provider_hint: ProviderHint | null;
   location?: string | null;
   error?: string;
+  /** Addresses of a host that otherwise looks served, which something else than this platform answered. */
+  failed_addresses?: import('./host-probes').HostProbeFailure[];
 }
 
 export interface ServingIssue { code: 'domain_served_by_other_host' | 'domain_serving_other_publication'; host: string; message: string; remedy: string }
@@ -147,6 +149,12 @@ export async function observeRedirectHost(host: string, target: string, expected
 }
 
 export function servingIssue(observation: ServingObservation, expected: string): ServingIssue | null {
+  if (observation.status === 'other_host' && observation.failed_addresses?.length) {
+    const seen = observation.failed_addresses.map(item => `${item.url} answered ${item.status ? `HTTP ${item.status}${item.location ? ` (Location: ${item.location})` : ''}` : 'no response'}`).join('; ');
+    const remedy = `Remove ${observation.host} from the earlier host, or correct its DNS records so that every address is answered by Typeroll.`;
+    return { code: 'domain_served_by_other_host', host: observation.host, remedy,
+      message: `${observation.host} is only partly served by Typeroll: ${seen}. Another server still answers these addresses, so visitors and search engines can reach the earlier site there. ${remedy}` };
+  }
   if (observation.status === 'other_host') {
     const source = observation.provider_hint ? ` It looks like ${observation.provider_hint.name} (${observation.provider_hint.evidence}).` : '';
     const what = observation.role === 'redirect' ? 'neither redirects to the website nor serves this site\'s Typeroll publication' : 'is not served by Typeroll: the response carries no Typeroll publication';

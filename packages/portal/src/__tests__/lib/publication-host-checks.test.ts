@@ -112,6 +112,36 @@ describe('site domain API checks', () => {
     expect(mocks.cloudflare.mock.calls.every(([, options]) => !options?.method)).toBe(true);
   });
 
+  it('blocks preparation while a host of the zone that answers has no decision', async () => {
+    const { getSiteDomains, saveSiteDomains } = await import('../../lib/publishing/domain-config');
+    const { siteDomainsWithChecks } = await import('../../lib/publishing/host-checks');
+    const { prepareDomainTransition } = await import('../../lib/publishing/domain-transition');
+    const { getStore } = await import('../../lib/datastore');
+    const records = [{ type: 'A', name: 'moveria.se', content: '192.0.2.10', proxied: false }, { type: 'A', name: 'www.moveria.se', content: '192.0.2.10', proxied: false }];
+    mocks.cloudflare.mockImplementation(async (route: string, options?: { method?: string }) => {
+      if (options?.method) throw new Error(`no provider writes: ${options.method} ${route}`);
+      const url = new URL(`https://api.invalid${route}`);
+      if (url.pathname === '/zones') return url.searchParams.get('name') === 'moveria.se' ? [{ id: 'zone', name: 'moveria.se', status: 'active', account: { id: HOSTING }, name_servers: [] }] : [];
+      if (url.pathname.endsWith('/dns_records')) return records.filter(record => (!url.searchParams.get('name') || record.name === url.searchParams.get('name')) && (!url.searchParams.get('content') || record.content === url.searchParams.get('content')));
+      return [];
+    });
+    const initial = await getSiteDomains('org', 'site');
+    const saved = await saveSiteDomains('org', 'site', { revision: initial.revision, website_host: 'moveria.se', dns_mode: 'automatic' });
+    const response = await siteDomainsWithChecks('org', 'site', saved);
+    expect(response.host_checks?.blockers).toEqual([expect.objectContaining({ code: 'host_decision_required', host: 'www.moveria.se', message: expect.stringContaining('points to A 192.0.2.10, DNS only') })]);
+    expect(response.host_checks?.plan).toMatchObject({ zone: 'moveria.se', switch_ahead: true, undecided: ['www.moveria.se'] });
+    await expect(prepareDomainTransition('org', 'site', { revision: saved.revision })).rejects.toMatchObject({ code: 'host_decision_required', details: { blockers: [expect.objectContaining({ host: 'www.moveria.se' })] } });
+    expect(await getStore().listDocs(paths.deploys('org', 'site'))).toEqual([]);
+
+    // Excluding the host with a reason is a decision; it changes no revision.
+    await expect(saveSiteDomains('org', 'site', { revision: saved.revision, website_host: 'moveria.se', dns_mode: 'automatic', excluded_hosts: [{ host: 'www.moveria.se' }] })).rejects.toMatchObject({ code: 'invalid_excluded_hosts' });
+    const excluded = await saveSiteDomains('org', 'site', { revision: saved.revision, website_host: 'moveria.se', dns_mode: 'automatic', excluded_hosts: [{ host: 'www.moveria.se', reason: 'Serves the webshop' }] });
+    expect(excluded).toMatchObject({ revision: saved.revision, excluded_hosts: [{ host: 'www.moveria.se', reason: 'Serves the webshop' }] });
+    const decided = await siteDomainsWithChecks('org', 'site', excluded);
+    expect(decided.host_checks?.blockers.map(item => item.code)).not.toContain('host_decision_required');
+    expect(decided.host_checks?.plan?.hosts[1]).toMatchObject({ host: 'www.moveria.se', decision: 'excluded', reason: 'Serves the webshop' });
+  });
+
   it('keeps settings readable when Cloudflare is unavailable', async () => {
     const { getSiteDomains, saveSiteDomains } = await import('../../lib/publishing/domain-config');
     const { siteDomainsWithChecks } = await import('../../lib/publishing/host-checks');

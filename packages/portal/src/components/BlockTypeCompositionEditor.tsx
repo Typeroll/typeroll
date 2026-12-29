@@ -10,7 +10,7 @@ import { useMemo, useRef, useState } from 'react';
 import type { Block, BlockType, FieldDefinition } from '@typeroll/shared';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import { GripVertical, Plus } from 'lucide-react';
-import { BlockFieldForm, BlockLibrary, BlockTree, ICONS } from './BlockPageEditor';
+import { BlockFieldForm, BlockLibrary, BlockTree, ICONS, blockDndAccessibility } from './BlockPageEditor';
 import { useBlockDnd } from './block-dnd';
 import {
   addBlockTo, duplicateBlockIn, findBlockIn, moveBlockIn, removeBlockFrom, setBlockNameIn, setStyleOverridesIn, updateBlockDataIn,
@@ -77,6 +77,7 @@ export default function BlockTypeCompositionEditor({ siteId, composition, schema
     onMove: (id, parentId, slot, position) => onChange(moveBlockIn(composition, id, parentId, slot, position ?? 0)),
     onNewDragStart: () => setTab('structure'),
   });
+  const dndAccessibility = useMemo(() => blockDndAccessibility(composition, registry, t), [composition, registry, t]);
 
   /** A new field modelled on an inner field, bound in place. */
   const addField = (field: FieldDefinition, item: ReturnType<typeof itemScopeFor>): string => {
@@ -135,7 +136,7 @@ export default function BlockTypeCompositionEditor({ siteId, composition, schema
 
   return (
     <div className="bb-compose">
-      <DndContext {...dnd.contextProps}>
+      <DndContext {...dnd.contextProps} accessibility={dndAccessibility}>
         <div className="bb-compose__left">
           <div className="bb-compose__tabs" role="tablist" aria-label={t('content.block_types.tab.blocks')}>
             <button type="button" role="tab" aria-selected={tab === 'add'} onClick={() => setTab('add')}><Plus size={14} aria-hidden="true" /> {t('content.common.add')}</button>

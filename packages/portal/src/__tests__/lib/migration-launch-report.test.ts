@@ -214,4 +214,40 @@ describe('migration launch report', () => {
     expect(report.inventory.exclusions_without_reason).toBe(1);
     expect(report.issues.map((issue) => issue.id)).toContain('exclusions_without_reason');
   });
+  describe('hosts of the domain', () => {
+    const hosts = { website_host: 'example.com', media_host: null, media_path_prefix: '' };
+    const plan = (change: object = {}) => ({ checked_at: '2026-09-06T10:50:00.000Z', zone: 'example.com', switch_ahead: true, hosts: [], undecided: [], ...change });
+    async function report(config: object, hostPlan: object | null) {
+      const site = await seedReadyEvidence();
+      const { getStore } = await import('../../lib/datastore');
+      const { siteDomainConfigPath } = await import('../../lib/publishing/domain-config');
+      await getStore().setDoc(siteDomainConfigPath(ORG, SITE), { revision: 'r1', desired: hosts, active: null, media_aliases: [], dns_mode: 'automatic', state: 'draft', ...config });
+      return buildMigrationLaunchReport({ store: getStore(), orgId: ORG, siteId: SITE, versionId: MAIN_VERSION_ID, site, hostPlan: hostPlan as never, now: () => new Date('2026-09-06T11:00:00.000Z') });
+    }
+
+    it('is not ready while a host that answers has no decision', async () => {
+      const result = await report({}, plan({ undecided: ['www.example.com'] }));
+      expect(result.hosts).toEqual({ status: 'undecided', undecided: ['www.example.com'], unverified: [] });
+      expect(result.launch_ready).toBe(false);
+      expect(result.issues).toEqual([expect.objectContaining({ id: 'host_decision_required', detail: expect.stringContaining('www.example.com') })]);
+    });
+
+    it('is ready before the switch once every host is decided, and verified once the site is live', async () => {
+      expect(await report({}, plan())).toMatchObject({ launch_ready: true, hosts: { status: 'decided' } });
+      expect(await report({ active: hosts, state: 'live' }, plan({ switch_ahead: false }))).toMatchObject({ launch_ready: true, hosts: { status: 'verified' } });
+    });
+
+    it('is not ready while a live host is served from elsewhere or its www redirect is incomplete', async () => {
+      const alarm = await report({ active: hosts, state: 'live', serving_check: { status: 'other_host', issue: { code: 'domain_served_by_other_host', host: 'example.com', message: 'example.com is served by another host.' } } }, plan({ switch_ahead: false }));
+      expect(alarm.hosts).toMatchObject({ status: 'unverified', unverified: [{ host: 'example.com' }] });
+      expect(alarm).toMatchObject({ launch_ready: false, issues: [{ id: 'host_not_verified', detail: 'example.com is served by another host.' }] });
+      const partial = await report({ active: hosts, state: 'live', implicit_redirects: [{ host: 'www.example.com', target_host: 'example.com', status: 'warning', issue: { message: 'www.example.com answers some addresses itself.', remedy: 'Remove its record.' } }] }, plan({ switch_ahead: false }));
+      expect(partial).toMatchObject({ launch_ready: false, hosts: { status: 'unverified' }, issues: [{ id: 'host_not_verified', detail: 'www.example.com answers some addresses itself. Remove its record.' }] });
+    });
+
+    it('has nothing to decide without a custom website host', async () => {
+      const result = await report({ desired: { website_host: null, media_host: null, media_path_prefix: '' } }, null);
+      expect(result).toMatchObject({ launch_ready: true, hosts: { status: 'not_configured' } });
+    });
+  });
 });

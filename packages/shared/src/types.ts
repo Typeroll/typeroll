@@ -1114,6 +1114,8 @@ export interface Redirect {
 }
 
 export interface Media {
+  /** The uploaded film this file was made from (Media library films): its poster or one of its renditions. */
+  film?: { id: string; role: 'poster' | 'rendition'; format: string; width?: number; height?: number };
   id: string;
   /** Site-wide library replacement, resolved in previews and future publications. */
   replacement_media_id?: string | null;

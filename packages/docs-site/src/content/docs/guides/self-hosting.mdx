@@ -1420,7 +1420,10 @@ Only with a provider bound and only for OpenID Connect sign-ins. Leave
 Without this, people are invited at the provider and Typeroll links to
 `manage_url`. A provider that also takes invitations from Typeroll says so in
 `describe()` with the roles people can be invited with:
-`invitations: { roles: [{ id, name, description?, internal, content_limited? }] }`.
+`invitations: { roles: [{ id, name, description?, internal, content_limited?, translations? }] }`.
+`translations` is optional (Core 0.3.183): `{ sv: { name?, description? }, … }` for
+the interface languages `sv`, `es`, `de`, `fr` and `nl`; the form shows the
+person's language when it is there, else `name` and `description`.
 `content_limited: true` is a role that grants `typeroll.site.content`: the form
 then asks which content types, and Typeroll keeps that choice for the invited
 address. `internal:

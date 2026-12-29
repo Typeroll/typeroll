@@ -39,6 +39,7 @@ import { githubInstallationClient, publishTree, pagesProjectBody, matchingDeploy
 import { getSiteDomains, activePublicationDomains, hasPendingPublishedDomains, samePublicationHosts, sameRedirectHosts, getOrganizationDomains, siteDomainConfigPath, type DomainConfiguration } from './domain-config';
 import { prepareRedirectHosts, redirectApprovalBlocker, ensureApprovedRedirectRule, applyRedirectTraffic, verifyRedirectHost, type RedirectPreparation } from './redirect-hosts';
 import { maintainImplicitRedirects, implicitRedirectsPending } from './www-redirect';
+import { conclusiveFailures, describeProbeFailures, probeRedirectHost, probeWebsiteHost, type HostProbeFailure } from './host-probes';
 import { resolvePublicationVersion } from './publication-version';
 import { assertPublishingReady } from './readiness';
 import { publicationSourceTree, freezePublicationRenderer, assertPublicationSourceSize } from './source-tree';
@@ -152,8 +153,29 @@ async function pendingRedirect(jobPath: string, publication: GitPublication, pre
   return failing?.host ?? null;
 }
 
+/**
+ * After an approved domain switch, every host is asked for several addresses over https and http (host-probes.ts):
+ * the website host must answer from this platform and every redirect host must answer 301 to it. Another server
+ * that still answers one of them keeps the switch from going live; at the deadline the whole switch is restored.
+ * Returns the first host that provably fails, or null.
+ */
+async function pendingHostProbes(jobPath: string, publication: GitPublication): Promise<string | null> {
+  const check = publication.publication_id.slice(0, 16), checked_at = new Date().toISOString();
+  const results = await Promise.all([
+    probeWebsiteHost(publication.website_host, check).then(failures => ({ host: publication.website_host, role: 'website' as const, failures })),
+    ...(publication.redirect_hosts ?? []).map(host => probeRedirectHost(host, publication.website_host, check).then(failures => ({ host, role: 'redirect' as const, failures }))),
+  ]);
+  const failing = results.find(result => conclusiveFailures(result.failures).length);
+  const host_probes = { checked_at, failing: failing?.host ?? null, hosts: results.map(result => ({ host: result.host, role: result.role, ok: !conclusiveFailures(result.failures).length, failures: result.failures })) };
+  await getStore().updateDoc(jobPath, { host_probes, ...(failing ? {
+    phase: `waiting for ${failing.host} to answer from Typeroll on every address`,
+    verification_message: `${failing.role === 'website' ? `Every address on ${failing.host} must be answered by this site` : `Every address on ${failing.host} must answer 301 to the same address on https://${publication.website_host}`}, but ${describeProbeFailures(conclusiveFailures(failing.failures))}. Another server probably still answers ${failing.host}. Public verification will retry automatically.`,
+  } : {}) });
+  return failing?.host ?? null;
+}
+
 interface Target { job_id: string | null; lease_id: string | null; lease_until: number; last_publication?: GitPublication; preview_version_id?: string }
-export type GitJob = DeployJob & { redirect_checks?: Array<{ host: string } & Awaited<ReturnType<typeof verifyRedirectHost>>>; bulk_rollback_required?: boolean; bulk_rollback_error?: string; media_delivery?: (import('./media-domain').MediaDeliveryPending & { checked_at: string }) | null; pages_domain?: PagesDomainObservation | null; cache_recovery?: CacheRecovery; failure?: { code: string; stage?: string; message?: string; next_step?: string; retry_after_fix?: boolean; details?: Record<string, unknown> } | null;
+export type GitJob = DeployJob & { host_probes?: { checked_at: string; failing: string | null; hosts: Array<{ host: string; role: 'website' | 'redirect'; ok: boolean; failures: HostProbeFailure[] }> }; redirect_checks?: Array<{ host: string } & Awaited<ReturnType<typeof verifyRedirectHost>>>; bulk_rollback_required?: boolean; bulk_rollback_error?: string; media_delivery?: (import('./media-domain').MediaDeliveryPending & { checked_at: string }) | null; pages_domain?: PagesDomainObservation | null; cache_recovery?: CacheRecovery; failure?: { code: string; stage?: string; message?: string; next_step?: string; retry_after_fix?: boolean; details?: Record<string, unknown> } | null;
   /** The website record Bulk Redirects act on, as the freeze-time preflight found it, and its check after the switch. */
   bulk_redirect_record?: import('./bulk-redirects').BulkRedirectRecordState & { count: number; dns_mode: 'automatic' | 'external'; verified_at?: string; issue?: Awaited<ReturnType<typeof import('./bulk-redirects').bulkRedirectCutoverIssue>> }; verification_retry?: { request_id: string; requested_at: string; failure: any; candidate?: boolean; candidate_requeued?: boolean }; coordinator_retries?: number; observation_started_at?: string; git_publication?: GitPublication; publication_intent?: 'domain_prepare'; domain_revision?: string; engine_update?: EngineUpdateRecord; source_publication?: GitPublication; clear_authored_noindex?: boolean; transport_compression?: TransportCompressionReport;
   /** When maintenance after go-live first found a previous address unprotected. */
@@ -533,9 +555,18 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       const cutover = await readDomainCutover(args.orgId, args.siteId, job.git_publication.publication_id);
       // A host that already serves this publication is never rolled back at the deadline, whatever Cloudflare's
       // API still reports: the verification continues. One probe decides when no earlier one proved it.
-      const served = cutover?.state === 'armed' && cutover.deadline_at <= Date.now() && (job.pages_domain?.host === job.git_publication.website_host && !!job.pages_domain.served_at ||
+      // Unless another server still answers one of the switched hosts: then the whole switch is restored together.
+      // One fresh probe decides, so an earlier failure that has since cleared never restores a working switch.
+      const expired = cutover?.state === 'armed' && cutover.deadline_at <= Date.now();
+      const stillFailing = expired && job.host_probes?.failing ? await pendingHostProbes(jobPath, job.git_publication) : null;
+      const probes = stillFailing ? (await store.getDoc<GitJob>(jobPath))?.host_probes : null;
+      const otherServer = probes?.hosts.find(item => item.host === stillFailing) ?? null;
+      const served = cutover?.state === 'armed' && cutover.deadline_at <= Date.now() && !otherServer && (job.pages_domain?.host === job.git_publication.website_host && !!job.pages_domain.served_at ||
         await servesPublication(job.git_publication));
       if (served && job.pages_domain?.host === job.git_publication.website_host && !job.pages_domain.served_at) await store.updateDoc(jobPath, { pages_domain: { ...job.pages_domain, served_at: new Date().toISOString() } });
+      if (cutover?.state === 'armed' && cutover.deadline_at <= Date.now() && otherServer) {
+        throw new ConnectionError(`The agreed traffic validation window expired while ${otherServer.host} was still answered by another server: ${describeProbeFailures(conclusiveFailures(otherServer.failures))}. Restoring the previous DNS of every switched host. Remove ${otherServer.host} from the earlier host or correct its records, then prepare and approve the switch again.`, 409, 'host_not_served_by_platform', { host_probes: probes });
+      }
       if (cutover?.state === 'armed' && cutover.deadline_at <= Date.now() && !served) {
         const pages = pagesDomainIssue(job.pages_domain);
         if (pages) throw new ConnectionError(`The agreed traffic validation window expired while the Cloudflare Pages custom domain ${pages.host} was still ${pages.status}, not active. Restoring previous DNS. ${pages.remedy} Then prepare and approve the switch again.`, 409, 'pages_domain_not_active', { pages_domain: job.pages_domain });
@@ -1454,6 +1485,9 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
       }
     }
     if (await measurePublicationStep('redirect_verify', () => pendingRedirect(jobPath, publication!, redirectPreparations))) return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'provider');
+    // An approved switch goes live only when every host answers from the platform on every probed address.
+    if (preparingDomain && args.versionId === 'main' && domains.cutover_approved_revision === domains.revision &&
+      await measurePublicationStep('redirect_verify', () => pendingHostProbes(jobPath, publication!))) return await waitForPublicationCondition(jobPath, (await store.getDoc<GitJob>(jobPath))?.phase ?? 'provider');
     // A preflight that deferred the proxy requirement to the cutover is enforced once traffic switched: a DNS-only
     // website record leaves every Bulk Redirect silently inactive, so the host is not marked live like that.
     const deferredProxy = (await store.getDoc<GitJob>(jobPath))?.bulk_redirect_record;

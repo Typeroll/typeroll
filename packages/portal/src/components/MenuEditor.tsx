@@ -17,6 +17,7 @@ import {
 } from './menu-tree';
 import { menuCounts, menuLocationLabel, menuTaxonomyLookup, type MenuTaxonomy } from './menu-list-model';
 import { englishContent, useContentT, withContentLabels, type ContentKey, type ContentT } from './content-i18n';
+import { listDndAccessibility } from './dnd-accessibility';
 import { richLabel } from './rich-label';
 
 /** What "Add new top-level pages automatically" does at the site's render version. */
@@ -219,6 +220,12 @@ function MenuEditor({ siteId, menu, pages, takenLocations: initialTaken, canEdit
     if (!from || !to || from.parentId !== to.parentId) return;
     setItems(moveToIndex(draft.items, from.item.id, to.index), t('content.menus.editor.announce.moved', { label: labelOf(from.item), position: to.index + 1, total: from.siblings.length }));
   }
+
+  // Drag reorders among siblings only, and setItems() announces the finished move itself.
+  const dndAccessibility = listDndAccessibility(id => { const found = findItem(draft.items, id); return found ? labelOf(found.item) : ''; }, t, {
+    canDropOn: (activeId, overId) => { const from = findItem(draft.items, activeId); const to = findItem(draft.items, overId); return Boolean(from && to && from.parentId === to.parentId); },
+    moveAnnounced: true,
+  });
 
   async function save() {
     if (!canEdit) return;
@@ -440,7 +447,7 @@ function MenuEditor({ siteId, menu, pages, takenLocations: initialTaken, canEdit
               {draft.items.length === 0 ? (
                 <p className="muted menu-editor__empty">{t(canEdit ? 'content.menus.editor.items.empty' : 'content.menus.editor.items.empty_read_only')}</p>
               ) : (
-                <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+                <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd} accessibility={dndAccessibility}>
                   {renderList(draft.items, 1)}
                 </DndContext>
               )}

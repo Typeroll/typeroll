@@ -13,6 +13,7 @@ import { moveArrayItem } from '../lib/array-field-ops';
 import { suggestFieldName } from '../lib/block-type-builder';
 import { confirmInPage } from '../lib/confirm-dialog';
 import { englishContent, useContentT, type ContentKey, type ContentT } from './content-i18n';
+import { listDndAccessibility } from './dnd-accessibility';
 import { dangerQuestion } from './template-rich-text';
 
 /** The field types that have a name of their own in the builder (content.block_types.field_type.<type>). */
@@ -75,10 +76,12 @@ export default function BlockTypeFieldsEditor({ fields, onChange, depth = 1, tit
     if (from >= 0 && to >= 0) move(from, to);
   };
 
+  const dndAccessibility = listDndAccessibility(id => fields[keys.indexOf(id)]?.label ?? '', t);
+
   return (
     <div className="bb-subfields-root">
       {fields.length === 0 && <p className="bb-help">{t('content.block_types.fields.empty')}</p>}
-      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd} accessibility={dndAccessibility}>
         <SortableContext items={keys} strategy={verticalListSortingStrategy}>
           <ol className="bb-fields" aria-label={title ?? t('content.block_types.tab.fields')}>
             {fields.map((field, index) => (
