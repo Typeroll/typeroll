@@ -2183,11 +2183,13 @@ storage) are never removed automatically, because a page published before the
 move may still link to them (`legacy_public_storage`). The operator call below
 does remove them, and only when no publication of the Site can still show the
 file from there: the bucket is `R2_BUCKET` as configured now with
-`R2_PUBLIC_BASE_URL` set, the key is under the Site's public media prefix, the
-latest publication of the main version recorded an address for the file that
-is not under `R2_PUBLIC_BASE_URL` (or recorded that it does not use the file),
-and every other published version was built after the move. A Site that was
-never published shows nothing. Everything else is counted as
+`R2_PUBLIC_BASE_URL` set, the key is under the Site's public media prefix
+(`media/<media id>/`, or `orgs/<organization>/sites/<site>/` from before media
+ids), and each published version either was built after the move or, for the
+main version, recorded an address for the file that is not under
+`R2_PUBLIC_BASE_URL` or that it does not use the file. A file without a
+recorded address counts as unused only when another file of the Site has one.
+A Site that was never published shows nothing. Everything else is counted as
 `still_published` and stays until the Site is published again or the media
 item is deleted. The check reads what publications recorded, not the pages
 themselves: an address written by hand outside Typeroll's media fields, or

@@ -40,13 +40,16 @@
 // Site can still show it:
 //
 // - the bucket is the managed bucket as configured now (R2_BUCKET, with
-//   R2_PUBLIC_BASE_URL) and the key is under the Site's public media prefix;
-// - when the main version is published, its latest publication recorded where
-//   it serves the file (`published_url`), and that is not the legacy address;
-//   null means it does not use the file. A record without the field was
-//   published by a Core that did not record it, and its copy stays;
-// - every other published version was built after the switch
-//   (`last_deployed_content_at` later than `recorded_at`).
+//   R2_PUBLIC_BASE_URL) and the key is under the Site's public media prefix
+//   (`media/<media id>/`, or `orgs/<organization>/sites/<site>/` from before
+//   media ids);
+// - a published version was built after the switch
+//   (`last_deployed_content_at` later than `recorded_at`), or, for the main
+//   version, its latest publication recorded where it serves the file
+//   (`published_url`) and that is not the legacy address; null means it does
+//   not use the file. A record without the field is not used either, but only
+//   when another record of the Site has an address: that shows the Site was
+//   published by a Core that records them.
 //
 // Anything else is `still_published`: the copy goes when the Site is
 // published again, or with the media item (media-deletion.ts).
@@ -239,7 +242,8 @@ export async function reviewSiteLeftovers(orgId: string, siteId: string, options
   const organization = await connectedOrganizationStorage(orgId);
   const platform = platformDraftStorage();
   const legacy = options.includeLegacy ? platformLegacyStorage() : null;
-  const legacyPrefix = typeof site.media_id === 'string' && /^[0-9a-z]{10}$/.test(site.media_id) ? `media/${site.media_id}/` : null;
+  // Keys from before media ids name the Organization and Site themselves.
+  const legacyPrefixes = [...(typeof site.media_id === 'string' && /^[0-9a-z]{10}$/.test(site.media_id) ? [`media/${site.media_id}/`] : []), `orgs/${orgId}/sites/${siteId}/`];
   const prefix = typeof site.media_id === 'string' && /^[0-9a-z]{10}$/.test(site.media_id) ? `private/media/${site.media_id}/` : null;
   const inOrganization = (location: { account_id?: string; bucket?: string }) => Boolean(organization && location.account_id === organization.account_id
     && (location.bucket === organization.bucket || location.bucket === organization.public_bucket));
@@ -287,19 +291,20 @@ export async function reviewSiteLeftovers(orgId: string, siteId: string, options
   // Where the Site is published, read once and only for a legacy copy.
   let versions: Promise<Array<{ id: string; last_deployed_at?: string | null; last_deployed_content_at?: string | null }>> | null = null;
   /** Whether a publication of the Site may still show the file from the legacy public bucket. */
-  const publishedBlock = async (media: Media, source: { recorded_at?: string }): Promise<Verdict | null> => {
+  const publishedBlock = async (media: Media, source: { recorded_at?: string }, records: Media[]): Promise<Verdict | null> => {
     const recorded = source.recorded_at ? Date.parse(source.recorded_at) : NaN;
+    const elsewhere = (address: unknown) => typeof address === 'string' && address !== '' && address !== legacy!.public_base && !address.startsWith(`${legacy!.public_base}/`);
     for (const version of await (versions ??= store.listDocs(paths.versions(orgId, siteId)))) {
       if (!version.last_deployed_at) continue;
-      if (version.id === MAIN_VERSION_ID) {
-        // The latest publication recorded where it serves the file; null: it does not use it.
-        const address = (media as { published_url?: string | null }).published_url;
-        if (address === null) continue;
-        if (typeof address === 'string' && address && address !== legacy!.public_base && !address.startsWith(`${legacy!.public_base}/`)) continue;
-        return blocked('still_published');
-      }
       const built = version.last_deployed_content_at ? Date.parse(version.last_deployed_content_at) : NaN;
-      if (!Number.isFinite(recorded) || !Number.isFinite(built) || built <= recorded) return blocked('still_published');
+      if (Number.isFinite(recorded) && Number.isFinite(built) && built > recorded) continue;
+      if (version.id !== MAIN_VERSION_ID) return blocked('still_published');
+      // The latest publication recorded where it serves each file it uses; null: it used this one before and no longer does.
+      const address = (media as { published_url?: string | null }).published_url;
+      if (address === null || elsewhere(address)) continue;
+      // Never recorded: not used, when the Site's publications are known to record (another file has an address).
+      if (address === undefined && records.some(other => (other as { published_url?: string | null }).published_url)) continue;
+      return blocked('still_published');
     }
     return null;
   };
@@ -314,7 +319,7 @@ export async function reviewSiteLeftovers(orgId: string, siteId: string, options
       // The account is not compared (see sourceId): the same bucket name as the Organization's keeps everything.
       if (source.bucket === organization.bucket || source.bucket === organization.public_bucket) return blocked('same_storage');
       if (!legacy || source.bucket !== legacy.bucket) return blocked('platform_storage_unavailable');
-      if (!legacyPrefix || !keys.length || keys.some(key => !key.startsWith(legacyPrefix))) return blocked('key_outside_site');
+      if (!keys.length || keys.some(key => !legacyPrefixes.some(prefix => key.startsWith(prefix)))) return blocked('key_outside_site');
       return null;
     }
     if (inOrganization(source)) return blocked('same_storage');
@@ -389,7 +394,7 @@ export async function reviewSiteLeftovers(orgId: string, siteId: string, options
           const early = sourceBlock(media.storage, source, [source.key], true);
           if (early) return early;
           if (occupied(source, source.key)) return blocked('key_shared');
-          const shown = source.provider === 'legacy_r2' ? await publishedBlock(media, source) : null;
+          const shown = source.provider === 'legacy_r2' ? await publishedBlock(media, source, records) : null;
           if (shown) return shown;
           const grace = graceBlock(source);
           if (grace) return grace;

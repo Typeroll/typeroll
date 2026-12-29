@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.185
+
+- **Fix: the leftover review no longer keeps every legacy public copy of a published Site.** In 0.3.184 a file that the latest publication does not use, and whose record therefore never got a published address, was counted as `still_published`, and so was every key in the layout from before media ids (`orgs/<organization>/sites/<site>/`, counted as `key_outside_site`). A published version built after the move now passes by its time; a file without a recorded address counts as unused when another file of the Site has one; and the older key layout is accepted for exactly its own Organization and Site.
+
 ## 0.3.184
 
 - **New: a platform administrator's leftover review also removes earlier copies in the legacy public media bucket.** `reviewPlatformStorageLeftovers` used to report every such copy as `legacy_public_storage` and keep it until the media item was deleted. It now removes one when no publication of the Site can still show the file from there: the bucket is `R2_BUCKET` as configured now (with `R2_PUBLIC_BASE_URL`), the key is under the Site's public media prefix, the latest publication of the main version recorded another address for the file or that it does not use it, and every other published version was built after the move. Anything else is counted under the new reason `still_published`. The existing conditions (connected storage, verified copy, grace period, key not shared) apply unchanged, and a Site's own media chain still never removes from the public bucket.
