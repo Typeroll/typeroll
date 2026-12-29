@@ -19,6 +19,10 @@
 // (scheduleSourceCleanup), so they are removed without a second call. `ignoreGrace` (only with `apply`) removes copies
 // whose grace period is not over; every other condition still holds.
 //
+// Only this review weighs earlier copies in the platform's legacy public
+// bucket: they go when no publication of the Site can still show the file
+// from there, and are `still_published` otherwise.
+//
 // Bounded and resumable: one call reads at most `limit` pages of media records
 // (PLATFORM_LEFTOVER_PAGE records each), over one Site, one Organization or
 // all of them, and returns `next`; pass it as `cursor` to continue. Applying
@@ -92,7 +96,7 @@ export class OperatorPlatformLeftovers {
           let moving = false, dueAt: number | null = null;
           for (;;) {
             if (pages >= budget) { result.next = `${organization}/${site}/${after ?? ''}`; break; }
-            const page = await reviewSiteLeftovers(organization, site, { apply, ignoreGrace, after });
+            const page = await reviewSiteLeftovers(organization, site, { apply, ignoreGrace, includeLegacy: true, after });
             pages++;
             addLeftoverTotals(summary.totals, page.totals);
             result.grace_started += page.grace_started;

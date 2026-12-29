@@ -2175,10 +2175,24 @@ Organization that they are kept permanently. If an Organization connects the
 same bucket that the installation uses as its private bucket, source and
 destination are the same storage and every file stays. A different bucket in
 the same Cloudflare account is a separate destination: files move there and
-the private bucket's copies are removed as described. Earlier copies in the
-public media bucket (`R2_BUCKET`, from before private storage) are not removed
-this way, because published pages may still link to them; they go when the
-media item is deleted. With `TYPEROLL_SCHEDULED_WORK=hold`, nothing is deleted.
+the private bucket's copies are removed as described. With
+`TYPEROLL_SCHEDULED_WORK=hold`, nothing is deleted.
+
+Earlier copies in the public media bucket (`R2_BUCKET`, from before private
+storage) are never removed automatically, because a page published before the
+move may still link to them (`legacy_public_storage`). The operator call below
+does remove them, and only when no publication of the Site can still show the
+file from there: the bucket is `R2_BUCKET` as configured now with
+`R2_PUBLIC_BASE_URL` set, the key is under the Site's public media prefix, the
+latest publication of the main version recorded an address for the file that
+is not under `R2_PUBLIC_BASE_URL` (or recorded that it does not use the file),
+and every other published version was built after the move. A Site that was
+never published shows nothing. Everything else is counted as
+`still_published` and stays until the Site is published again or the media
+item is deleted. The check reads what publications recorded, not the pages
+themselves: an address written by hand outside Typeroll's media fields, or
+linked from another website, is not seen. Resized variants that an older Core
+stored next to a file in the public bucket are not removed.
 
 A datastore backup taken before a file was moved, restored after its copy in
 the private bucket was removed, brings back a record that names an object
@@ -2201,7 +2215,7 @@ files still stored in the installation's bucket) it counts stored objects (a fil
 one object) and recorded bytes, how many may be removed now, and how many are blocked and why
 (`grace_not_over`, `destination_missing`, `destination_mismatch`,
 `key_shared`, `organization_not_connected`, `not_moved`, `same_storage`,
-`legacy_public_storage` and others). With `apply: true` it removes what is
+`legacy_public_storage`, `still_published` and others). With `apply: true` it removes what is
 eligible, starts the seven days for copies that never had a start and
 schedules their removal, and asks a connected Site's media migration to move
 what is still in the private bucket.

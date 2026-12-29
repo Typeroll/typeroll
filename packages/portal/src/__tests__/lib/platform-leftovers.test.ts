@@ -218,6 +218,134 @@ describe('earlier copies of migrated media', () => {
     expect(deletes).toEqual([]);
   });
 
+  describe('earlier copies in the legacy public bucket', () => {
+    const LEGACY = 'managed-public', BASE = 'https://cdn.example.com', STALE = 'c'.repeat(32);
+    /** A record switched from the legacy public bucket to the Organization's copy; the recorded account is one the platform has left. */
+    async function fromLegacy(id: string, options: { recorded?: string | null; key?: string; bucket?: string; account?: string; published?: string | null } = {}) {
+      const body = `bytes of ${id}`, own = `${PREFIX}/originals/${sha(body)}/${id}.png`;
+      const key = options.key ?? `media/abcdefghij/1700000000000-${id}.png`;
+      put(PLATFORM, options.bucket ?? LEGACY, key, body, false);
+      put(CUSTOMER, OWN, own, body);
+      await getStore().setDoc(mediaPath(id), { filename: `${id}.png`, mime_type: 'image/png', sha256: sha(body), size_bytes: Buffer.byteLength(body), r2_key: own, storage: organizationStorage(own),
+        ...(options.published === undefined ? {} : { published_url: options.published }),
+        migration_source: { provider: 'legacy_r2', account_id: options.account ?? STALE, bucket: options.bucket ?? LEGACY, key, ...(options.recorded === null ? {} : { recorded_at: options.recorded ?? ago(30 * DAY) }) } });
+      return key;
+    }
+    const published = (version: string, builtAt: string) => getStore().setDoc(paths.version('org', 'site', version), { name: version, last_deployed_at: builtAt, last_deployed_content_at: builtAt });
+    const review = async (options: Parameters<typeof reviewSiteLeftovers>[2] = {}) =>
+      (await reviewSiteLeftovers('org', 'site', { includeLegacy: true, apply: true, ...options })).totals.find(entry => entry.provider === 'legacy_r2');
+    beforeEach(() => { vi.stubEnv('R2_PUBLIC_BASE_URL', `${BASE}/`); });
+
+    it('are never touched by the Site media chain', async () => {
+      const key = await fromLegacy('image');
+      expect(await review({ includeLegacy: false })).toMatchObject({ eligible: 0, blocked_by: { legacy_public_storage: 1 } });
+      await runPlatformLeftoverPass('org', 'site');
+      expect(has(PLATFORM, LEGACY, key)).toBe(true);
+      expect(deletes).toEqual([]);
+    });
+
+    it('are counted as removable in a dry run and removed from the managed bucket when the Site was never published', async () => {
+      const key = await fromLegacy('image');
+      expect(await review({ apply: false })).toMatchObject({ kind: 'media_source', leftovers: 1, eligible: 1, removed: 0 });
+      expect(deletes).toEqual([]);
+      expect(await review()).toMatchObject({ eligible: 1, removed: 1, failed: 0 });
+      expect(deletes).toEqual([{ where: `${PLATFORM}/${LEGACY}`, keys: [key] }]);
+      expect(has(PLATFORM, LEGACY, key)).toBe(false);
+      expect((await record('image')).migration_source.removed_at).toEqual(expect.any(String));
+      expect(await review()).toBeUndefined();
+    });
+
+    it('stay while the latest publication serves the file from the legacy address or never recorded where it serves it', async () => {
+      await published('main', ago(40 * DAY));
+      const shown = await fromLegacy('shown', { published: `${BASE}/media/abcdefghij/1700000000000-shown.png` });
+      const unknown = await fromLegacy('unknown');
+      expect(await review()).toMatchObject({ leftovers: 2, eligible: 0, blocked_by: { still_published: 2 } });
+      expect(has(PLATFORM, LEGACY, shown) && has(PLATFORM, LEGACY, unknown)).toBe(true);
+      expect(deletes).toEqual([]);
+    });
+
+    it('go when the latest publication serves the file elsewhere or does not use it', async () => {
+      await published('main', ago(2 * DAY));
+      const moved = await fromLegacy('moved', { published: 'https://media.example.org/media/abcdefghij/moved.png' });
+      const unused = await fromLegacy('unused', { published: null });
+      // An address that only starts like the legacy one is another host.
+      const lookalike = await fromLegacy('lookalike', { published: `${BASE}.evil.example/media/abcdefghij/lookalike.png` });
+      expect(await review()).toMatchObject({ leftovers: 3, removed: 3 });
+      expect([moved, unused, lookalike].some(key => has(PLATFORM, LEGACY, key))).toBe(false);
+    });
+
+    it('stay while another published version was built before the switch, or the switch has no time', async () => {
+      await published('main', ago(2 * DAY));
+      await published('campaign', ago(40 * DAY));
+      const key = await fromLegacy('image', { published: null });
+      expect(await review()).toMatchObject({ eligible: 0, blocked_by: { still_published: 1 } });
+      await published('campaign', ago(2 * DAY));
+      const timeless = await fromLegacy('timeless', { published: null, recorded: null });
+      expect(await review({ ignoreGrace: true })).toMatchObject({ leftovers: 2, removed: 1, blocked_by: { still_published: 1 } });
+      expect(has(PLATFORM, LEGACY, key)).toBe(false);
+      expect(has(PLATFORM, LEGACY, timeless)).toBe(true);
+    });
+
+    it('wait for the grace period like every earlier copy', async () => {
+      const key = await fromLegacy('image', { recorded: ago(DAY) });
+      expect(await review()).toMatchObject({ eligible: 0, blocked_by: { grace_not_over: 1 } });
+      expect(has(PLATFORM, LEGACY, key)).toBe(true);
+      expect(await review({ ignoreGrace: true })).toMatchObject({ removed: 1 });
+    });
+
+    it('stay when a record of the Site is still stored at the key, whatever account each recorded', async () => {
+      const key = await fromLegacy('image');
+      await getStore().setDoc(mediaPath('still-there'), { filename: 'still-there.png', mime_type: 'image/png', size_bytes: 3, r2_key: key });
+      expect(await review()).toMatchObject({ eligible: 0, blocked_by: { key_shared: 1 } });
+      expect(has(PLATFORM, LEGACY, key)).toBe(true);
+    });
+
+    it('are one object for two records that recorded different accounts, and stay when one of them may not lose it', async () => {
+      await published('main', ago(2 * DAY));
+      const key = await fromLegacy('first', { published: null });
+      await fromLegacy('second', { key, account: PLATFORM });
+      expect(await review()).toMatchObject({ leftovers: 1, eligible: 0, blocked_by: { still_published: 1 } });
+      expect(has(PLATFORM, LEGACY, key)).toBe(true);
+      await getStore().updateDoc(mediaPath('second'), { published_url: null });
+      expect(await review()).toMatchObject({ leftovers: 1, removed: 1 });
+      expect((await record('first')).migration_source.removed_at).toEqual(expect.any(String));
+      expect((await record('second')).migration_source.removed_at).toEqual(expect.any(String));
+    });
+
+    it('stay outside the Site public prefix, in another bucket, in the Organization bucket name, and without a configured public address', async () => {
+      const outside = await fromLegacy('outside', { key: 'media/zzzzzzzzzz/1700000000000-outside.png' });
+      const elsewhere = await fromLegacy('elsewhere', { bucket: 'earlier-public' });
+      const own = await fromLegacy('own', { bucket: 'customer-public' });
+      expect(await review({ ignoreGrace: true })).toMatchObject({ leftovers: 3, eligible: 0, blocked_by: { key_outside_site: 1, platform_storage_unavailable: 1, same_storage: 1 } });
+      vi.stubEnv('R2_PUBLIC_BASE_URL', '');
+      const image = await fromLegacy('image');
+      expect((await review({ ignoreGrace: true }))!.blocked_by).toEqual({ platform_storage_unavailable: 3, same_storage: 1 });
+      expect(has(PLATFORM, LEGACY, outside) && has(PLATFORM, 'earlier-public', elsewhere) && has(PLATFORM, 'customer-public', own) && has(PLATFORM, LEGACY, image)).toBe(true);
+      expect(deletes).toEqual([]);
+    });
+
+    it('keep the record unmarked when storage does not confirm, and go in the next run', async () => {
+      const key = await fromLegacy('image');
+      failDeletes = true;
+      expect(await review()).toMatchObject({ removed: 0, failed: 1 });
+      expect((await record('image')).migration_source.removed_at).toBeUndefined();
+      failDeletes = false;
+      expect(await review()).toMatchObject({ removed: 1 });
+      expect(has(PLATFORM, LEGACY, key)).toBe(false);
+    });
+
+    it('are weighed by a platform administrator review', async () => {
+      const key = await fromLegacy('image');
+      const api = createOperatorApi();
+      const dry = await api.reviewPlatformStorageLeftovers({ operator: { id: 'admin-1' }, orgId: 'org' });
+      expect(dry.totals.find(entry => entry.provider === 'legacy_r2')).toMatchObject({ eligible: 1, removed: 0 });
+      expect(has(PLATFORM, LEGACY, key)).toBe(true);
+      const applied = await api.reviewPlatformStorageLeftovers({ operator: { id: 'admin-1' }, orgId: 'org', apply: true });
+      expect(applied.totals.find(entry => entry.provider === 'legacy_r2')).toMatchObject({ removed: 1 });
+      expect(has(PLATFORM, LEGACY, key)).toBe(false);
+    });
+  });
+
   it('never deletes when the earlier copy is in the Organization bucket itself (the same storage configured twice)', async () => {
     await connect({ account_id: PLATFORM, bucket: DRAFTS, public_bucket: 'customer-public' });
     const body = 'bytes of image', key = `${PREFIX}/originals/${sha(body)}/image.png`;
