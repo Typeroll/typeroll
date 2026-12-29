@@ -169,6 +169,15 @@ export async function executeScheduledWork(id: string, generation?: string, now 
         await postpone(work, path, current.generation, next);
         return result;
       }
+    } else if (current.kind === 'preview_removal') {
+      // Written by lib/publishing/preview-removal.ts: takes the preview of a
+      // deleted branch offline. Every step is idempotent and leased on its target.
+      const { runScheduledPreviewRemoval } = await import('../publishing/preview-removal');
+      const next = await runScheduledPreviewRemoval(current.source, current.payload, now.valueOf());
+      if (next !== null) {
+        await postpone(work, path, current.generation, next);
+        return result;
+      }
     } else if (current.kind === 'workflow_chunk') {
       // Written by lib/workflows/queue.ts: one chunk of a workflow run. The
       // run's own chunk id and lease make stale and duplicate deliveries

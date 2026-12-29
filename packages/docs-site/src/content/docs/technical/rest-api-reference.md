@@ -5646,7 +5646,7 @@ List versions (main + branches). A merged branch stays in the list until delete_
 
 Permission: `admin`
 
-Create a copy-on-write branch from main (or the version passed in `base`) — the RECOMMENDED first step for any larger or experimental change (redesigns, multi-page edits, trying a new design direction). Work lands on the branch, never on the live main version, until you merge_branch it. New branches default to robots_blocked:true (a half-finished design can't be indexed) and get their own stable deploy address for stakeholder review: after the branch's first trigger_deploy, read it from deploy_url in list_versions or read_version (the publishing setup decides the host: under a Hosting Group it is a v-… host under that group's site address base, otherwise the address the host reported; never construct it yourself). Pass the returned id as ?version= on every subsequent read/write. When in doubt, branch — it's cheap and keeps the live site safe. The tr-redesign-branch skill (read_skill) walks the full flow. Admin permission on the site is required, as in the portal.
+Create a copy-on-write branch from main (or the version passed in `base`) — the RECOMMENDED first step for any larger or experimental change (redesigns, multi-page edits, trying a new design direction). Work lands on the branch, never on the live main version, until you merge_branch it. New branches default to robots_blocked:true (a half-finished design can't be indexed) and get their own stable deploy address for stakeholder review: after the branch's first trigger_deploy, read it from deploy_url in list_versions or read_version (the Site has one preview address, which shows the branch published last; never construct it yourself). Deleting the branch takes its preview offline. Pass the returned id as ?version= on every subsequent read/write. When in doubt, branch — it's cheap and keeps the live site safe. The tr-redesign-branch skill (read_skill) walks the full flow. Admin permission on the site is required, as in the portal.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |
@@ -5671,7 +5671,7 @@ Read one version's metadata.
 
 Permission: `admin`
 
-Discard a branch with its overrides, tombstones and revision history (main cannot be deleted). Admin permission required.
+Discard a branch with its overrides, tombstones and revision history (main cannot be deleted), and take its published preview offline. The answer's `preview` says what was taken offline (`removed`), what Typeroll had to leave with what to do (`left`: tell the person), and `status: "pending"` when the rest is removed in the background. Refused with `publication_in_progress` while a publication of the branch runs. Admin permission required.
 
 | Parameter | In | Type | Required | Description |
 | --- | --- | --- | --- | --- |

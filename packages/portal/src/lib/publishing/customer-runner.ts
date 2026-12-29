@@ -522,6 +522,13 @@ async function executePublicationAttempt(args: EnqueueArgs): Promise<DeployRunOu
           ...(error instanceof ProviderError ? { status: error.status, codes: error.codes } : {}) }));
       }
     }
+    // Previews whose branch was deleted earlier, or left behind by an older Core, go in the background.
+    try {
+      const { hasRemovablePreviews, schedulePreviewRemoval } = await import('./preview-removal');
+      if (await hasRemovablePreviews(args.orgId, args.siteId)) await schedulePreviewRemoval(args.orgId, args.siteId);
+    } catch (error) {
+      console.warn(JSON.stringify({ event: 'preview_removal_not_scheduled', site_id: args.siteId, job_id: args.jobId, message: error instanceof Error ? error.message : String(error) }));
+    }
     await measurePublicationStep('finish_live_lists', () => refreshLiveListsAfterPublication(args.orgId, args.siteId, args.versionId));
     return 'ran';
   };

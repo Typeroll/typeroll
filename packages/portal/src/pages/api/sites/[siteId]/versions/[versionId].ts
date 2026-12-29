@@ -4,6 +4,7 @@ import { requireSiteAccess, json, requirePermission } from '../../../../../lib/a
 import { getStore } from '../../../../../lib/datastore';
 import { pruneBulkRedirectsAfter } from '../../../../../lib/publishing/bulk-redirects';
 import { forgetRenderCaches } from '../../../../../lib/builds/render-cache';
+import { removePreviewsAfterVersionDelete, runningVersionPublication } from '../../../../../lib/publishing/preview-removal';
 import { paths, MAIN_VERSION_ID } from '@typeroll/shared';
 
 /** Delete a branch. Main can never be deleted. */
@@ -23,6 +24,9 @@ export const DELETE: APIRoute = async ({ cookies, params, locals }) => {
   const docPath = paths.version(owner_org_id, site.id, versionId);
   const existing = await store.getDoc(docPath);
   if (!existing) return json({ error: 'Not found' }, 404);
+  // A publication still running would put the branch's preview online again after it is removed.
+  const running = await runningVersionPublication(owner_org_id, site.id, versionId);
+  if (running) return json({ error: 'A publication of this branch is still running. Wait until it has finished, then delete the branch.', code: 'publication_in_progress', details: { job_id: running.id, retryable: true } }, 409);
 
   // Wipe the whole version subtree — overrides, tombstones, revisions, chat
   // history — so nothing survives as an orphan. If a new branch is later
@@ -32,5 +36,7 @@ export const DELETE: APIRoute = async ({ cookies, params, locals }) => {
   // Best effort and bounded: the Version's static redirect overflow leaves the managed list.
   await pruneBulkRedirectsAfter(owner_org_id, 'version_deleted');
   await forgetRenderCaches(owner_org_id, site.id, versionId);
-  return json({ ok: true });
+  // The branch's published preview goes offline with it.
+  const preview = await removePreviewsAfterVersionDelete(owner_org_id, site.id);
+  return json({ ok: true, preview });
 };
