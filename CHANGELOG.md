@@ -7,6 +7,8 @@
 - **New: media records say which film they belong to.** The poster and renditions of a film sent to the Media library carry `film: { id, role: poster|rendition, format, width?, height? }` once its job has been read as done, so a client can show one film as one item (`GET /api/v1/sites/{siteId}/media`).
 - **Fix: the portal's own language selector comes back when the shared bar cannot offer the language**: when the bar's answer names no language, or its script has not loaded after five seconds. Before, a provider that declared the choice hid the selector even while its bar was missing.
 - The domain guide of a live Site lists `search_console_sitemap` (status `external`): submit the sitemap of the new address in Google Search Console and remove the sitemaps of earlier addresses.
+- **Fix: drag and drop is announced in the person's interface language.** Every sortable list and block tree (page, template and global block editors, block type fields and composition, repeated fields, menus) gives a screen reader translated instructions and announcements that name the item; before, most used dnd-kit's English defaults with internal ids.
+- Fixed: the Organization and Site API key pages failed hydration (React errors 418 and 425) because dates were written in the server's time zone and locale first; the Global blocks, Menus and Pages lists overflowed a 390px screen where the create button's label is long; the Developer page's forms were unstyled and its rows did not wrap on a phone.
 
 ## 0.3.182
 

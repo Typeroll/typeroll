@@ -288,8 +288,10 @@ h1, h2, h3, h4 { line-height: 1.2; font-weight: 600; }
   .forms-list__id { display: block; margin-top: 0.1rem; }
   .email-test-row { flex-direction: column; }
   .email-test-row .btn { justify-content: center; }
-  .app-header__create-form { flex: 1 1 100%; gap: 0.5rem; }
-  .app-header__create-form > input { flex: 1 1 auto; width: 0; }
+  /* Wraps: a name, a choice and a long button label ("+ Neuer globaler Block") do not fit one phone row. */
+  .app-header__create-form { flex: 1 1 100%; flex-wrap: wrap; gap: 0.5rem; }
+  .app-header__create-form > input { flex: 1 1 8rem; width: 0; }
+  .app-header__create-form > select { min-width: 0; max-width: 100%; }
   .app-header__create-form > .btn { flex: 0 0 auto; }
 }
 

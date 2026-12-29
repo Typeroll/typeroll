@@ -43,8 +43,13 @@ function rich(text: string, parts: Record<string, ReactNode>): ReactNode[] {
 
 export default function ApiKeyManager({ siteId, initialKeys, newName = null, labels }: Props) {
   const t = useMemo(() => clientTranslator(english, labels), [labels]);
-  // Dates follow the person's language; the browser's own without labels, as before.
-  const locale = labels?.language;
+  // Dates follow the person's language; the browser's own form without labels, as before. The server
+  // cannot know that form or the person's time zone: it writes dates in UTC and a fixed form, and the
+  // browser takes over once the page is theirs, so the first render matches the server's markup.
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  const locale = hydrated ? labels?.language : labels?.language ?? 'en-GB';
+  const timeZone = hydrated ? undefined : 'UTC';
   const [keys, setKeys] = useState<ApiKeySummary[]>(initialKeys);
   const [creating, setCreating] = useState(newName !== null);
   const [name, setName] = useState(newName ?? '');
@@ -188,9 +193,9 @@ export default function ApiKeyManager({ siteId, initialKeys, newName = null, lab
                   <div className="api-keys__name">{k.name}</div>
                   <div className="api-keys__meta muted text-sm">
                     <code>typeroll_live_{k.id}_…</code>
-                    {' · '}{t('site.api_keys.created_by', { date: new Date(k.created_at).toLocaleDateString(locale), person: k.created_by })}
+                    {' · '}{t('site.api_keys.created_by', { date: new Date(k.created_at).toLocaleDateString(locale, { timeZone }), person: k.created_by })}
                     {k.last_used_at && (
-                      <> · {t('site.api_keys.last_used', { date: new Date(k.last_used_at).toLocaleString(locale) })}</>
+                      <> · {t('site.api_keys.last_used', { date: new Date(k.last_used_at).toLocaleString(locale, { timeZone }) })}</>
                     )}
                   </div>
                 </div>
@@ -217,7 +222,7 @@ export default function ApiKeyManager({ siteId, initialKeys, newName = null, lab
                     <div className="api-keys__name">{k.name}</div>
                     <div className="api-keys__meta muted text-sm">
                       <code>typeroll_live_{k.id}_…</code>
-                      {' · '}{t('site.api_keys.revoked_at', { date: k.revoked_at ? new Date(k.revoked_at).toLocaleString(locale) : '' })}
+                      {' · '}{t('site.api_keys.revoked_at', { date: k.revoked_at ? new Date(k.revoked_at).toLocaleString(locale, { timeZone }) : '' })}
                     </div>
                   </div>
                 </li>

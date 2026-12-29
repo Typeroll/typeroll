@@ -41,5 +41,9 @@ test('the portal follows the browser language until the person chooses one, and 
   await Promise.all([page.waitForEvent('load'), page.getByRole('combobox', { name: 'Språk' }).selectOption('en')]);
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
-  } finally { await page.request.post('/api/account/language', { data: { language: 'en' } }); }
+  } finally {
+    // Without an Origin the portal refuses the write (CSRF), and the persona would stay in Swedish.
+    const restored = await page.request.post('/api/account/language', { data: { language: 'en' }, headers: { Origin: new URL(page.url()).origin } });
+    expect(restored.ok(), `restore language: ${restored.status()}`).toBe(true);
+  }
 });
